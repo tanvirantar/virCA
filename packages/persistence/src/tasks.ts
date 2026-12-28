@@ -225,6 +225,12 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (!TRANSITIONS[current.status].includes(input.status)) {
         fail('INVALID_TRANSITION', `Task cannot transition from ${current.status} to ${input.status}`, 'conflict');
       }
+      if (input.status === 'queued' && current.status === 'interrupted' && input.reason !== 'retry explicitly authorized after interruption review') {
+        fail('TASK_RETRY_NOT_ALLOWED', 'Interrupted tasks must be requeued through explicit retry authorization', 'conflict');
+      }
+      if (input.status === 'queued' && current.status === 'failed' && input.reason !== 'retry explicitly authorized after failure review') {
+        fail('TASK_RETRY_NOT_ALLOWED', 'Failed tasks must be requeued through explicit retry authorization', 'conflict');
+      }
       if (input.status === 'running' && current.attempts >= current.maxAttempts) {
         fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
       }
