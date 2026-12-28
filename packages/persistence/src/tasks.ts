@@ -273,13 +273,15 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     },
     authorizeRetry(id, expectedRevision) {
       const task = read(id);
-      if (task.status !== 'interrupted') {
-        fail('TASK_RETRY_NOT_ALLOWED', 'Only interrupted tasks can be explicitly authorized for retry', 'conflict');
+      if (task.status !== 'interrupted' && task.status !== 'failed') {
+        fail('TASK_RETRY_NOT_ALLOWED', 'Only failed or interrupted tasks can be explicitly authorized for retry', 'conflict');
       }
       return this.transition(id, {
         status: 'queued',
         expectedRevision: expectedRevision ?? task.revision,
-        reason: 'retry explicitly authorized after interruption review',
+        reason: task.status === 'interrupted'
+          ? 'retry explicitly authorized after interruption review'
+          : 'retry explicitly authorized after failure review',
       });
     },
   };
