@@ -68,3 +68,10 @@ The durable task store supports hierarchical work records through `parentTaskId`
 `@virca/models-department` can persist a validated orchestration plan using the persistence task store. One parent task represents the overall objective; each subtask is a child with its dependency IDs, role, and required capabilities in metadata. `readyDurableSubtasks` reconstructs the runnable queue from child state, so callers do not need the original in-memory plan after restart. Workers still own actual execution and must transition child records through running/completed/failed/interrupted/cancelled. Parent completion is explicit and is rejected by the task store while any child remains non-terminal. A failed or cancelled child is terminal, but the coordinator must decide whether the overall result is acceptable.
 
 `startDurableOrchestration` explicitly moves the parent into running before worker dispatch. Interrupted parents are not silently restarted; the persistence task store requires `authorizeRetry` after interruption review.
+
+
+## Durable orchestration recovery
+
+Durable orchestration status can be reconstructed with `inspectDurableOrchestration`; inspection is read-only and reports ready, dependency-blocked, running, failed, interrupted, completed, and cancelled child tasks. Queued work is considered ready only while its parent orchestration is running.
+
+A failed or interrupted child is never silently dispatched again. After reviewing its recorded outcome, the coordinator may call `authorizeDurableSubtaskRetry`. The helper requires the parent to remain running, verifies that the child belongs to that parent, checks the expected revision when supplied, and confirms all declared prerequisites are still completed. It only requeues the child; a separate scheduler must dispatch it. The persistence task store also rejects direct failed/interrupted-to-queued transitions unless they carry the explicit retry-authorization reason, and records that review in the lifecycle event history.
