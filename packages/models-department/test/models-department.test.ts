@@ -26,6 +26,9 @@ import {
   assignRoles,
   reconcile,
   decideRecovery,
+  createDurableOrchestration,
+  readyDurableSubtasks,
+  completeDurableOrchestration,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -240,6 +243,11 @@ describe('@virca/models-department', () => {
     durable.transition(implementId, { status: 'running' });
     durable.transition(implementId, { status: 'completed', result: { code: 'done' } });
     assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['review']);
+    const reviewId = created.subtaskTaskIds.review!;
+    durable.transition(reviewId, { status: 'running' });
+    durable.transition(reviewId, { status: 'completed', result: { approved: true } });
+    const finished = completeDurableOrchestration(durable, created.parent.id, { ok: true });
+    assert.equal(finished.status, 'completed');
   });
 
   it('orchestration applies recovery rules', () => {
