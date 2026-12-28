@@ -1090,6 +1090,8 @@ export interface RunDurableOrchestrationOptions {
   readonly maxSubtasks?: number;
   readonly verifier?: DurableHandoffVerifier;
   readonly requireVerification?: boolean;
+  /** Maximum candidates accepted from any candidate worker; defaults to 4. */
+  readonly maxCandidates?: number;
   /** When set, collect independent candidates instead of using the single-worker handoff. */
   readonly candidateWorker?: DurableCandidateWorker;
   /** Required only when candidate reconciliation produces a top-rank tie. */
@@ -1120,6 +1122,8 @@ export async function runDurableOrchestration(
   }
   const maxSubtasks = options.maxSubtasks ?? 1000;
   if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
+  const maxCandidates = options.maxCandidates ?? 4;
+  if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 2) fail('maxCandidates must be a safe integer of at least 2');
   if (options.requireVerification && typeof options.verifier !== 'function') fail('required independent verification needs a verifier callback');
   if (!worker && !options.candidateWorker) fail('a worker or candidateWorker callback is required');
   if (options.candidateWorker && typeof options.verifier !== 'function') {
@@ -1156,6 +1160,8 @@ export async function runDurableOrchestration(
       if (options.candidateWorker) {
         const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
         if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
+        if (batch.candidates.length < 2) fail('candidate worker must return at least two candidates');
+        if (batch.candidates.length > maxCandidates) fail('candidate count exceeds maxCandidates (' + maxCandidates + ')');
         if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
         const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
         const decision = reconcile({ subtaskId, candidates: batch.candidates });
