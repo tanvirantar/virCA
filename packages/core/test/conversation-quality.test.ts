@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentPrompt, runAgentLoop } from '../src/index.js';
+import { compactHistory } from '../src/context.js';
 
 describe('conversation quality routing', () => {
   it('sends short follow-up turns to the model instead of keyword-only clarification', async () => {
@@ -52,6 +53,41 @@ describe('conversation quality routing', () => {
     assert.ok(systemContent.includes('Conversation quality and interaction contract:'));
     assert.ok(systemContent.includes('Bangla, Banglish'));
   });
+  it('gives later user corrections priority when older conversation is compacted', () => {
+    const history = [
+      { role: 'user', content: 'Build a command-line tool that exports CSV files.' },
+      { role: 'assistant', content: 'I will plan a CSV exporter.' },
+      { role: 'user', content: 'Actually, I meant a JSON exporter, not CSV.' },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        role: index % 2 ? 'assistant' : 'user',
+        content: 'Follow-up discussion turn ' + index,
+      })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /latest correction as the active direction/i);
+    assert.match(summary, /Actually, I meant a JSON exporter, not CSV/);
+    assert.match(summary, /Superseded earlier goal/);
+    assert.match(summary, /Build a command-line tool that exports CSV files/);
+  });
+
+  it('recognizes Bangla corrections as the active direction in compacted context', () => {
+    const history = [
+      { role: 'user', content: 'একটা CSV exporter বানাও।' },
+      { role: 'assistant', content: 'ঠিক আছে।' },
+      { role: 'user', content: 'না, JSON exporter বলতে চেয়েছি।' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'আলোচনা ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /JSON exporter বলতে চেয়েছি/);
+    assert.match(summary, /Superseded earlier goal/);
+  });
+
   it('applies context budgeting to provider requests without mutating the durable message history', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-conversation-budget-'));
     let observed: any;
