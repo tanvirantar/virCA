@@ -56,6 +56,7 @@ export interface RunAgentLoopOptions {
   tools?: AgentTool[];
   handlers?: Record<string, (args: any, ctx: AgentLoopContext) => Promise<any> | any>;
   maxSteps?: number;
+  maxToolCalls?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
   disabledSkills?: string[];
@@ -178,6 +179,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
   }
   const maxSteps = options.maxSteps ?? 20;
+  const maxToolCalls = Math.max(0, Math.floor(options.maxToolCalls ?? 40));
   const timeoutMs = options.timeoutMs ?? 120000;
   const runController = new AbortController();
   const externalSignal = options.signal;
@@ -275,6 +277,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   const deadline = Date.now() + timeoutMs;
   let steps = 0;
+  let toolExecutions = 0;
   let cancelled = false;
   let reason = 'completed';
   const finalTextHolder = { text: '' };
@@ -355,6 +358,15 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
+      if (toolExecutions >= maxToolCalls) {
+        reason = 'tool_call_limit';
+        const r = { limited: true, reason: 'maximum tool calls per run reached' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: {}, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        break;
+      }
       // A provider response may arrive just as the user cancels the run.
       // Re-check the signal before every tool so no queued side effect starts afterward.
       if (signal?.aborted) {
@@ -420,6 +432,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
 
       // run
+      toolExecutions += 1;
       let result: any;
       try {
         result = await tool.handler(args, ctx);
@@ -443,7 +456,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
     }
     persistNewMessages();
-    if (cancelled || reason === 'repeated_failures') break;
+    if (cancelled || reason === 'repeated_failures' || reason === 'tool_call_limit') break;
     const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
     for (const sm of (steered || [])) {
       messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
