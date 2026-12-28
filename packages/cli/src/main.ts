@@ -692,14 +692,14 @@ async function cmdSession(argv: string[]) {
     const id = positional[1];
     if (!id) failUsage('Missing session id');
     if (!flags.confirm) {
-      process.stderr.write('Session deletion is permanent. Re-run with --confirm to proceed.\\n');
+      process.stderr.write('Session deletion is permanent. Re-run with --confirm to proceed.\n');
       process.exit(64);
     }
     if (!sessionStore.delete(id)) {
-      process.stderr.write('session not found\\n');
+      process.stderr.write('session not found\n');
       process.exit(1);
     }
-    process.stdout.write(`deleted session ${id}\\n`);
+    process.stdout.write(`deleted session ${id}\n`);
     process.exit(0);
   }
 
@@ -714,18 +714,18 @@ async function cmdSession(argv: string[]) {
       raw = fs.readFileSync(source, 'utf8');
     } catch (error) {
       if (error instanceof Error && error.message.includes('Session import file')) throw error;
-      process.stderr.write('session import file could not be read\\n');
+      process.stderr.write('session import file could not be read\n');
       process.exit(1);
     }
     let record: any;
     try { record = JSON.parse(raw); }
-    catch { process.stderr.write('session import file contains invalid JSON\\n'); process.exit(1); }
+    catch { process.stderr.write('session import file contains invalid JSON\n'); process.exit(1); }
     try {
       const imported = sessionStore.import(record);
-      process.stdout.write(`imported session ${imported.id} (${imported.messages.length} messages)\\n`);
+      process.stdout.write(`imported session ${imported.id} (${imported.messages.length} messages)\n`);
       process.exit(0);
     } catch (error) {
-      process.stderr.write((error instanceof Error ? error.message : String(error)) + '\\n');
+      process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
       process.exit(1);
     }
   }
