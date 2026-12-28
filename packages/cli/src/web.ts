@@ -708,60 +708,107 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           return;
         }
         if (pathname === '/api/session/fork' && req.method === 'POST') {
-          const body = await readBody(req);
-          const name = String(body.name ?? ('fork_' + Date.now()));
-          if (!activeSessionId) { activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'); activeSessionCreated = Date.now(); }
-          let src: any = null;
-          try { src = JSON.parse(fs.readFileSync(path.join(sessionsDir, activeSessionId + '.json'), 'utf8')); } catch { src = { id: activeSessionId, messages, memory: sessionMemory }; }
-          const newId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
-          const forked = { ...src, id: newId, name, parent: activeSessionId, created: Date.now(), forkedAt: Date.now() };
-          fs.mkdirSync(sessionsDir, { recursive: true });
-          fs.writeFileSync(path.join(sessionsDir, newId + '.json'), JSON.stringify(forked, null, 2));
-          json(res, 200, { ok: true, id: newId });
+          try {
+            const body = await readBody(req);
+            const store = await ensureDurableWebSession();
+            const sourceId = String(body.sessionId ?? activeSessionId ?? '');
+            const source = sourceId ? store.get(sourceId) : null;
+            if (!source) { json(res, 404, { error: 'source session not found' }); return; }
+            const newId = 's_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+            let forked = store.create({
+              id: newId,
+              title: String(body.name ?? ('Fork of ' + (source.title || source.id))).slice(0, 120),
+              metadata: { parentSessionId: source.id, forkedAt: Date.now(), fork: true },
+            });
+            for (const message of source.messages) {
+              forked = store.append(newId, {
+                role: message.role,
+                content: message.content,
+                ...(message.metadata ? { metadata: message.metadata } : {}),
+                expectedRevision: forked.revision,
+              });
+            }
+            json(res, 200, { ok: true, id: newId });
+          } catch (err) {
+            json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
           return;
         }
         if (pathname === '/api/session/branch' && req.method === 'POST') {
-          const body = await readBody(req);
-          const msgId = String(body.messageId ?? '');
-          if (!activeSessionId) { json(res, 400, { error: 'no active session' }); return; }
-          let src: any = null;
-          try { src = JSON.parse(fs.readFileSync(path.join(sessionsDir, activeSessionId + '.json'), 'utf8')); } catch { src = { id: activeSessionId, messages, memory: sessionMemory }; }
-          const msgs = Array.isArray(src.messages) ? src.messages : messages;
-          const idx = msgId ? msgs.findIndex((m: any) => m.id === msgId) : msgs.length - 1;
-          const upTo = idx >= 0 ? msgs.slice(0, idx + 1) : msgs;
-          const newId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
-          const branched = { id: newId, parent: activeSessionId, name: null, created: Date.now(), messages: upTo, memory: src.memory ?? sessionMemory };
-          fs.mkdirSync(sessionsDir, { recursive: true });
-          fs.writeFileSync(path.join(sessionsDir, newId + '.json'), JSON.stringify(branched, null, 2));
-          json(res, 200, { ok: true, id: newId });
+          try {
+            const body = await readBody(req);
+            const sourceId = String(body.sessionId ?? activeSessionId ?? '');
+            if (!sourceId) { json(res, 400, { error: 'no active session' }); return; }
+            const store = await ensureDurableWebSession();
+            const source = store.get(sourceId);
+            if (!source) { json(res, 404, { error: 'source session not found' }); return; }
+            const messageId = String(body.messageId ?? '');
+            const index = messageId
+              ? source.messages.findIndex((message: any) => message.id === messageId)
+              : source.messages.length - 1;
+            if (index < 0) { json(res, 404, { error: 'message not found in source session' }); return; }
+            const newId = 's_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+            let branched = store.create({
+              id: newId,
+              title: String(body.name ?? ('Branch of ' + (source.title || source.id))).slice(0, 120),
+              metadata: { parentSessionId: source.id, branchedAt: Date.now(), branchFromMessageId: source.messages[index].id },
+            });
+            for (const message of source.messages.slice(0, index + 1)) {
+              branched = store.append(newId, {
+                role: message.role,
+                content: message.content,
+                ...(message.metadata ? { metadata: message.metadata } : {}),
+                expectedRevision: branched.revision,
+              });
+            }
+            json(res, 200, { ok: true, id: newId });
+          } catch (err) {
+            json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
           return;
         }
         if (pathname === '/api/session/export' && req.method === 'GET') {
-          const id = String(url.searchParams.get('id') ?? activeSessionId ?? '');
-          const format = String(url.searchParams.get('format') ?? 'md');
-          let s: any = null;
-          try { s = JSON.parse(fs.readFileSync(path.join(sessionsDir, id + '.json'), 'utf8')); } catch { json(res, 404, { error: 'session not found' }); return; }
-          const msgs = Array.isArray(s.messages) ? s.messages : [];
-          if (format === 'json') {
-            json(res, 200, s);
-            return;
+          try {
+            const id = String(url.searchParams.get('id') ?? activeSessionId ?? '');
+            const format = String(url.searchParams.get('format') ?? 'md');
+            const store = await ensureDurableWebSession();
+            const session = id ? store.get(id) : null;
+            if (!session) { json(res, 404, { error: 'session not found' }); return; }
+            const messages = session.messages.map((message: any) => ({
+              id: message.id, role: message.role, content: message.content,
+              ...(message.metadata ? { metadata: message.metadata } : {}),
+              createdAt: message.createdAt,
+            }));
+            if (format === 'json') {
+              json(res, 200, { ...session, messages });
+              return;
+            }
+            if (format === 'md') {
+              let md = '# Session ' + session.id + '\n\n';
+              for (const message of messages) {
+                md += '## ' + message.role + '\n\n' + message.content + '\n\n';
+              }
+              res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+              res.end(md);
+              return;
+            }
+            if (format === 'html') {
+              const escapeHtml = (value: unknown) => String(value ?? '')
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+              let bodyHtml = '';
+              for (const message of messages) {
+                bodyHtml += '<div class="msg"><b>' + escapeHtml(message.role) + '</b><pre>' + escapeHtml(message.content) + '</pre></div>\n';
+              }
+              const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Session</title><style>body{font-family:sans-serif;max-width:800px;margin:20px auto;padding:0 20px;}pre{white-space:pre-wrap;background:#f4f4f4;padding:10px;border-radius:6px;}.msg{margin:12px 0;}</style></head><body>' + bodyHtml + '</body></html>';
+              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end(html);
+              return;
+            }
+            json(res, 400, { error: 'unknown format' });
+          } catch (err) {
+            json(res, 500, { error: err instanceof Error ? err.message : String(err) });
           }
-          if (format === 'md') {
-            let md = '# Session ' + id + '\n\n';
-            for (const m of msgs) { md += '## ' + (m.role || 'msg') + '\n\n' + (m.text || m.content || '') + '\n\n'; if (m.toolCalls) for (const t of m.toolCalls) md += '> tool: ' + t.name + '\n\n'; }
-            res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
-            res.end(md);
-            return;
-          }
-          if (format === 'html') {
-            let body = '';
-            for (const m of msgs) { body += '<div class="msg"><b>' + (m.role || 'msg') + '</b><pre>' + String(m.text || m.content || '').replace(/</g, '&lt;') + '</pre></div>\n'; }
-            const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Session</title><style>body{font-family:sans-serif;max-width:800px;margin:20px auto;padding:0 20px;}pre{white-space:pre-wrap;background:#f4f4f4;padding:10px;border-radius:6px;}.msg{margin:12px 0;}</style></head><body>' + body + '</body></html>';
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(html);
-            return;
-          }
-          json(res, 400, { error: 'unknown format' });
           return;
         }
         if (pathname === '/api/commands' && req.method === 'GET') {
