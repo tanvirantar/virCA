@@ -650,33 +650,70 @@ async function cmdSession(argv: string[]) {
   const { positional, flags } = parseArgs(argv);
   const sub = positional[0] || 'list';
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
-  const sessionsDir = path.join(dir, '.virCA', 'sessions');
+  const config = readConfig(dir);
+  const persistence: any = await import('@virca/persistence');
+  const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
+  const sessionStore = persistence.createSessionStore({
+    store: persistence.createFileStore({ dir: storeDir }),
+  });
+  const legacyDir = path.join(dir, '.virCA', 'sessions');
+
   if (sub === 'list') {
-    let files: string[] = [];
-    try { files = fs.readdirSync(sessionsDir).filter((f: string) => f.endsWith('.json')); } catch { files = []; }
-    for (const f of files) {
-      try { const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')); process.stdout.write(`${s.id}\t${s.parent ? 'parent=' + s.parent : ''}\t${s.name || ''}\n`); } catch {}
+    const records = sessionStore.list({ limit: 500 });
+    const seen = new Set<string>();
+    for (const session of records) {
+      seen.add(session.id);
+      process.stdout.write(`${session.id}\t${session.status}\t${session.messages.length} messages\t${session.title || ''}\n`);
+    }
+    let legacyFiles: string[] = [];
+    try { legacyFiles = fs.readdirSync(legacyDir).filter((f: string) => f.endsWith('.json')); } catch { legacyFiles = []; }
+    for (const file of legacyFiles) {
+      try {
+        const legacy = JSON.parse(fs.readFileSync(path.join(legacyDir, file), 'utf8'));
+        if (!seen.has(String(legacy.id ?? file.replace(/\.json$/, '')))) {
+          process.stdout.write(`${legacy.id ?? file.replace(/\.json$/, '')}\tlegacy\t${Array.isArray(legacy.messages) ? legacy.messages.length : 0} messages\t${legacy.name || ''}\n`);
+        }
+      } catch { /* ignore malformed legacy session files */ }
     }
     process.exit(0);
   }
+
   if (sub === 'export') {
     const id = positional[1];
     if (!id) failUsage('Missing session id');
     const format = String(flags.format ?? 'md');
-    let s: any = null;
-    try { s = JSON.parse(fs.readFileSync(path.join(sessionsDir, id + '.json'), 'utf8')); } catch { process.stderr.write('session not found\n'); process.exit(1); }
-    const msgs = Array.isArray(s.messages) ? s.messages : [];
-    if (format === 'json') { process.stdout.write(JSON.stringify(s, null, 2) + '\n'); process.exit(0); }
+    let session: any = sessionStore.get(id);
+    if (!session) {
+      try { session = JSON.parse(fs.readFileSync(path.join(legacyDir, id + '.json'), 'utf8')); }
+      catch { process.stderr.write('session not found\n'); process.exit(1); }
+    }
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    if (format === 'json') {
+      process.stdout.write(JSON.stringify(session, null, 2) + '\n');
+      process.exit(0);
+    }
     if (format === 'md') {
-      let md = '# Session ' + id + '\n\n';
-      for (const m of msgs) { md += '## ' + (m.role || 'msg') + '\n\n' + (m.text || m.content || '') + '\n\n'; if (m.toolCalls) for (const t of m.toolCalls) md += '> tool: ' + t.name + '\n\n'; }
-      process.stdout.write(md); process.exit(0);
+      let markdown = `# Session ${id}\n\n`;
+      for (const message of messages) {
+        markdown += `## ${message.role || 'message'}\n\n${message.content ?? message.text ?? ''}\n\n`;
+        const calls = message.metadata?.tool_calls ?? message.toolCalls;
+        if (Array.isArray(calls)) {
+          for (const call of calls) markdown += `> tool: ${call.function?.name ?? call.name ?? 'unknown'}\n\n`;
+        }
+      }
+      process.stdout.write(markdown);
+      process.exit(0);
     }
     if (format === 'html') {
-      let body = '';
-      for (const m of msgs) { body += '<div class="msg"><b>' + (m.role || 'msg') + '</b><pre>' + String(m.text || m.content || '').replace(/</g, '&lt;') + '</pre></div>\n'; }
-      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Session</title><style>body{font-family:sans-serif;max-width:800px;margin:20px auto;padding:0 20px;}pre{white-space:pre-wrap;background:#f4f4f4;padding:10px;border-radius:6px;}.msg{margin:12px 0;}</style></head><body>' + body + '</body></html>';
-      process.stdout.write(html); process.exit(0);
+      const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[char] ?? char);
+      const body = messages.map((message: any) =>
+        `<section class="msg"><b>${escapeHtml(message.role || 'message')}</b><pre>${escapeHtml(message.content ?? message.text ?? '')}</pre></section>`,
+      ).join('\n');
+      const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Session</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:20px auto;padding:0 20px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f4f4;padding:12px;border-radius:6px}.msg{margin:16px 0}</style></head><body>' + body + '</body></html>';
+      process.stdout.write(html);
+      process.exit(0);
     }
     failUsage('Unknown format: ' + format);
   }
