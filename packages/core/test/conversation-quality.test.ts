@@ -52,4 +52,39 @@ describe('conversation quality routing', () => {
     assert.ok(systemContent.includes('Conversation quality and interaction contract:'));
     assert.ok(systemContent.includes('Bangla, Banglish'));
   });
+  it('applies context budgeting to provider requests without mutating the durable message history', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-conversation-budget-'));
+    let observed: any;
+    const history = [
+      { role: 'system', content: 'system policy' },
+      ...Array.from({ length: 24 }, (_, index) => ({
+        role: index % 2 ? 'assistant' : 'user',
+        content: 'historical turn ' + index + ' ' + 'context '.repeat(40),
+      })),
+    ];
+    const originalLength = history.length;
+    const provider = {
+      invoke: async (request: any) => {
+        observed = request;
+        return { modelId: request.modelId, text: 'Context retained.' };
+      },
+    };
+
+    await runAgentLoop({
+      provider,
+      root,
+      prompt: 'LATEST FOLLOW-UP',
+      messages: history,
+      contextBudgetTokens: 512,
+      contextKeepLast: 4,
+      maxSteps: 1,
+      timeoutMs: 5000,
+    });
+
+    assert.ok(observed.messages.length < history.length + 2);
+    assert.ok(observed.messages.some((message: any) => String(message.content).includes('LATEST FOLLOW-UP')));
+    assert.ok(observed.messages.some((message: any) => message.role === 'system' && message.content.includes('system policy')));
+    assert.equal(history.length, originalLength);
+  });
+
 });
