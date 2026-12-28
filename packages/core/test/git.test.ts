@@ -7,8 +7,15 @@ import { execSync } from 'node:child_process';
 import { gitStatus, gitDiff, gitLog, gitCommit, gitCreateBranch, gitSwitchBranch, isGitRepo } from '../src/index.js';
 
 describe('git', () => {
+function allowProjectBash(root: string): void {
+  const dir = path.join(root, '.virca');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'permissions.json'), JSON.stringify({ rules: [{ effect: 'allow', tool: 'bash' }] }));
+}
+
   function makeRepo() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-git-'));
+    allowProjectBash(root);
     execSync('git init', { cwd: root });
     execSync('git config user.email "t@t.com"', { cwd: root });
     execSync('git config user.name "t"', { cwd: root });
@@ -46,6 +53,7 @@ describe('git', () => {
 
   it('non-repo path reports honestly', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-nogit-'));
+    allowProjectBash(root);
     const st: any = gitStatus(root);
     assert.equal(st.isRepo, false);
   });

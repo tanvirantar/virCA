@@ -235,7 +235,15 @@ export async function captureScreenshot(url: string, options?: { root?: unknown;
     }
     return { available: true, path: outFile, message: 'screenshot saved' };
   } catch (err: any) {
-    return { available: false, path: null, message: `screenshot failed: ${err?.message ?? err}` };
+    const message = String(err?.message ?? err);
+    if (/Executable doesn't exist|browser.*not found|Could not find.*(?:Chrome|Chromium)/i.test(message)) {
+      return {
+        available: false,
+        path: null,
+        message: 'No headless browser is available. Install Playwright browser binaries to enable screenshots.',
+      };
+    }
+    return { available: false, path: null, message: `screenshot failed: ${message}` };
   }
 }
 
