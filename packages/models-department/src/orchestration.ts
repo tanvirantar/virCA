@@ -1,6 +1,7 @@
 import { VirError, runAgentLoop } from '@virca/core';
 import type { ModelRegistry } from './registry.js';
 import type { ModelRecord } from './types.js';
+import type { RecordEvidenceInput } from '@virca/evidence';
 import type { RecordStore } from '@virca/persistence';
 import { createEvidenceStore } from '@virca/evidence';
 import { selectModel } from './selection.js';
@@ -587,6 +588,8 @@ export interface AgentLoopDurableWorkerOptions {
   readonly timeoutMs?: number;
   readonly roleAssignments?: Readonly<Record<string, RoleAssignment>>;
   readonly resolveModelId?: (model: ModelRecord) => string;
+  readonly evidenceStore?: { record(input: RecordEvidenceInput): { id: string } };
+  readonly evidenceRecordStore?: RecordStore;
 }
 
 /** Adapt the core agent loop into the durable orchestration worker contract. */
@@ -600,6 +603,7 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     fail('worker timeoutMs must be a positive finite number');
   }
+  const evidenceStore = options.evidenceStore ?? (options.evidenceRecordStore ? createEvidenceStore({ store: options.evidenceRecordStore }) : undefined);
   return async ({ task, signal, parentTaskId }) => {
     if (signal?.aborted) throw new Error('worker cancelled before agent start');
     const metadata = task.metadata ?? {};
@@ -638,10 +642,33 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
     if (result.cancelled || result.reason !== 'completed') throw new Error('agent worker did not complete (' + result.reason + ')');
+    const evidenceRefs: string[] = [];
+    if (evidenceStore) {
+      for (const call of result.toolCalls) {
+        const argsText = JSON.stringify(call.arguments ?? {});
+        const resultText = typeof call.result === 'string' ? call.result : JSON.stringify(call.result ?? null);
+        const command = typeof (call.arguments as any)?.command === 'string' ? (call.arguments as any).command : '';
+        const lower = (call.name + ' ' + command).toLowerCase();
+        const kind = /write_file|edit_file|multi_edit|file_control|create_pdf/.test(lower)
+          ? 'artifact'
+          : /\b(test|vitest|jest|typecheck|lint|check)\b/.test(lower)
+            ? 'test'
+            : /run_command|git_commit/.test(lower) ? 'command' : 'check';
+        const record = evidenceStore.record({
+          taskId: task.id,
+          kind,
+          summary: 'Tool ' + call.name + ' executed; result: ' + resultText.slice(0, 1200),
+          reference: 'tool:' + call.name + '; arguments:' + argsText.slice(0, 800),
+          hash: resultText,
+          producedBy: 'agent:' + selected.internalId,
+        });
+        evidenceRefs.push(record.id);
+      }
+    }
     return {
       subtaskId,
       output: { text: result.finalText, modelId: selected.internalId, steps: result.steps, toolCallCount: result.toolCalls.length },
-      evidenceRefs: [],
+      evidenceRefs,
     };
   };
 }
