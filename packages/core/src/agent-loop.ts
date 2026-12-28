@@ -165,7 +165,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   }
   const promptText = classifyInput;
   const depth = options.depth ?? 0;
-  if (depth === 0 && promptText && !(options.images && options.images.length) && !(options.messages && options.messages.length)) {
+  if (depth === 0 && promptText && !(options.images && options.images.length) && !(options.messages && options.messages.length) &&
+      !(options.sessionStore && options.sessionId)) {
     const cls = classifyPrompt(promptText);
     if (cls.kind === 'greeting') {
       return { finalText: cls.text, toolCalls: [], steps: 0, cancelled: false, reason: 'completed' };
