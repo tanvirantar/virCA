@@ -130,11 +130,19 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     }
   }
 
-  // Helper to find child org node by tier under a parent
+  // Round-robin among active peers at each parent/tier boundary.
+  // This avoids permanently pinning all work to the first registered branch.
+  const hierarchyCursor = new Map<string, number>();
   function findChildByTier(parentId: string, tier: string): string | undefined {
-    const kids = org.children(parentId);
-    const found = kids.find((k) => k.tier === tier);
-    return found?.id;
+    const eligible = org.children(parentId)
+      .filter((node) => node.tier === tier && node.status === 'active')
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (eligible.length === 0) return undefined;
+    const key = parentId + ':' + tier;
+    const cursor = hierarchyCursor.get(key) ?? 0;
+    const selected = eligible[cursor % eligible.length]!;
+    hierarchyCursor.set(key, cursor + 1);
+    return selected.id;
   }
 
   function resolveChainIds(departmentId: string): {
