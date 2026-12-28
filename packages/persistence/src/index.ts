@@ -4,3 +4,4 @@ export * from './migrations.js';
 export * from './backup.js';
 export * from './sessions.js';
 export * from './memories.js';
+export * from './tasks.js';
