@@ -90,6 +90,37 @@ describe('conversation quality routing', () => {
     assert.match(summary, /Earlier user requests \(historical context/);
   });
 
+  it('does not treat ordinary negation as a superseding correction', () => {
+    const history = [
+      { role: 'user', content: 'Build a CLI that exports CSV files.' },
+      { role: 'assistant', content: 'I can help with the exporter.' },
+      { role: 'user', content: 'The output should not include empty rows.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Discussion ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /Original user goal/);
+    assert.doesNotMatch(summary, /supersedes conflicting earlier requests/);
+    assert.match(summary, /Build a CLI that exports CSV files/);
+  });
+
+  it('recognizes explicit Banglish correction without treating every “na” as a correction', () => {
+    const history = [
+      { role: 'user', content: 'CSV exporter banাও.' },
+      { role: 'assistant', content: 'Thik ache.' },
+      { role: 'user', content: 'Na, JSON exporter bolte cheyechi.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Discussion ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /JSON exporter bolte cheyechi/);
+    assert.match(summary, /Earlier user requests \(historical context/);
+  });
+
   it('records explicit assistant decisions without promoting casual tool suggestions', () => {
     const history = [
       { role: 'user', content: 'How should I inspect the project?' },
