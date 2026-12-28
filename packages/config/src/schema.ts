@@ -31,7 +31,7 @@ export interface ProvidersConfig {
   readonly provider?: ProviderConfig;
 }
 
-export interface OrgConfig {
+export interface AgentConfig {\n  /** Maximum tool calls per agent run; 0 explicitly disables this count limit. */\n  readonly maxToolCalls: number;\n}\n\nexport interface OrgConfig {
   readonly enabledDepartments: readonly string[];
 }
 
@@ -46,7 +46,7 @@ export interface AppConfig {
   readonly logging: LoggingConfig;
   readonly limits: LimitsConfig;
   readonly providers: ProvidersConfig;
-  readonly org: OrgConfig;
+  readonly org: OrgConfig;\n  readonly agent: AgentConfig;
   readonly projectRoot?: string;
   readonly security?: SecurityConfig;
 }
