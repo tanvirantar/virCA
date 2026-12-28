@@ -42,7 +42,9 @@ export interface AgentSessionPersistence {
   interrupt(id: string): AgentSessionSnapshot;
 }
 
-export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; }\n\nexport interface RunAgentLoopOptions {
+export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; }
+
+export interface RunAgentLoopOptions {
   provider: any;
   thinking?: string;
   steeringMessages?: () => string[];
