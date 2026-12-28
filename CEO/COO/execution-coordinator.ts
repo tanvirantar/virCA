@@ -35,7 +35,8 @@ export async function dispatchPlan(options: {
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
       const status = res.status;
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
-    } catch {
+    } catch (err) {
+      if (ctx.signal.aborted || signal?.aborted) throw err;
       results.set(nodeId, { status: 'failed', report: null });
     }
     return results.get(nodeId);
