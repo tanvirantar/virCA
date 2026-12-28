@@ -191,8 +191,9 @@ export async function captureScreenshot(url: string, options?: { root?: unknown;
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = options?.out ? path.resolve(outDir, options.out) : path.join(outDir, `screenshot-${Date.now()}.png`);
 
-  // Resolve against the real preview directory and reject traversal or symlink escapes.
+  // Keep both the preview directory and the screenshot inside the project.
   try {
+    if (root) resolveConfinedPath(root, path.relative(root, outDir));
     resolveConfinedPath(outDir, path.relative(outDir, outFile));
   } catch {
     return { available: false, path: null, message: 'output path escapes preview folder' };
