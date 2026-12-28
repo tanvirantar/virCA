@@ -946,4 +946,45 @@ describe('@virca/models-department', () => {
     }), /unavailable or inactive/);
   });
 
+
+  it('cancels sibling candidate agents when one candidate fails', async () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-fails', 'provider-fails', ['tools'], false));
+    registry.register(baseModel('candidate-waits', 'provider-waits', ['tools'], false));
+    let siblingAborted = false;
+    const provider = {
+      invoke: async (request: any, signal?: AbortSignal) => {
+        if (request.modelId === 'candidate-fails') throw new Error('provider unavailable');
+        return await new Promise((_resolve, reject) => {
+          if (signal?.aborted) {
+            siblingAborted = true;
+            reject(new Error('aborted'));
+            return;
+          }
+          signal?.addEventListener('abort', () => {
+            siblingAborted = true;
+            reject(new Error('aborted'));
+          }, { once: true });
+        });
+      },
+    };
+    const collect = createAgentLoopDurableCandidateWorker({
+      provider, registry, modelIds: ['candidate-fails', 'candidate-waits'],
+    });
+    await assert.rejects(() => collect({
+      parentTaskId: 'parent', task: { id: 'task', title: 'Test cancellation', input: '' } as any,
+    }), /did not complete/);
+    assert.equal(siblingAborted, true);
+  });
+
+  it('validates candidate tool-call limits', () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-one', 'provider-one', ['tools'], false));
+    registry.register(baseModel('candidate-two', 'provider-two', ['tools'], false));
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider: { invoke: async () => ({ text: 'ok' }) },
+      registry, modelIds: ['candidate-one', 'candidate-two'], maxToolCalls: -1,
+    }), /maxToolCalls must be a finite non-negative number/);
+  });
+
 });
