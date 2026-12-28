@@ -115,16 +115,18 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       name: 'run_subagent',
       description: 'Run a subagent (explore or general, or a custom one) on a task and get a compact report.',
       parameters: { type: 'object', properties: { agent: { type: 'string' }, task: { type: 'string' } }, required: ['agent', 'task'] },
-      handler: async (a) => {
+      handler: async (a, ctx) => {
+        if (ctx.signal?.aborted) return { cancelled: true, reason: 'parent run cancelled before subagent start' };
         const def = getSubagent(root, String(a.agent));
         if (!def) return { error: 'Unknown subagent: ' + a.agent };
         const allTools = await defaultTools(root, disabledSkills, depth + 1, provider);
+        if (ctx.signal?.aborted) return { agent: def.name, cancelled: true, reason: 'parent run cancelled before subagent execution' };
         const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
-        const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\n\n');
+        const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\\n\\n');
         const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal });
-        return { agent: def.name, report: r.finalText, steps: r.steps, reason: r.reason };
+        return { agent: def.name, report: r.finalText, steps: r.steps, cancelled: r.cancelled, reason: r.reason };
       },
       needsPermission: false,
     });
