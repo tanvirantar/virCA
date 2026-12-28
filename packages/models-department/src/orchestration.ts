@@ -1024,10 +1024,14 @@ export async function runDurableOrchestration(
     dispatched++;
     try {
       let handoff: HandoffPayload;
+      // A final verifier must be independent from every model that contributed
+      // a candidate, not merely from whichever candidate or synthesizer won.
+      let disallowedVerifierIds: string[] = [];
       if (options.candidateWorker) {
         const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
         if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
         if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
+        disallowedVerifierIds = batch.candidates.map((candidate) => candidate?.modelId).filter((id): id is string => typeof id === 'string');
         const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
         const decision = reconcile({ subtaskId, candidates: batch.candidates });
         let output: unknown;
@@ -1080,7 +1084,10 @@ export async function runDurableOrchestration(
         if (options.signal?.aborted) throw new Error('orchestration cancelled during independent verification');
         const checked = validateHandoff({ ...handoff, verification });
         const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
-        if (producerId && checked.verification!.verifierId === producerId) fail('independent verifier must differ from the producing model');
+        if ((producerId && checked.verification!.verifierId === producerId) ||
+            disallowedVerifierIds.includes(checked.verification!.verifierId)) {
+          fail('independent verifier must differ from the producing model and every candidate model');
+        }
         if (checked.verification!.status !== 'passed') throw new Error('independent verification did not pass: ' + checked.verification!.status + ' — ' + checked.verification!.summary);
         handoff = checked;
       } else if (options.requireVerification) {
