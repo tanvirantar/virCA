@@ -89,7 +89,7 @@ function summarizeMessages(messages: ContextMessage[]): string {
   }
 
   const recentUserHistory = requests.slice(1).slice(-11);
-  const correctionPattern = /(?:\\b(?:correction|actually|i meant|what i meant|not that|instead|change of plan|to clarify)\\b|\\b(?:na|noy|ashole|bolte cheyechi|amar mane|vul hoyeche)\\b|(?:না|নয়|আসলে|বলতে চেয়েছি|আমার মানে|ভুল হয়েছে|সংশোধন))/i;
+  const correctionPattern = /(?:\b(?:correction|actually|i meant|what i meant|not that|instead|change of plan|to clarify)\b|\b(?:na|noy|ashole|bolte cheyechi|amar mane|vul hoyeche)\b|(?:না|নয়|আসলে|বলতে চেয়েছি|আমার মানে|ভুল হয়েছে|সংশোধন))/i;
   const correctionIndex = requests.reduce((latest, request, index) =>
     correctionPattern.test(request) ? index : latest, -1);
   const hasSupersedingCorrection = correctionIndex > 0;
