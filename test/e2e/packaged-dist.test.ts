@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execSync } from 'node:child_process';
 
-const ZIP = process.env.VIRCA_ZIP || '/workspace/chats/609f29f213d4fdee599b4b0d/virca-0.3.3.zip';
+const ZIP = process.env.VIRCA_ZIP || path.resolve('virca-0.3.3.zip');
 
 function makeNativeServer() {
   const server = http.createServer((req, res) => {
@@ -100,7 +100,7 @@ async function runPrompt(baseUrl: string, token: string, prompt: string) {
   return { raw, steps, result, error };
 }
 
-describe('packaged dist phone path', () => {
+describe('packaged dist phone path', { skip: fs.existsSync(ZIP) ? false : `release archive not available (set VIRCA_ZIP): ${ZIP}` }, () => {
   let ctx: any;
   before(async () => { ctx = await setup(); });
   after(() => { if (ctx) { try { ctx.info.server.closeAllConnections(); } catch {} ; ctx.info.close(); try { ctx.fake.closeAllConnections(); } catch {} ; ctx.fake.close(); } });
