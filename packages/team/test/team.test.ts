@@ -41,6 +41,22 @@ describe('@virca/team', () => {
     assert.equal(r.from, 'tl1');
     assert.equal(r.to, 'tl2');
   });
+  it('rejects reassignment without reserved work and skips failed leaders', () => {
+    const t = createTeam({ id: 'team1', name: 'Team', ulId: 'ul1' });
+    t.registerTL('tl1');
+    t.registerTL('tl2');
+    assert.throws(() => t.reassignWork('w1', 'tl1', 'tl2'), (e: unknown) => e instanceof VirError);
+    t.assignToTL('tl1', 'w1');
+    t.onTLFailure('tl1', 'w1', 'boom');
+    assert.equal(t.selectTL(), 'tl2');
+  });
+
+  it('rejects non-integer default and child capacities', () => {
+    assert.throws(() => createTeam({ id: 'team2', name: 'Team', ulId: 'ul1', defaultCapacity: 1.5 }), (e: unknown) => e instanceof VirError);
+    const t = createTeam({ id: 'team3', name: 'Team', ulId: 'ul1' });
+    assert.throws(() => t.registerTL('tl1', 1.5), (e: unknown) => e instanceof VirError);
+  });
+
   it('escalates to UL', () => {
     const t = createTeam({ id: 'team1', name: 'Team', ulId: 'ul1' });
     const e = t.escalate('boom', { workId: 'w1' }, 'failed');
