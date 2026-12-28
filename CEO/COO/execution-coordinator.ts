@@ -35,9 +35,20 @@ export async function dispatchPlan(options: {
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
       const status = res.status;
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
+      // Only a completed department may unlock dependent plan packages.
+      // Approval, denial, recovery, and failure states remain visible in results
+      // while the scheduler marks this node non-successful and blocks dependents.
+      if (status !== 'completed' && status !== 'completed_with_warnings') {
+        throw new VirError(`Department package ${nodeId} ended with status: ${status}`, {
+          code: status === 'awaiting_approval' ? 'APPROVAL_REQUIRED' : status === 'recovery_required' ? 'RECOVERY_REQUIRED' : 'DEPARTMENT_NOT_COMPLETED',
+          category: 'execution',
+          retryable: false,
+        });
+      }
     } catch (err) {
       if (ctx.signal.aborted || signal?.aborted) throw err;
-      results.set(nodeId, { status: 'failed', report: null });
+      if (!results.has(nodeId)) results.set(nodeId, { status: 'failed', report: null });
+      throw err;
     }
     return results.get(nodeId);
   };
