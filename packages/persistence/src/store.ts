@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { VirError } from '@virca/core';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
@@ -104,12 +105,27 @@ export function createFileStore(options: { dir: string }): RecordStore {
     const obj: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [key, value] of records) obj[key] = value;
     const destination = filePath(collection);
-    const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
+    const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
+    let fd: number | undefined;
     try {
       fsSync.mkdirSync(dir, { recursive: true });
-      fsSync.writeFileSync(temporary, JSON.stringify(obj), { encoding: 'utf8', flag: 'wx' });
+      fd = fsSync.openSync(temporary, 'wx', 0o600);
+      fsSync.writeFileSync(fd, JSON.stringify(obj), { encoding: 'utf8' });
+      fsSync.fsyncSync(fd);
+      fsSync.closeSync(fd);
+      fd = undefined;
       fsSync.renameSync(temporary, destination);
+      // Directory fsync improves rename durability where supported; some platforms
+      // do not allow opening or syncing directories, so the atomic rename remains
+      // the portable commit point.
+      try {
+        const dirFd = fsSync.openSync(dir, 'r');
+        try { fsSync.fsyncSync(dirFd); } finally { fsSync.closeSync(dirFd); }
+      } catch { /* best-effort directory durability */ }
     } catch (error) {
+      if (fd !== undefined) {
+        try { fsSync.closeSync(fd); } catch { /* best-effort descriptor cleanup */ }
+      }
       try { fsSync.unlinkSync(temporary); } catch { /* best-effort temporary-file cleanup */ }
       throw new VirError('Failed to persist record-store collection', {
         code: 'STORE_WRITE_FAILED',
@@ -161,11 +177,33 @@ export function createFileStore(options: { dir: string }): RecordStore {
             retryable: false,
           });
         }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new VirError(`Invalid collection data in store file: ${entry}`, {
+            code: 'INVALID_STORE_FILE',
+            category: 'validation',
+            retryable: false,
+          });
+        }
+        // Validate the filename-derived collection and every persisted record key
+        // before publishing any part of this collection into the live store.
+        try { filePath(collection); } catch (error) {
+          throw new VirError(`Invalid collection name in store file: ${entry}`, {
+            code: 'INVALID_STORE_FILE',
+            category: 'validation',
+            retryable: false,
+            cause: error,
+          });
+        }
         const m = new Map<string, unknown>();
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-            m.set(k, clone(v));
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!k.trim()) {
+            throw new VirError(`Blank record id in store file: ${entry}`, {
+              code: 'INVALID_STORE_FILE',
+              category: 'validation',
+              retryable: false,
+            });
           }
+          m.set(k, clone(v));
         }
         data.set(collection, m);
       }
