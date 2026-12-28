@@ -1854,15 +1854,50 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (_sm && req.method === 'GET') {
         const id = decodeURIComponent(_sm[1]!);
         try {
-          const sessionStore = await ensureDurableWebSession();
-          const s = sessionStore.get(id);
+          const sessionStore = await ensureDurableWebSession(false);
+          let s = sessionStore.get(id);
+          // Import a legacy session on demand, but never resolve arbitrary paths.
+          if (!s && /^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+            const legacyPath = path.join(sessionsDir, id + '.json');
+            try {
+              const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+              if (legacy && legacy.id === id && Array.isArray(legacy.messages)) {
+                const createdAt = Number.isFinite(legacy.created) ? Number(legacy.created) : Date.now();
+                s = sessionStore.create({
+                  id,
+                  title: String(legacy.name ?? legacy.title ?? 'Session').slice(0, 120),
+                  metadata: {
+                    ...(legacy.parent ? { parentSessionId: String(legacy.parent) } : {}),
+                    importedFromLegacy: true,
+                  },
+                });
+                for (const message of legacy.messages) {
+                  const role = String(message?.role ?? 'user');
+                  const text = String(message?.text ?? message?.content ?? '');
+                  if (!text.trim()) continue;
+                  s = sessionStore.append(id, {
+                    role, content: text,
+                    ...(message?.id ? { id: String(message.id) } : {}),
+                    metadata: {
+                      ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+                      ...(message?.toolCalls ? { tool_calls: message.toolCalls } : {}),
+                    },
+                    expectedRevision: s.revision,
+                  });
+                }
+              }
+            } catch (error: any) {
+              if (error?.code !== 'ENOENT') throw error;
+            }
+          }
           if (!s) { json(res, 404, { error: 'not found' }); return; }
           json(res, 200, { session: {
             id: s.id, title: s.title || 'Session', status: s.status,
             created: s.createdAt, updated: s.updatedAt, revision: s.revision,
-            parent: s.metadata?.parent ?? null,
+            parent: s.metadata?.parentSessionId ?? null,
             messages: s.messages.map((m: any) => ({
-              id: m.id, role: m.role, text: m.content, ts: m.createdAt,
+              id: m.metadata?.legacyMessageId || m.id, role: m.role, text: m.content,
+              ts: m.metadata?.legacyTimestamp || m.createdAt,
               ...(m.metadata?.tool_calls ? { toolCalls: m.metadata.tool_calls } : {}),
             })),
           } });
@@ -1873,9 +1908,42 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const body = await readBody(req);
         const id = String(body.id || ('s_' + crypto.randomBytes(4).toString('hex')));
         try {
-          const sessionStore = await ensureDurableWebSession();
-          const session = sessionStore.create({ id, title: String(body.title || 'Session') });
-          json(res, 201, { ok: true, session: { id: session.id, title: session.title, status: session.status, created: session.createdAt, updated: session.updatedAt } });
+          const sessionStore = await ensureDurableWebSession(false);
+          let session = sessionStore.create({
+            id,
+            title: String(body.title || 'Session').slice(0, 120),
+            metadata: {
+              ...(body.parent ? { parentSessionId: String(body.parent) } : {}),
+              ...(body.model ? { model: String(body.model).slice(0, 120) } : {}),
+              ...(Number.isFinite(body.created) ? { legacyCreatedAt: Number(body.created) } : {}),
+            },
+          });
+          if (body.messages !== undefined && !Array.isArray(body.messages)) {
+            sessionStore.delete(id);
+            json(res, 400, { error: 'messages must be an array' });
+            return;
+          }
+          const importedMessages = Array.isArray(body.messages) ? body.messages : [];
+          if (importedMessages.length > 10000) {
+            sessionStore.delete(id);
+            json(res, 413, { error: 'session contains too many messages' });
+            return;
+          }
+          for (const message of importedMessages) {
+            const role = String(message?.role ?? '');
+            const content = String(message?.text ?? message?.content ?? '');
+            if (!role.trim() || !content.trim()) continue;
+            session = sessionStore.append(id, {
+              role, content,
+              ...(message?.id ? { id: String(message.id) } : {}),
+              metadata: {
+                ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+                ...(Array.isArray(message?.toolCalls) ? { tool_calls: message.toolCalls } : {}),
+              },
+              expectedRevision: session.revision,
+            });
+          }
+          json(res, 201, { ok: true, session: { id: session.id, title: session.title, status: session.status, created: session.createdAt, updated: session.updatedAt, messageCount: session.messages.length } });
         } catch (error: any) { json(res, 409, { error: error?.message || 'session create failed' }); }
         return;
       }
