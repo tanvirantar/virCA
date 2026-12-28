@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { resolveConfinedPath } from './safe-file.js';
 
 export interface PreviewDetectResult {
   command: string | null;
@@ -34,19 +35,25 @@ const STATIC_SERVER_CODE = `
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const root = path.resolve(process.argv[2]);
+const root = fs.realpathSync(path.resolve(process.argv[2]));
 const port = Number(process.argv[3] || 4173);
 const types = { '.html':'text/html', '.js':'application/javascript', '.css':'text/css', '.json':'application/json', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.txt':'text/plain' };
 http.createServer((req,res) => {
   let p = decodeURIComponent((req.url || '/').split('?')[0]);
   if (p === '/') p = '/index.html';
   const full = path.resolve(root, '.' + p);
-  if (!full.startsWith(root)) { res.writeHead(403); res.end('forbidden'); return; }
-  fs.stat(full, (err, st) => {
-    if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
-    const ext = path.extname(full).toLowerCase();
-    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
-    fs.createReadStream(full).pipe(res);
+  const relative = path.relative(root, full);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) { res.writeHead(403); res.end('forbidden'); return; }
+  fs.realpath(full, (realErr, realFile) => {
+    if (realErr) { res.writeHead(404); res.end('not found'); return; }
+    const realRelative = path.relative(root, realFile);
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) { res.writeHead(403); res.end('forbidden'); return; }
+    fs.stat(realFile, (err, st) => {
+      if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
+      const ext = path.extname(realFile).toLowerCase();
+      res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+      fs.createReadStream(realFile).pipe(res);
+    });
   });
 }).listen(port, '127.0.0.1', () => { console.log('READY ' + port); });
 `;
@@ -184,8 +191,10 @@ export async function captureScreenshot(url: string, options?: { root?: unknown;
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = options?.out ? path.resolve(outDir, options.out) : path.join(outDir, `screenshot-${Date.now()}.png`);
 
-  // confinement check
-  if (!outFile.startsWith(outDir)) {
+  // Resolve against the real preview directory and reject traversal or symlink escapes.
+  try {
+    resolveConfinedPath(outDir, path.relative(outDir, outFile));
+  } catch {
     return { available: false, path: null, message: 'output path escapes preview folder' };
   }
 
