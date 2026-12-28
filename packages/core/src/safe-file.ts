@@ -212,7 +212,11 @@ export function writePdf(
   content: unknown,
   options?: SafeFileWriteOptions,
 ): string {
-  return writeFileSyncSafe(root, filePath, textToPdf(String(content ?? '')), options);
+  if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {
+    throw new PathConfinementError('PDF output path must end with .pdf');
+  }
+  // Reuse the same permission and Plan Mode checks as every other file write.
+  return safeWriteFile(root, filePath, textToPdf(String(content ?? '')), options);
 }
 
 export function safeEditFile(
