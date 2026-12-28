@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { VirError } from '@virca/core';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
@@ -21,22 +22,71 @@ export interface ImportSnapshotOptions {
 
 export function exportSnapshot(options: ExportSnapshotOptions): void {
   const { store, path: filePath } = options;
-  const collections = store.collections();
-  const snapshot: Record<string, unknown> = { formatVersion: FORMAT_VERSION };
-  for (const c of collections) {
-    const obj: Record<string, unknown> = {};
-    const ids = store.ids(c);
-    const values = store.list(c);
-    ids.forEach((id, i) => {
-      obj[id] = values[i];
-    });
-    snapshot[c] = obj;
+  const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  snapshot['formatVersion'] = FORMAT_VERSION;
+  for (const collection of store.collections()) {
+    const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const id of store.ids(collection)) records[id] = store.get(collection, id);
+    snapshot[collection] = records;
   }
   const dir = path.dirname(filePath);
-  fsSync.mkdirSync(dir, { recursive: true });
-  const tmp = filePath + '.tmp';
-  fsSync.writeFileSync(tmp, JSON.stringify(snapshot), 'utf8');
-  fsSync.renameSync(tmp, filePath);
+  const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    fsSync.mkdirSync(dir, { recursive: true });
+    fsSync.writeFileSync(temporary, JSON.stringify(snapshot), { encoding: 'utf8', flag: 'wx' });
+    fsSync.renameSync(temporary, filePath);
+  } catch (error) {
+    try { fsSync.unlinkSync(temporary); } catch { /* best-effort temporary-file cleanup */ }
+    throw new VirError('Snapshot export failed', {
+      code: 'SNAPSHOT_EXPORT_FAILED',
+      category: 'storage',
+      retryable: true,
+      cause: error,
+    });
+  }
+}
+
+interface SnapshotRecord {
+  collection: string;
+  id: string;
+  value: unknown;
+}
+
+function validateSnapshot(parsed: unknown): SnapshotRecord[] {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail('Snapshot must be a JSON object');
+  const snapshot = parsed as Record<string, unknown>;
+  if (snapshot['formatVersion'] !== FORMAT_VERSION) fail('Snapshot format version is not supported');
+  const records: SnapshotRecord[] = [];
+  for (const [collection, value] of Object.entries(snapshot)) {
+    if (collection === 'formatVersion') continue;
+    if (!collection.trim() || collection.includes('/') || collection.includes('\\\\')) {
+      fail(`Snapshot collection name is invalid: ${collection}`);
+    }
+    if (Array.isArray(value)) {
+      const seen = new Set<string>();
+      for (const item of value) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          fail(`Snapshot record in '${collection}' must be an object`);
+        }
+        const id = (item as { id?: unknown }).id;
+        if (typeof id !== 'string' || !id.trim()) {
+          fail(`Snapshot record in '${collection}' is missing a valid id`);
+        }
+        if (seen.has(id)) fail(`Snapshot record id is duplicated in '${collection}': ${id}`);
+        seen.add(id);
+        records.push({ collection, id, value: item });
+      }
+      continue;
+    }
+    if (!value || typeof value !== 'object') {
+      fail(`Snapshot collection '${collection}' must be an object or array`);
+    }
+    for (const [id, item] of Object.entries(value as Record<string, unknown>)) {
+      if (!id.trim()) fail(`Snapshot record in '${collection}' has blank id`);
+      records.push({ collection, id, value: item });
+    }
+  }
+  return records;
 }
 
 export function importSnapshot(options: ImportSnapshotOptions): void {
@@ -61,33 +111,43 @@ export function importSnapshot(options: ImportSnapshotOptions): void {
       retryable: false,
     });
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    fail('Snapshot must be a JSON object');
+
+  // Validate the complete payload before the first write.
+  const records = validateSnapshot(parsed);
+  const affected = [...new Set(records.map((record) => record.collection))];
+  const originals = new Map<string, Map<string, unknown>>();
+  for (const collection of affected) {
+    const original = new Map<string, unknown>();
+    for (const id of store.ids(collection)) original.set(id, store.get(collection, id));
+    originals.set(collection, original);
   }
-  const snap = parsed as Record<string, unknown>;
-  if (snap['formatVersion'] !== FORMAT_VERSION) {
-    fail('Snapshot format version is not supported');
-  }
-  for (const [collection, value] of Object.entries(snap)) {
-    if (collection === 'formatVersion') continue;
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const id = (item && typeof item === 'object' && !Array.isArray(item))
-          ? (item as { id?: unknown }).id
-          : undefined;
-        if (typeof id !== 'string' || id.trim().length === 0) {
-          fail(`Snapshot record in '${collection}' is missing a valid id`);
+
+  try {
+    for (const record of records) {
+      store.put(record.collection, record.id, record.value, { replace: true });
+    }
+  } catch (error) {
+    try {
+      for (const collection of affected) {
+        const original = originals.get(collection)!;
+        for (const id of store.ids(collection)) {
+          if (!original.has(id)) store.delete(collection, id);
         }
-        store.put(collection, id, item, { replace: true });
+        for (const [id, value] of original) store.put(collection, id, value, { replace: true });
       }
-      continue;
+    } catch (rollbackError) {
+      throw new VirError('Snapshot import failed and rollback could not restore the previous data', {
+        code: 'SNAPSHOT_IMPORT_ROLLBACK_FAILED',
+        category: 'storage',
+        retryable: false,
+        cause: rollbackError,
+      });
     }
-    if (!value || typeof value !== 'object') {
-      fail(`Snapshot collection '${collection}' must be an object or array`);
-    }
-    for (const [id, item] of Object.entries(value as Record<string, unknown>)) {
-      if (id.trim().length === 0) fail(`Snapshot record in '${collection}' has blank id`);
-      store.put(collection, id, item, { replace: true });
-    }
+    throw new VirError('Snapshot import failed; previous data was restored', {
+      code: 'SNAPSHOT_IMPORT_FAILED',
+      category: 'storage',
+      retryable: true,
+      cause: error,
+    });
   }
 }
