@@ -69,8 +69,10 @@ describe('conversation quality routing', () => {
     )?.content ?? '';
     assert.match(summary, /latest correction as the active direction/i);
     assert.match(summary, /Actually, I meant a JSON exporter, not CSV/);
-    assert.match(summary, /Superseded earlier goal/);
+    assert.match(summary, /Earlier user requests \(historical context/);
     assert.match(summary, /Build a command-line tool that exports CSV files/);
+    const recentSection = String(summary).split('Recent user requests and constraints:')[1]?.split('Decisions and implementation direction')[0] ?? '';
+    assert.doesNotMatch(recentSection, /CSV files/);
   });
 
   it('recognizes Bangla corrections as the active direction in compacted context', () => {
@@ -85,7 +87,7 @@ describe('conversation quality routing', () => {
       message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
     )?.content ?? '';
     assert.match(summary, /JSON exporter বলতে চেয়েছি/);
-    assert.match(summary, /Superseded earlier goal/);
+    assert.match(summary, /Earlier user requests \(historical context/);
   });
 
   it('applies context budgeting to provider requests without mutating the durable message history', async () => {
