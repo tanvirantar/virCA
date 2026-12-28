@@ -529,6 +529,92 @@ export function completeDurableOrchestration(
 }
 
 
+
+export interface DurableOrchestrationStatus {
+  readonly parent: import('@virca/persistence').TaskRecord;
+  readonly ready: readonly import('@virca/persistence').TaskRecord[];
+  readonly running: readonly import('@virca/persistence').TaskRecord[];
+  readonly blocked: readonly import('@virca/persistence').TaskRecord[];
+  readonly failed: readonly import('@virca/persistence').TaskRecord[];
+  readonly interrupted: readonly import('@virca/persistence').TaskRecord[];
+  readonly completed: readonly import('@virca/persistence').TaskRecord[];
+  readonly cancelled: readonly import('@virca/persistence').TaskRecord[];
+  readonly canComplete: boolean;
+}
+
+/** Rebuild orchestration progress from durable task records without executing work. */
+export function inspectDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+): DurableOrchestrationStatus {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) fail('task store and parent task id are required');
+  const parent = store.get(parentTaskId);
+  if (!parent) fail(`orchestration parent not found: ${parentTaskId}`);
+  const children = store.children(parentTaskId);
+  const completedIds = new Set(children
+    .filter((task) => task.status === 'completed')
+    .map((task) => task.metadata?.subtaskId)
+    .filter((id): id is string => typeof id === 'string'));
+  const ready: import('@virca/persistence').TaskRecord[] = [];
+  const blocked: import('@virca/persistence').TaskRecord[] = [];
+  for (const task of children) {
+    if (task.status !== 'queued') continue;
+    const dependencies = task.metadata?.dependsOn;
+    if (Array.isArray(dependencies) && dependencies.every((id) => typeof id === 'string' && completedIds.has(id))) {
+      ready.push(freezeCopy(task));
+    } else if (Array.isArray(dependencies)) {
+      blocked.push(freezeCopy(task));
+    } else {
+      ready.push(freezeCopy(task));
+    }
+  }
+  const byStatus = (status: import('@virca/persistence').TaskRecord['status']) =>
+    Object.freeze(children.filter((task) => task.status === status).map((task) => freezeCopy(task)));
+  const activeStatuses = ['queued', 'running', 'interrupted'] as const;
+  const canComplete = children.every((task) => !activeStatuses.includes(task.status as typeof activeStatuses[number]));
+  return freezeCopy({
+    parent,
+    ready,
+    running: byStatus('running'),
+    blocked,
+    failed: byStatus('failed'),
+    interrupted: byStatus('interrupted'),
+    completed: byStatus('completed'),
+    cancelled: byStatus('cancelled'),
+    canComplete,
+  }) as DurableOrchestrationStatus;
+}
+
+/**
+ * Requeue one failed/interrupted child only after explicit review, while its parent
+ * is running and all prerequisite subtasks remain completed. This never dispatches it.
+ */
+export function authorizeDurableSubtaskRetry(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  subtaskTaskId: string,
+  expectedRevision?: number,
+): import('@virca/persistence').TaskRecord {
+  if (!store || !parentTaskId?.trim() || !subtaskTaskId?.trim()) fail('task store, parent id and subtask id are required');
+  const parent = store.get(parentTaskId);
+  if (!parent || parent.status !== 'running') fail('subtask retry requires a running orchestration parent');
+  const child = store.get(subtaskTaskId);
+  if (!child || child.parentTaskId !== parentTaskId) fail('subtask does not belong to this orchestration');
+  if (expectedRevision !== undefined && child.revision !== expectedRevision) fail('subtask revision changed; reload before retry authorization');
+  if (child.status !== 'failed' && child.status !== 'interrupted') fail('only failed or interrupted subtasks can be retried');
+  const dependencies = child.metadata?.dependsOn;
+  if (Array.isArray(dependencies)) {
+    const completed = new Set(store.children(parentTaskId)
+      .filter((task) => task.status === 'completed')
+      .map((task) => task.metadata?.subtaskId)
+      .filter((id): id is string => typeof id === 'string'));
+    if (!dependencies.every((id) => typeof id === 'string' && completed.has(id))) {
+      fail('subtask retry is blocked because one or more prerequisites are not completed');
+    }
+  }
+  return store.authorizeRetry(subtaskTaskId, child.revision);
+}
+
 /** Mark the durable orchestration as running before dispatching its first worker. */
 export function startDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
