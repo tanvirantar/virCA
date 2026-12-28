@@ -1034,9 +1034,16 @@ export async function runDurableOrchestration(
         const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
         if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
         if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
-        disallowedVerifierIds = batch.candidates.map((candidate) => candidate?.modelId).filter((id): id is string => typeof id === 'string');
         const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
         const decision = reconcile({ subtaskId, candidates: batch.candidates });
+        // Use the normalized IDs accepted by reconciliation so whitespace or
+        // duplicate formatting cannot bypass verifier/synthesizer separation.
+        disallowedVerifierIds = [...new Set(batch.candidates.map((candidate) => {
+          if (!isPlainObject(candidate) || typeof candidate.modelId !== 'string') {
+            fail('candidate worker returned a candidate without a valid model ID');
+          }
+          return candidate.modelId.trim();
+        }))];
         let output: unknown;
         let producerId: string;
         if (batch.evidenceRefs !== undefined &&
