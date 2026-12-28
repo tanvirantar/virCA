@@ -406,7 +406,7 @@ describe('@virca/models-department', () => {
       invoke: async (request: any) => {
         invokedModel = request.modelId;
         requestTools = request.tools ?? [];
-        reviewerPrompt = request.prompt;
+        reviewerPrompt = JSON.stringify(request.messages ?? request.prompt);
         return { modelId: request.modelId, text: JSON.stringify({ status: 'passed', summary: 'Evidence supports the implementation result.' }) };
       },
     };
