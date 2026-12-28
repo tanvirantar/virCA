@@ -41,6 +41,25 @@ describe('safe shell command execution', () => {
     assert.ok(result.output.includes(path.resolve(root)));
   });
 
+  it('rejects working directories outside the project root, including symlinks', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-root-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-outside-'));
+    fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.virca', 'permissions.json'), JSON.stringify({
+      rules: [{ effect: 'allow', tool: 'bash' }],
+    }));
+    assert.throws(
+      () => runShellCommand({ command: 'pwd', cwd: outside, root }),
+      /working directory must remain inside the project root/i,
+    );
+    const link = path.join(root, 'outside-link');
+    fs.symlinkSync(outside, link, 'dir');
+    assert.throws(
+      () => runShellCommand({ command: 'pwd', cwd: link, root }),
+      /working directory must remain inside the project root/i,
+    );
+  });
+
   it('denied approval blocks risky command', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-'));
     const file = path.join(root, 'a.txt');
