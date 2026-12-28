@@ -26,7 +26,13 @@ let notifier: Notifier | null = null;
 let logger: Logger | null = null;
 
 export function setPermissionLogger(l: Logger | null): void { logger = l; }
-const pending = new Map<string, { req: PermissionRequest; resolve: (a: PermissionAnswer) => void; timer: NodeJS.Timeout }>();
+const pending = new Map<string, {
+  req: PermissionRequest;
+  resolve: (a: PermissionAnswer) => void;
+  timer: NodeJS.Timeout;
+  signal?: AbortSignal;
+  abortHandler?: () => void;
+}>();
 
 export function setPermissionNotifier(n: Notifier | null): void {
   notifier = n;
@@ -44,6 +50,7 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
   const p = pending.get(id);
   if (!p) return false;
   clearTimeout(p.timer);
+  if (p.signal && p.abortHandler) p.signal.removeEventListener('abort', p.abortHandler);
   pending.delete(id);
   if (logger) logger('permission answer: ' + id + ' -> ' + answer);
   p.resolve(answer);
@@ -52,7 +59,8 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
 
 function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
 
-export async function requestPermission(ctx: { tool: string; path?: string; command?: string }): Promise<PermissionAnswer> {
+export async function requestPermission(ctx: { tool: string; path?: string; command?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
+  if (ctx.signal?.aborted) return 'deny';
   const root = process.env.VIRCA_ROOT || process.cwd();
   const rules = loadPermissionRules(root);
   const decision = checkPermission(rules, ctx);
@@ -73,13 +81,38 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
   };
   return new Promise<PermissionAnswer>((resolve) => {
     const timer = setTimeout(() => {
-      if (pending.has(req.id)) {
+      const entry = pending.get(req.id);
+      if (entry) {
+        if (entry.signal && entry.abortHandler) entry.signal.removeEventListener('abort', entry.abortHandler);
         pending.delete(req.id);
         if (logger) logger('permission auto-denied (timeout): ' + req.id);
         resolve('deny');
       }
     }, timeoutMs());
-    pending.set(req.id, { req, resolve, timer });
+    const entry: {
+      req: PermissionRequest;
+      resolve: (answer: PermissionAnswer) => void;
+      timer: NodeJS.Timeout;
+      signal?: AbortSignal;
+      abortHandler?: () => void;
+    } = { req, resolve, timer };
+    if (ctx.signal) {
+      entry.signal = ctx.signal;
+      entry.abortHandler = () => {
+        const current = pending.get(req.id);
+        if (!current) return;
+        clearTimeout(current.timer);
+        pending.delete(req.id);
+        if (logger) logger('permission cancelled: ' + req.id);
+        current.resolve('deny');
+      };
+      ctx.signal.addEventListener('abort', entry.abortHandler, { once: true });
+    }
+    pending.set(req.id, entry);
+    if (ctx.signal?.aborted) {
+      entry.abortHandler?.();
+      return;
+    }
     if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
     try { notifier!(req); } catch {}
   });
