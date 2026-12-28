@@ -631,8 +631,11 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
       'Complete this subtask and return a concise, self-contained result. Do not claim actions that were not completed.',
     ].filter(Boolean).join('\n\n');
     const result = await runAgentLoop({
-      provider: options.provider, modelId, root: options.root, prompt, systemPrompt: options.systemPrompt,
-      signal, maxToolCalls: options.maxToolCalls, timeoutMs: options.timeoutMs,
+      provider: options.provider, modelId, prompt, signal,
+      ...(options.root !== undefined ? { root: options.root } : {}),
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.maxToolCalls !== undefined ? { maxToolCalls: options.maxToolCalls } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
     if (result.cancelled || result.reason !== 'completed') throw new Error('agent worker did not complete (' + result.reason + ')');
     return {
