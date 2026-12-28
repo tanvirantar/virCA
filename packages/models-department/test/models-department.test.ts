@@ -905,21 +905,28 @@ describe('@virca/models-department', () => {
     registry.register(baseModel('candidate-one', 'provider-one', ['tools'], false));
     registry.register(baseModel('candidate-two', 'provider-two', ['tools'], false));
     const invoked: string[] = [];
+    const toolNamesByModel: Record<string, string[]> = {};
     const provider = {
       invoke: async (request: any) => {
         invoked.push(request.modelId);
-        assert.deepEqual(request.tools ?? [], []);
+        toolNamesByModel[request.modelId] = (request.tools ?? []).map((tool: any) => tool.name);
         return { modelId: request.modelId, text: 'Finding from ' + request.modelId };
       },
     };
     const collect = createAgentLoopDurableCandidateWorker({
       provider, registry, modelIds: ['candidate-one', 'candidate-two'],
+      tools: [
+        { name: 'inspect', description: 'Read-only inspect', parameters: {}, readOnly: true, handler: async () => 'ok' },
+        { name: 'modify', description: 'Mutating tool', parameters: {}, needsPermission: true, handler: async () => 'changed' },
+      ] as any,
     });
     const batch = await collect({
       parentTaskId: 'candidate-parent',
       task: { id: 'candidate-task', title: 'Compare findings', input: '', metadata: { subtaskId: 'compare' } } as any,
     });
     assert.deepEqual(invoked.sort(), ['candidate-one', 'candidate-two']);
+    assert.deepEqual(toolNamesByModel['candidate-one'], ['inspect']);
+    assert.deepEqual(toolNamesByModel['candidate-two'], ['inspect']);
     assert.equal(batch.candidates.length, 2);
     assert.ok(batch.candidates.every((candidate) => candidate.verification === 'inconclusive'));
     assert.ok(batch.candidates.every((candidate) => candidate.confidence === 0.5));
