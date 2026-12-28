@@ -54,7 +54,7 @@ const SCOPES: MemoryScope[] = ['global', 'project', 'session'];
 const NEGATION_TERMS = new Set(['not', 'no', 'never', 'cannot', 'না', 'নয়', 'নেই']);
 
 function hasNegation(value: string): boolean {
-  if (/\\b(?:don't|doesn't|can't|won't)\\b/i.test(value)) return true;
+  if (/\b(?:don't|doesn't|can't|won't)\b/i.test(value)) return true;
   for (const term of terms(value)) if (NEGATION_TERMS.has(term)) return true;
   return false;
 }
