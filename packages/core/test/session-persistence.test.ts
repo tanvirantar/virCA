@@ -124,4 +124,85 @@ describe('agent session persistence', () => {
     assert.equal(sessions.records.get('chat-2')!.status, 'active');
     assert.ok(sessions.records.get('chat-2')!.messages.some((m) => m.content === 'Please inspect the current project state'));
   });
+  it('persists a tool-call intent before invoking its handler and saves each result immediately', async () => {
+    const sessions = createTestSessionStore();
+    let intentWasDurableBeforeHandler = false;
+    let calls = 0;
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async () => {
+        calls++;
+        if (calls === 1) return { text: '', toolCalls: [{ id: 'call-safe-1', name: 'inspect_state', arguments: '{}' }] };
+        return { text: 'Inspection complete.' };
+      },
+    };
+    await runAgentLoop({
+      provider,
+      prompt: 'Inspect state',
+      sessionStore: sessions,
+      sessionId: 'chat-tool-durability',
+      tools: [{
+        name: 'inspect_state',
+        description: 'Inspect state',
+        parameters: { type: 'object', properties: {} },
+        handler: () => {
+          const saved = sessions.records.get('chat-tool-durability')!.messages;
+          intentWasDurableBeforeHandler = saved.some((message) =>
+            message.role === 'assistant' && Array.isArray(message.metadata?.tool_calls) &&
+            message.metadata.tool_calls.some((call: any) => call.id === 'call-safe-1'),
+          );
+          return { ok: true };
+        },
+      }],
+    });
+    const saved = sessions.records.get('chat-tool-durability')!.messages;
+    assert.equal(intentWasDurableBeforeHandler, true);
+    assert.ok(saved.some((message) => message.role === 'tool' && message.metadata?.tool_call_id === 'call-safe-1'));
+  });
+
+  it('closes an orphaned tool call as unknown after interruption instead of replaying it', async () => {
+    const sessions = createTestSessionStore();
+    sessions.records.set('chat-orphan-tool', {
+      id: 'chat-orphan-tool',
+      status: 'interrupted',
+      revision: 2,
+      messages: [
+        { role: 'user', content: 'Perform an action' },
+        { role: 'assistant', content: '', metadata: {
+          tool_calls: [{ id: 'call-unknown-1', name: 'external_action', arguments: '{}' }],
+        } },
+      ],
+    });
+    let observed: any[] = [];
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async (request: any) => {
+        observed = request.messages;
+        return { text: 'I inspected the interrupted action and will not repeat it automatically.' };
+      },
+    };
+    let actionExecutions = 0;
+    await runAgentLoop({
+      provider,
+      prompt: 'Continue safely',
+      sessionStore: sessions,
+      sessionId: 'chat-orphan-tool',
+      tools: [{
+        name: 'external_action',
+        description: 'External action',
+        parameters: { type: 'object', properties: {} },
+        handler: () => { actionExecutions++; return { ok: true }; },
+      }],
+    });
+    const recovered = observed.find((message) =>
+      message.role === 'tool' && message.tool_call_id === 'call-unknown-1',
+    );
+    assert.ok(recovered);
+    assert.match(String(recovered.content), /"outcome":"unknown"/);
+    assert.equal(actionExecutions, 0);
+    assert.ok(sessions.records.get('chat-orphan-tool')!.messages.some((message) =>
+      message.role === 'tool' && message.metadata?.tool_call_id === 'call-unknown-1',
+    ));
+  });
+
 });
