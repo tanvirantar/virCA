@@ -47,6 +47,16 @@ export function trimToolOutputs(messages: ContextMessage[], options: ContextOpti
   });
 }
 
+function fitSummaryMessage(message: ContextMessage, maxTokens: number): ContextMessage {
+  const content = typeof message.content === 'string' ? message.content : '';
+  const maxChars = Math.max(128, Math.floor(maxTokens * 3.5));
+  if (content.length <= maxChars) return cloneMessage(message);
+  return {
+    ...message,
+    content: content.slice(0, Math.floor(maxChars * 0.75)) + '\\n...[older context summary shortened]...\\n' + content.slice(-Math.floor(maxChars * 0.25)),
+  };
+}
+
 function summarizeMessages(messages: ContextMessage[]): string {
   const requests: string[] = [];
   const assistantNotes: string[] = [];
@@ -155,8 +165,9 @@ export function manageContext(messages: ContextMessage[], options: ContextOption
   const available = Math.max(32, budget - tokenCount(fixed) - (newest ? estimateTokens(messageText(newest)) + 4 : 0));
   const older = nonSystem.slice(0, -1);
   const summary = older.length ? summarizeMessages(older) : '';
-  const result = [...fixed];
-  if (summary) result.push(fitNewestMessage({ role: 'user', content: summary }, Math.floor(available * 0.55)));
+  // The configured budget is soft: system instructions and the newest active
+  // message are never discarded, even when they alone exceed the estimate.\n  const result = [...fixed];
+  if (summary) result.push(fitSummaryMessage({ role: 'user', content: summary }, Math.floor(available * 0.55)));
   // Never truncate the newest user/assistant/tool message: it may contain the
   // exact active request, a correction, or a tool result needed to continue.
   if (newest) result.push(cloneMessage(newest));
