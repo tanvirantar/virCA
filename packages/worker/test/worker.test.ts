@@ -74,6 +74,50 @@ describe('@virca/worker - engine', () => {
     assert.equal(r.status, 'cancelled');
   });
 
+  it('does not start a worker when the parent signal is already aborted', async () => {
+    let called = false;
+    const controller = new AbortController();
+    controller.abort();
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => { called = true; return 'x'; } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const r = await eng.run({ workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'c', signal: controller.signal });
+    assert.equal(r.status, 'cancelled');
+    assert.equal(called, false);
+  });
+
+  it('relays parent cancellation to the worker and settles as cancelled', async () => {
+    let workerSignal: AbortSignal | undefined;
+    const controller = new AbortController();
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({
+      execute: async (ctx) => {
+        workerSignal = ctx.signal;
+        return new Promise((_, reject) => {
+          ctx.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+        });
+      },
+    }));
+    const eng = createWorkerEngine({ registry: reg });
+    const pending = eng.run({ workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'c', timeoutMs: 1000, signal: controller.signal });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    const r = await pending;
+    assert.equal(workerSignal?.aborted, true);
+    assert.equal(r.status, 'cancelled');
+  });
+
+  it('rejects invalid timeout values without invoking the worker', async () => {
+    let called = false;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => { called = true; return 'x'; } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const r = await eng.run({ workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'c', timeoutMs: 0 });
+    assert.equal(r.status, 'failure');
+    assert.equal(r.error?.code, 'INVALID_TIMEOUT');
+    assert.equal(called, false);
+  });
+
   it('malformed output rejected', async () => {
     const w = makeWorker({ execute: async () => ({ status: 'bogus' }) });
     const reg = new Map<string, Worker>();
