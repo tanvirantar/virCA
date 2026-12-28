@@ -266,6 +266,18 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
+      // A provider response may arrive just as the user cancels the run.
+      // Re-check the signal before every tool so no queued side effect starts afterward.
+      if (signal?.aborted) {
+        cancelled = true;
+        reason = 'cancelled';
+        const r = { cancelled: true, reason: 'run cancelled before tool execution' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: {}, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        break;
+      }
       let args: any = {};
       try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = {}; }
       if (options.onToolCall) options.onToolCall(name, args);
@@ -327,7 +339,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         seenFailures.delete(sig);
       }
     }
-    if (reason === 'repeated_failures') break;
+    if (cancelled || reason === 'repeated_failures') break;
     const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
     for (const sm of (steered || [])) {
       messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
