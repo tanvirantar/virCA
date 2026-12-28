@@ -35,6 +35,7 @@ import {
   claimReadyDurableSubtasks,
   completeDurableSubtask,
   runDurableOrchestration,
+  createAgentLoopDurableWorker,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -288,6 +289,31 @@ describe('@virca/models-department', () => {
     assert.equal(resumed.reason, 'completed');
     assert.equal(resumed.parent.status, 'completed');
     assert.equal(resumed.completed.length, 2);
+  });
+
+  it('adapts the core agent loop into a model-selected durable worker', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('worker-model', 'provider-worker', ['tools'], false));
+    let invokedModel = '';
+    const provider = {
+      invoke: async (request: any) => {
+        invokedModel = request.modelId;
+        return { modelId: request.modelId, text: 'Subtask completed successfully.' };
+      },
+    };
+    const plan = decomposeTask({ taskId: 'agent-loop-worker', subtasks: [
+      { id: 'implement', title: 'Implement the requested feature', requiredCapabilities: ['tools'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const worker = createAgentLoopDurableWorker({ provider, registry, maxToolCalls: 4 });
+    const result = await runDurableOrchestration(durable, created.parent.id, worker);
+    assert.equal(invokedModel, 'worker-model');
+    assert.equal(result.reason, 'completed');
+    assert.equal(result.parent.status, 'completed');
+    assert.equal((result.completed[0]!.result as any).output.modelId, 'worker-model');
+    assert.match((result.completed[0]!.result as any).output.text, /Subtask completed successfully/);
   });
 
   it('runs durable workers, persists outputs, and completes the parent automatically', async () => {
