@@ -192,6 +192,19 @@ describe('@virca/models-department', () => {
     assert.throws(() => assignRoles(plan, models), (e: unknown) => e instanceof VirError);
   });
 
+  it('assigns distinct specialist, reviewer and verifier models', () => {
+    const plan = decomposeTask({ taskId: 't', subtasks: [{ id: 'a', requiredCapabilities: ['tools'], role: 'specialist' }] } as any);
+    const models = [
+      baseModel('m1', 'pm1', ['tools'], false),
+      baseModel('m2', 'pm2', ['tools'], false),
+      baseModel('m3', 'pm3', ['tools'], false),
+    ];
+    const roles = assignRoles(plan, models).a;
+    assert.notEqual(roles.specialist, roles.reviewer);
+    assert.notEqual(roles.specialist, roles.verifier);
+    assert.notEqual(roles.reviewer, roles.verifier);
+  });
+
   it('orchestration reconcile skips failed and asks for synthesis on tie', () => {
     const skipped = reconcile({ subtaskId: 'a', candidates: [
       { modelId: 'm1', output: 1, verification: 'failed', confidence: 0.9 },
