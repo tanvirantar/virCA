@@ -32,6 +32,8 @@ import {
   startDurableOrchestration,
   inspectDurableOrchestration,
   authorizeDurableSubtaskRetry,
+  claimReadyDurableSubtasks,
+  completeDurableSubtask,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -254,6 +256,41 @@ describe('@virca/models-department', () => {
     assert.equal(finished.status, 'completed');
   });
 
+
+
+  it('claims ready workers and persists validated result handoffs before unlocking dependents', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore(), now: (() => { let n = 5000; return () => n++; })() });
+    const plan = decomposeTask({ taskId: 'worker-handoff', subtasks: [
+      { id: 'alpha', title: 'Alpha' },
+      { id: 'beta', title: 'Beta' },
+      { id: 'final', title: 'Final synthesis', dependsOn: ['alpha', 'beta'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const claimed = claimReadyDurableSubtasks(durable, created.parent.id, 1);
+    assert.equal(claimed.length, 1);
+    assert.equal(claimed[0]!.status, 'running');
+    assert.equal(claimReadyDurableSubtasks(durable, created.parent.id, 5).length, 1);
+    const alphaId = created.subtaskTaskIds.alpha!;
+    assert.throws(() => completeDurableSubtask(durable, created.parent.id, alphaId, {
+      subtaskId: 'wrong-task', output: { summary: 'bad' }, evidenceRefs: [],
+    }), (err: unknown) => err instanceof VirError);
+    const alpha = completeDurableSubtask(durable, created.parent.id, alphaId, {
+      subtaskId: 'alpha', output: { summary: 'alpha complete' }, evidenceRefs: ['evidence-alpha'],
+    });
+    assert.equal(alpha.status, 'completed');
+    assert.deepEqual(alpha.result, {
+      output: { summary: 'alpha complete' }, evidenceRefs: ['evidence-alpha'], subtaskId: 'alpha',
+    });
+    const nextClaim = claimReadyDurableSubtasks(durable, created.parent.id, 5);
+    assert.equal(nextClaim.length, 1);
+    assert.equal(nextClaim[0]!.metadata?.subtaskId, 'beta');
+    completeDurableSubtask(durable, created.parent.id, nextClaim[0]!.id, {
+      subtaskId: 'beta', output: { summary: 'beta complete' }, evidenceRefs: [],
+    });
+    assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['final']);
+  });
 
   it('inspects durable orchestration recovery and requires reviewed retry before redispatch', async () => {
     const { createTaskStore } = await import('@virca/persistence');
