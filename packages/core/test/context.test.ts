@@ -52,6 +52,7 @@ describe('context manager', () => {
   });
   it('rejects invalid context budgets and retention limits', () => {
     assert.throws(() => manageContext([{ role: 'user', content: 'hi' }], { budgetTokens: Number.NaN }), /budgetTokens/);
+    assert.throws(() => manageContext([{ role: 'user', content: 'hi' }], { budgetTokens: 12.5 }), /positive integer/);
     assert.throws(() => compactHistory([{ role: 'user', content: 'hi' }], { keepLast: 0 }), /keepLast/);
     assert.throws(() => trimToolOutputs([{ role: 'tool', content: 'x' }], { maxToolOutputChars: Number.POSITIVE_INFINITY }), /maxToolOutputChars/);
   });
