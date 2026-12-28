@@ -32,7 +32,7 @@ describe('web ui provider parity (jsdom)', () => {
       execSync('git config user.email t@t.com', { cwd: work });
       execSync('git config user.name t', { cwd: work });
       fs.writeFileSync(path.join(work, 'a.txt'), 'hi');
-      execSync('git add a.txt && git commit -m init', { cwd: work, shell: true });
+      execSync('git add a.txt && git commit -m init', { cwd: work });
     } catch { /* Git metadata setup is best-effort for this UI test. */ }
     const authPath = path.join(tmp, '.virCA', 'auth.json');
     fs.mkdirSync(path.dirname(authPath), { recursive: true });
@@ -46,7 +46,8 @@ describe('web ui provider parity (jsdom)', () => {
     token = server.token;
     const res = await fetch(`${base}/?token=${token}`);
     const html = await res.text();
-    const jd: any = await import('jsdom');
+    const jsdomModule = 'jsdom';
+    const jd: any = await import(jsdomModule);
     dom = new jd.JSDOM(html, {
       url: `${base}/?token=${token}`,
       resources: 'usable',
