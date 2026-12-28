@@ -66,3 +66,5 @@ The durable task store supports hierarchical work records through `parentTaskId`
 ## Durable multi-agent orchestration
 
 `@virca/models-department` can persist a validated orchestration plan using the persistence task store. One parent task represents the overall objective; each subtask is a child with its dependency IDs, role, and required capabilities in metadata. `readyDurableSubtasks` reconstructs the runnable queue from child state, so callers do not need the original in-memory plan after restart. Workers still own actual execution and must transition child records through running/completed/failed/interrupted/cancelled. Parent completion is explicit and is rejected by the task store while any child remains non-terminal. A failed or cancelled child is terminal, but the coordinator must decide whether the overall result is acceptable.
+
+`startDurableOrchestration` explicitly moves the parent into running before worker dispatch. Interrupted parents are not silently restarted; the persistence task store requires `authorizeRetry` after interruption review.
