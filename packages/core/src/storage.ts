@@ -115,7 +115,9 @@ export function storageGrep(root: string, pattern: string, dir: string = '.'): {
           content.split(/\r?\n/).forEach((line, i) => {
             if (regex.test(line)) results.push({ file: path.relative(base, full), line: i + 1, text: line });
           });
-        } catch {}
+        } catch {
+          // Ignore unreadable files while scanning the project.
+        }
       }
     }
   }
@@ -209,9 +211,13 @@ export function ensureTermuxStorageSymlink(): void {
     const home = process.env.HOME || '';
     const storage = path.join(home, 'storage');
     if (home && !fs.existsSync(storage)) {
-      try { spawnSync('termux-setup-storage', { encoding: 'utf8' }); } catch {}
+      try { spawnSync('termux-setup-storage', { encoding: 'utf8' }); } catch {
+        // Termux storage setup is optional; keep the helper non-fatal.
+      }
     }
-  } catch {}
+  } catch {
+    // Storage discovery must not prevent the application from starting.
+  }
 }
 
 export function termuxStoragePaths(): string[] {
