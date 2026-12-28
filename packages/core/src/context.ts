@@ -77,7 +77,13 @@ function summarizeMessages(messages: ContextMessage[]): string {
       const line = content.slice(0, 320);
       if (!pendingWork.includes(line)) pendingWork.push(line);
     }
-    if (/\b(decided|decision|chose|selected|will use|use)\b/i.test(content)) decisions.push(content.slice(0, 220));
+    if (
+      message.role === 'assistant' &&
+      /(?:^|[.!?\\n])\\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\\b/i.test(content)
+    ) {
+      const line = content.slice(0, 220);
+      if (!decisions.includes(line)) decisions.push(line);
+    }
     const paths = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
     for (const candidate of paths) files.add(candidate.trim());
     if (message.role === 'user' && message.metadata?.contextualReference !== true) {
