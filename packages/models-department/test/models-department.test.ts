@@ -36,6 +36,7 @@ import {
   completeDurableSubtask,
   runDurableOrchestration,
   createAgentLoopDurableWorker,
+  createAgentLoopDurableVerifier,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -382,6 +383,47 @@ describe('@virca/models-department', () => {
       /required independent verification/,
     );
     assert.equal(durable.get(created.parent.id)!.status, 'queued');
+  });
+
+
+  it('runs an independent model verifier with a read-only tool surface', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('producer', 'provider-producer', ['tools'], false));
+    registry.register(baseModel('reviewer', 'provider-reviewer', ['tools'], false));
+    const plan = decomposeTask({ taskId: 'model-verifier', subtasks: [{ id: 'inspect', title: 'Inspect implementation' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const task = claimReadyDurableSubtasks(durable, created.parent.id, 1)[0]!;
+    let invokedModel = '';
+    let requestTools: any[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        invokedModel = request.modelId;
+        requestTools = request.tools ?? [];
+        return { modelId: request.modelId, text: JSON.stringify({ status: 'passed', summary: 'Evidence supports the implementation result.' }) };
+      },
+    };
+    const verifier = createAgentLoopDurableVerifier({
+      provider,
+      registry,
+      roleAssignments: { inspect: { specialist: 'producer', reviewer: 'reviewer', verifier: 'reviewer', synthesizer: 'producer' } },
+      tools: [
+        { name: 'read_workspace', description: 'Read workspace', parameters: {}, readOnly: true, handler: async () => 'read' },
+        { name: 'write_workspace', description: 'Write workspace', parameters: {}, needsPermission: true, handler: async () => 'write' },
+      ] as any,
+      loadEvidence: async (refs) => refs.map((id) => ({ id, status: 'captured' })),
+    });
+    const result = await verifier({
+      parentTaskId: created.parent.id,
+      task,
+      handoff: { subtaskId: 'inspect', output: { modelId: 'producer', text: 'Completed' }, evidenceRefs: ['evidence-1'] },
+    });
+    assert.equal(invokedModel, 'reviewer');
+    assert.equal(result.status, 'passed');
+    assert.equal(result.verifierId, 'reviewer');
+    assert.deepEqual(requestTools.map((tool) => tool.name), ['read_workspace']);
   });
 
   it('adapts the core agent loop into a model-selected durable worker', async () => {
