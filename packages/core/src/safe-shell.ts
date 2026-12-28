@@ -6,6 +6,7 @@
  */
 
 import { execSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { VirError } from './errors.js';
 import { loadPermissionRules, checkPermission } from './permissions.js';
@@ -148,7 +149,27 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
       retryable: false,
     });
   }
-  const cwd = path.resolve(options.cwd ?? process.cwd());
+  let resolvedRoot: string;
+  let cwd: string;
+  try {
+    resolvedRoot = realpathSync(root);
+    cwd = realpathSync(path.resolve(options.cwd ?? resolvedRoot));
+  } catch {
+    throw new VirError('Shell root and working directory must exist', {
+      code: 'INVALID_WORKING_DIRECTORY',
+      category: 'validation',
+      retryable: false,
+    });
+  }
+  const relativeCwd = path.relative(resolvedRoot, cwd);
+  if (relativeCwd === '..' || relativeCwd.startsWith('..' + path.sep) || path.isAbsolute(relativeCwd)) {
+    throw new VirError('Shell working directory must remain inside the project root', {
+      code: 'WORKING_DIRECTORY_OUTSIDE_ROOT',
+      category: 'authorization',
+      retryable: false,
+      details: { cwd, root: resolvedRoot },
+    });
+  }
   const classifiedRisk = classifyCommandRisk(command);
   const risk = decision.effect === 'ask'
     ? { risky: true, reasons: [...classifiedRisk.reasons, 'permission approval required'] }
