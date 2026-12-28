@@ -493,7 +493,7 @@ describe('web direct answer and build routing', () => {
         const j = JSON.parse(payload);
         if (currentEvent === 'step') steps.push(j);
         if (currentEvent === 'result') result = j;
-      } catch {}
+      } catch { /* Ignore malformed SSE event payloads. */ }
     }
     return { steps, result };
   }
