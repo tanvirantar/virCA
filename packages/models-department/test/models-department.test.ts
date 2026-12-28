@@ -34,6 +34,7 @@ import {
   authorizeDurableSubtaskRetry,
   claimReadyDurableSubtasks,
   completeDurableSubtask,
+  validateHandoff,
   runDurableOrchestration,
   createAgentLoopDurableWorker,
   createAgentLoopDurableVerifier,
@@ -881,6 +882,20 @@ describe('@virca/models-department', () => {
     });
     assert.equal(result.reason, 'failed');
     assert.match(result.failed[0]?.error?.message ?? '', /invalid identity, provenance/);
+  });
+
+
+  it('rejects non-string and blank handoff evidence references', () => {
+    assert.throws(() => validateHandoff({
+      subtaskId: 'strict-evidence', output: 'result', evidenceRefs: [{ id: 'fake' }],
+    }), /evidenceRefs must be an array of non-blank strings/);
+    assert.throws(() => validateHandoff({
+      subtaskId: 'strict-evidence', output: 'result', evidenceRefs: ['   '],
+    }), /evidenceRefs must be an array of non-blank strings/);
+    assert.throws(() => validateHandoff({
+      subtaskId: 'strict-evidence', output: 'result', evidenceRefs: [],
+      verification: { status: 'passed', verifierId: 'reviewer', summary: 'ok', evidenceRefs: [null] },
+    }), /verification evidenceRefs must be an array of non-blank strings/);
   });
 
 });
