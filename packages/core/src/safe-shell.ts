@@ -148,7 +148,10 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
     });
   }
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  const classifiedRisk = classifyCommandRisk(command);\n  const risk = decision.effect === 'ask'\n    ? { risky: true, reasons: [...classifiedRisk.reasons, 'permission approval required'] }\n    : classifiedRisk;
+  const classifiedRisk = classifyCommandRisk(command);
+  const risk = decision.effect === 'ask'
+    ? { risky: true, reasons: [...classifiedRisk.reasons, 'permission approval required'] }
+    : classifiedRisk;
   const timeoutMs = options.timeoutMs ?? 120000;
 
   if (!risk.risky) {
