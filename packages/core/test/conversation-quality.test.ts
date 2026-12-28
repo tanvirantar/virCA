@@ -112,4 +112,35 @@ describe('conversation quality routing', () => {
     assert.deepEqual(received, prompts);
   });
 
+  it('prioritizes user steering that arrives while the model is thinking', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-conversation-steering-'));
+    const pending: string[] = [];
+    const requests: any[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          pending.push('Stop the current approach and explain the safer alternative.');
+          return { modelId: request.modelId, text: 'A stale answer from before steering.' };
+        }
+        return { modelId: request.modelId, text: 'I changed approach based on your steering.' };
+      },
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      prompt: 'Implement the change.',
+      steeringMessages: () => pending.splice(0),
+      maxSteps: 2,
+      timeoutMs: 5000,
+    });
+
+    assert.equal(requests.length, 2);
+    assert.ok(requests[1].messages.some((message: any) =>
+      message.role === 'user' && message.content.includes('Stop the current approach'),
+    ));
+    assert.equal(result.finalText, 'I changed approach based on your steering.');
+  });
+
 });
