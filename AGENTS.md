@@ -66,7 +66,7 @@ If logs are unavailable, report that limitation. Do not guess the cause or claim
 - Never force-push, rewrite shared history, or overwrite another person's work.
 - Inspect the diff before committing and keep the PR scoped.
 - Do not merge, close, or retarget a PR unless the user explicitly authorizes that action.
-- PR #8 must remain unmerged until all required checks pass and the user explicitly authorizes merge.
+- Do not merge any pull request until its required checks pass and the user explicitly authorizes the merge.
 - A green targeted test is not equivalent to a green CI run.
 - A green CI run is not, by itself, proof of release readiness or security certification.
 
