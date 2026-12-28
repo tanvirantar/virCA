@@ -184,7 +184,13 @@ export function createScheduler(options: CreateSchedulerOptions): {
     let retry = false;
     try {
       await runner(nodeId, ctx);
-      setState(nodeId, 'completed');
+      // A runner may finish after cancellation if its underlying operation
+      // cannot be interrupted. Never report that late result as completed.
+      if (cancelled || controller.signal.aborted) {
+        setState(nodeId, 'cancelled');
+      } else {
+        setState(nodeId, 'completed');
+      }
     } catch (err) {
       if (cancelled || controller.signal.aborted) {
         setState(nodeId, 'cancelled');
