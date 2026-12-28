@@ -344,6 +344,35 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rolls back partial snapshot writes when storage fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-rollback-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      writeFileSync(snapshotPath, JSON.stringify({
+        formatVersion: 1,
+        items: { first: { value: 1 }, second: { value: 2 } },
+      }), 'utf8');
+      const target = createMemoryStore();
+      target.put('items', 'existing', { value: 9 });
+      const put = target.put.bind(target);
+      let writes = 0;
+      target.put = (collection, id, value, options) => {
+        writes++;
+        if (writes === 2) throw new Error('simulated storage failure');
+        put(collection, id, value, options);
+      };
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (err: unknown) => err instanceof VirError && err.code === 'SNAPSHOT_IMPORT_FAILED',
+      );
+      assert.deepEqual(target.get('items', 'existing'), { value: 9 });
+      assert.equal(target.get('items', 'first'), undefined);
+      assert.equal(target.get('items', 'second'), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('round-trips records with prototype-sensitive ids', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-keys-'));
     const snapshotPath = join(dir, 'snapshot.json');
