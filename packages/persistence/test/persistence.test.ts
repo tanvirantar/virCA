@@ -326,7 +326,7 @@ describe('@virca/persistence - Tasks', () => {
     assert.equal(store.recoverable()[0]!.id, task.id);
     const interrupted = store.transition(task.id, { status: 'interrupted', reason: 'process shutdown' });
     assert.equal(interrupted.status, 'interrupted');
-    const queued = store.transition(task.id, { status: 'queued', reason: 'resume after restart' });
+    const queued = store.authorizeRetry(task.id);
     const retry = store.transition(task.id, { status: 'running', expectedRevision: queued.revision });
     assert.equal(retry.attempts, 2);
     const completed = store.transition(task.id, { status: 'completed', result: { ok: true } });
@@ -368,6 +368,8 @@ describe('@virca/persistence - Tasks', () => {
     assert.equal(store.recoverable().some((task) => task.id === running.id), true);
     assert.equal(store.recoverable().some((task) => task.id === completed.id), false);
 
+    assert.throws(() => store.transition(running.id, { status: 'queued', reason: 'resume without review' }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_RETRY_NOT_ALLOWED');
     assert.throws(() => store.transition(running.id, { status: 'running' }),
       (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
     const queued = store.authorizeRetry(running.id);
@@ -383,6 +385,8 @@ describe('@virca/persistence - Tasks', () => {
     const task = store.create({ id: 'reviewed-failure', title: 'Retry only after review' });
     store.transition(task.id, { status: 'running' });
     const failed = store.transition(task.id, { status: 'failed', error: { message: 'temporary worker failure', retryable: true } });
+    assert.throws(() => store.transition(task.id, { status: 'queued', reason: 'retry later' }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_RETRY_NOT_ALLOWED');
     assert.throws(() => store.transition(task.id, { status: 'running' }),
       (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
     assert.throws(() => store.authorizeRetry(task.id, failed.revision - 1),
