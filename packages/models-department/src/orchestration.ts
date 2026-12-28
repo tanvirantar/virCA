@@ -1160,7 +1160,6 @@ export async function runDurableOrchestration(
       if (options.candidateWorker) {
         const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
         if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
-        if (batch.candidates.length < 2) fail('candidate worker must return at least two candidates');
         if (batch.candidates.length > maxCandidates) fail('candidate count exceeds maxCandidates (' + maxCandidates + ')');
         if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
         const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
