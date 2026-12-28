@@ -740,24 +740,25 @@ export function createAgentLoopDurableVerifier(options: AgentLoopDurableVerifier
   }
   const readOnlyTools = (options.tools ?? []).filter((tool) => tool.readOnly === true);
   const evidenceStore = options.evidenceStore ?? (options.evidenceRecordStore ? createEvidenceStore({ store: options.evidenceRecordStore }) : undefined);
-  return async ({ task, handoff, signal }) => {
+  return async ({ task, handoff, signal, excludedModelIds = [] }) => {
     if (signal?.aborted) throw new Error('verification cancelled before reviewer start');
     const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
     const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
+    const excludedModels = [...new Set([...excludedModelIds, ...(producerId ? [producerId] : [])])];
     const assignedId = options.roleAssignments?.[subtaskId]?.verifier;
     let reviewer: ModelRecord | undefined;
     if (assignedId) {
       reviewer = options.registry.get(assignedId);
       if (!reviewer) fail('assigned verifier model is not registered: ' + assignedId);
-      if (reviewer.internalId === producerId) fail('independent verifier must differ from the producing model');
-      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels: producerId ? [producerId] : [], models: [reviewer] } });
+      if (excludedModels.includes(reviewer.internalId)) fail('independent verifier must differ from every excluded producer or candidate model');
+      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels, models: [reviewer] } });
       if (decision.modelId !== reviewer.internalId) fail('assigned verifier model is not eligible: ' + assignedId);
     } else {
-      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels: producerId ? [producerId] : [] }, registry: options.registry });
+      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels }, registry: options.registry });
       reviewer = options.registry.get(decision.modelId);
     }
     if (!reviewer) fail('no eligible independent verifier for subtask ' + subtaskId);
-    if (reviewer.internalId === producerId) fail('independent verifier must differ from the producing model');
+    if (excludedModels.includes(reviewer.internalId)) fail('independent verifier must differ from every excluded producer or candidate model');
     const evidence = options.loadEvidence
       ? await options.loadEvidence(handoff.evidenceRefs)
       : evidenceStore
@@ -939,6 +940,8 @@ export interface DurableHandoffVerificationContext {
   readonly parentTaskId: string;
   readonly task: import('@virca/persistence').TaskRecord;
   readonly handoff: HandoffPayload;
+  /** Models that contributed to candidate collection and must not verify the result. */
+  readonly excludedModelIds?: readonly string[];
   readonly signal?: AbortSignal;
 }
 
@@ -1086,7 +1089,11 @@ export async function runDurableOrchestration(
         break;
       }
       if (options.verifier) {
-        const verification = await options.verifier({ parentTaskId, task: freezeCopy(task), handoff, signal: options.signal });
+        const verification = await options.verifier({
+          parentTaskId, task: freezeCopy(task), handoff,
+          ...(disallowedVerifierIds.length ? { excludedModelIds: [...disallowedVerifierIds] } : {}),
+          signal: options.signal,
+        });
         if (options.signal?.aborted) throw new Error('orchestration cancelled during independent verification');
         const checked = validateHandoff({ ...handoff, verification });
         const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
