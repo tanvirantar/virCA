@@ -625,6 +625,8 @@ export interface AgentLoopDurableWorkerOptions {
   readonly tools?: readonly AgentTool[];
   readonly maxToolCalls?: number;
   readonly timeoutMs?: number;
+  readonly contextBudgetTokens?: number;
+  readonly contextKeepLast?: number;
   readonly roleAssignments?: Readonly<Record<string, RoleAssignment>>;
   readonly resolveModelId?: (model: ModelRecord) => string;
   readonly evidenceStore?: { record(input: RecordEvidenceInput): { id: string } };
@@ -641,6 +643,12 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
   }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     fail('worker timeoutMs must be a positive finite number');
+  }
+  if (options.contextBudgetTokens !== undefined && (!Number.isSafeInteger(options.contextBudgetTokens) || options.contextBudgetTokens <= 0)) {
+    fail('worker contextBudgetTokens must be a positive safe integer');
+  }
+  if (options.contextKeepLast !== undefined && (!Number.isSafeInteger(options.contextKeepLast) || options.contextKeepLast <= 0)) {
+    fail('worker contextKeepLast must be a positive safe integer');
   }
   const evidenceStore = options.evidenceStore ?? (options.evidenceRecordStore ? createEvidenceStore({ store: options.evidenceRecordStore }) : undefined);
   return async ({ task, signal, parentTaskId }) => {
@@ -680,6 +688,8 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
       ...(options.tools !== undefined ? { tools: [...options.tools] } : {}),
       ...(options.maxToolCalls !== undefined ? { maxToolCalls: options.maxToolCalls } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.contextBudgetTokens !== undefined ? { contextBudgetTokens: options.contextBudgetTokens } : {}),
+      ...(options.contextKeepLast !== undefined ? { contextKeepLast: options.contextKeepLast } : {}),
     });
     if (result.cancelled || result.reason !== 'completed') throw new Error('agent worker did not complete (' + result.reason + ')');
     const evidenceRefs: string[] = [];
@@ -731,6 +741,8 @@ export interface AgentLoopDurableCandidateWorkerOptions {
   readonly maxCandidates?: number;
   /** Maximum tool-handler executions per candidate agent; defaults to the core limit (40). */
   readonly maxToolCalls?: number;
+  readonly contextBudgetTokens?: number;
+  readonly contextKeepLast?: number;
   /** Candidate outputs are unverified by default; confidence is a ranking hint, not proof. */
   readonly confidence?: number;
 }
@@ -759,6 +771,12 @@ export function createAgentLoopDurableCandidateWorker(
   }
   if (options.maxToolCalls !== undefined && (!Number.isSafeInteger(options.maxToolCalls) || options.maxToolCalls < 0)) {
     fail('candidate maxToolCalls must be a non-negative safe integer');
+  }
+  if (options.contextBudgetTokens !== undefined && (!Number.isSafeInteger(options.contextBudgetTokens) || options.contextBudgetTokens <= 0)) {
+    fail('candidate contextBudgetTokens must be a positive safe integer');
+  }
+  if (options.contextKeepLast !== undefined && (!Number.isSafeInteger(options.contextKeepLast) || options.contextKeepLast <= 0)) {
+    fail('candidate contextKeepLast must be a positive safe integer');
   }
   const maxCandidates = options.maxCandidates ?? 4;
   if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 2) {
@@ -807,6 +825,8 @@ export function createAgentLoopDurableCandidateWorker(
           options.systemPrompt ?? '',
         ].filter(Boolean).join('\\n\\n'),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.contextBudgetTokens !== undefined ? { contextBudgetTokens: options.contextBudgetTokens } : {}),
+        ...(options.contextKeepLast !== undefined ? { contextKeepLast: options.contextKeepLast } : {}),
       });
       if (result.cancelled || result.reason !== 'completed') {
         throw new Error('candidate model ' + model.internalId + ' did not complete (' + result.reason + ')');
