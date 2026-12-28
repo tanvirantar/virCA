@@ -816,4 +816,21 @@ describe('@virca/models-department', () => {
     assert.match(result.failed[0]?.error?.message ?? '', /invalid identity, provenance/);
   });
 
+
+  it('rejects malformed evidence references from candidate collection', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-evidence-validation', subtasks: [{ id: 'collect' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
+      candidateWorker: async () => ({
+        candidates: [{ modelId: 'candidate-a', output: 'A', verification: 'passed', confidence: 0.9 }],
+        evidenceRefs: [{ id: 'not-a-reference-string' }] as any,
+      }),
+      verifier: async () => ({ status: 'passed', verifierId: 'independent-verifier', summary: 'Verified' }),
+    });
+    assert.equal(result.reason, 'failed');
+    assert.match(result.failed[0]?.error?.message ?? '', /evidenceRefs must contain only non-blank strings/);
+  });
+
 });
