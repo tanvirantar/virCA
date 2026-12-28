@@ -303,25 +303,41 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     }
     if (!activeSessionId) return durableWebSessionStore;
     let session = durableWebSessionStore.get(activeSessionId);
+    // A completed session is immutable. Start a fresh conversation instead of
+    // trying to append to it or silently reopening its history.
+    if (session?.status === 'completed') {
+      activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
+      activeSessionCreated = Date.now();
+      messages.splice(0, messages.length);
+      sessionTokens = { input: 0, output: 0 };
+      sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
+      session = undefined;
+    }
     if (!session) {
       const firstUser = messages.find((m: any) => m?.role === 'user' && String(m?.text ?? '').trim());
       session = durableWebSessionStore.create({
         id: activeSessionId,
         title: String(firstUser?.text ?? 'Session').trim().replace(/\\s+/g, ' ').slice(0, 80),
       });
-      for (const message of messages) {
-        const role = String(message?.role ?? 'user');
-        const content = String(message?.text ?? message?.content ?? '');
-        if (!content.trim()) continue;
-        session = durableWebSessionStore.append(activeSessionId, {
-          role,
-          content,
-          metadata: {
-            ...(message?.id ? { legacyMessageId: String(message.id) } : {}),
-            ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
-          },
-          expectedRevision: session.revision,
-        });
+      try {
+        for (const message of messages) {
+          const role = String(message?.role ?? 'user');
+          const content = String(message?.text ?? message?.content ?? '');
+          if (!content.trim()) continue;
+          session = durableWebSessionStore.append(activeSessionId, {
+            role,
+            content,
+            metadata: {
+              ...(message?.id ? { legacyMessageId: String(message.id) } : {}),
+              ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+            },
+            expectedRevision: session.revision,
+          });
+        }
+      } catch (error) {
+        // Migration is all-or-nothing: never leave a partially imported session.
+        try { durableWebSessionStore.delete(activeSessionId); } catch { /* preserve original error */ }
+        throw error;
       }
     } else if (session.status === 'interrupted') {
       session = durableWebSessionStore.resume(activeSessionId);
