@@ -62,6 +62,9 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
   }
   const id = options.id;
   const defaultCapacity = options.defaultCapacity ?? 2;
+  if (!Number.isInteger(defaultCapacity) || defaultCapacity < 1) {
+    throw new VirError('defaultCapacity must be a positive integer', { code: 'TEAM_INVALID_CAPACITY', category: 'validation', retryable: false });
+  }
   const tls = new Map<string, ChildLoad>();
   const queue: string[] = [];
 
@@ -83,7 +86,7 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
     registerTL(tlId, capacity = defaultCapacity) {
       if (typeof tlId !== 'string' || tlId.trim() === '') fail('tlId is required', 'TEAM_INVALID_TL');
       if (tls.has(tlId)) fail(`TL ${tlId} already registered`, 'TEAM_DUPLICATE_TL');
-      if (typeof capacity !== 'number' || capacity < 1) fail('capacity must be >= 1', 'TEAM_INVALID_CAPACITY');
+      if (!Number.isInteger(capacity) || capacity < 1) fail('capacity must be a positive integer', 'TEAM_INVALID_CAPACITY');
       const t: ChildLoad = { id: tlId, load: 0, capacity, status: 'idle' };
       tls.set(tlId, t);
       return { ...t };
@@ -98,7 +101,7 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
     selectTL() {
       let best: ChildLoad | undefined;
       for (const t of tls.values()) {
-        if (t.load < t.capacity && (!best || t.load < best.load)) best = t;
+        if (t.status !== 'failed' && t.status !== 'blocked' && t.load < t.capacity && (!best || t.load < best.load)) best = t;
       }
       return best?.id;
     },
@@ -120,10 +123,14 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
       return this.assignToTL(tlId, workId);
     },
     reassignWork(workId, fromTLId, toTLId) {
+      if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'TEAM_INVALID_WORK');
       const from = getTL(fromTLId);
       const to = getTL(toTLId);
+      if (fromTLId === toTLId) fail('source and destination TL must differ', 'TEAM_INVALID_REASSIGNMENT');
+      if (from.load < 1) fail(`TL ${fromTLId} has no in-flight work to reassign`, 'TEAM_INVALID_REASSIGNMENT');
+      if (to.status === 'failed' || to.status === 'blocked') fail(`TL ${toTLId} is unavailable`, 'TEAM_CHILD_UNAVAILABLE');
       if (to.load >= to.capacity) fail(`TL ${toTLId} is at capacity`, 'TEAM_CAPACITY_EXCEEDED');
-      if (from.load > 0) from.load -= 1;
+      from.load -= 1;
       if (from.load === 0) from.status = 'idle';
       to.load += 1;
       to.status = 'in_progress';
