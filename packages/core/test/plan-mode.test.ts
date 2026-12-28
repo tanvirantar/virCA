@@ -120,6 +120,32 @@ describe('plan mode', () => {
     }
   });
 
+  it('does not start queued tool calls when cancellation arrives after provider response', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cancel-'));
+    const controller = new AbortController();
+    let invoked = false;
+    const provider = {
+      invoke: async (req: any) => {
+        controller.abort();
+        return { modelId: req.modelId, text: '', toolCalls: [{ id: 'queued-1', name: 'queued_action', arguments: '{}' }] };
+      },
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Run the queued action.' }],
+      signal: controller.signal,
+      maxSteps: 1,
+      tools: [{ name: 'queued_action', description: 'queued side effect', parameters: {}, handler: () => { invoked = true; return { ok: true }; } }],
+    });
+
+    assert.equal(invoked, false);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.reason, 'cancelled');
+    assert.equal(result.toolCalls[0]?.result?.cancelled, true);
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
