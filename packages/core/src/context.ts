@@ -79,7 +79,7 @@ function summarizeMessages(messages: ContextMessage[]): string {
     }
     if (
       message.role === 'assistant' &&
-      /(?:^|[.!?\\n])\\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\\b/i.test(content)
+      /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i.test(content)
     ) {
       const line = content.slice(0, 220);
       if (!decisions.includes(line)) decisions.push(line);
