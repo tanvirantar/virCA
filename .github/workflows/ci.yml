@@ -64,6 +64,13 @@ jobs:
             echo 'No TypeScript files changed; lint step not applicable.'
           fi
 
-      - name: Test built workspace
-        # The workspace was already built above; invoke Node directly to avoid npm's pretest build running twice.
-        run: node --test 'dist/**/*.test.js'
+      # Pull requests use the documented Standard profile: package/component tests,
+      # CEO unit tests, environment checks, and security regression tests.
+      - name: Test Standard profile
+        if: github.event_name == 'pull_request'
+        run: npm run test:standard
+
+      # The complete suite (including integration and E2E) runs after changes reach main.
+      - name: Test Full profile
+        if: github.event_name == 'push'
+        run: npm run test:full
