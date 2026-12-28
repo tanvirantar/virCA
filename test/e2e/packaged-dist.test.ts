@@ -95,7 +95,7 @@ async function runPrompt(baseUrl: string, token: string, prompt: string) {
       if (currentEvent === 'result') result = j;
       if (j.error) error = j.error.message || String(j.error);
       if (j.message && currentEvent === 'error') error = error || j.message;
-    } catch {}
+    } catch { /* Ignore malformed event payloads. */ }
   }
   return { raw, steps, result, error };
 }
@@ -103,7 +103,7 @@ async function runPrompt(baseUrl: string, token: string, prompt: string) {
 describe('packaged dist phone path', { skip: fs.existsSync(ZIP) ? false : `release archive not available (set VIRCA_ZIP): ${ZIP}` }, () => {
   let ctx: any;
   before(async () => { ctx = await setup(); });
-  after(() => { if (ctx) { try { ctx.info.server.closeAllConnections(); } catch {} ; ctx.info.close(); try { ctx.fake.closeAllConnections(); } catch {} ; ctx.fake.close(); } });
+  after(() => { if (ctx) { try { ctx.info.server.closeAllConnections(); } catch { /* Ignore malformed event payloads. */ } ; ctx.info.close(); try { ctx.fake.closeAllConnections(); } catch { /* Ignore malformed event payloads. */ } ; ctx.fake.close(); } });
   it('answers a capability question directly', async () => {
     const out = await runPrompt(ctx.baseUrl, ctx.token, 'what type of work you can do');
     assert.equal(out.error, null, out.error || '');
