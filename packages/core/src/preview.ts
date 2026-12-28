@@ -201,10 +201,13 @@ export async function captureScreenshot(url: string, options?: { root?: unknown;
 
   let playwright: any;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    playwright = require('playwright');
+    playwright = await import('playwright');
   } catch {
-    try { playwright = require('puppeteer'); } catch { playwright = null; }
+    try {
+      playwright = await import('puppeteer');
+    } catch {
+      playwright = null;
+    }
   }
 
   if (!playwright) {
