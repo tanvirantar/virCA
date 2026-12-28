@@ -34,21 +34,22 @@ export interface RollupResult {
   idle: number;
 }
 
+/** A Unit is managed by a DH and delegates only to Unit Leaders (ULs). */
 export interface Unit {
   id: string;
   name: string;
   dhId: string;
   parentId?: string;
-  registerTeam(teamId: string, capacity?: number): ChildLoad;
-  findTeam(teamId: string): ChildLoad | undefined;
-  listTeams(): ChildLoad[];
-  selectTeam(): string | undefined;
+  registerUL(ulId: string, capacity?: number): ChildLoad;
+  findUL(ulId: string): ChildLoad | undefined;
+  listULs(): ChildLoad[];
+  selectUL(): string | undefined;
   canContain(tier: string): boolean;
-  assignToTeam(teamId: string, workId: string): AssignmentRecord;
+  assignToUL(ulId: string, workId: string): AssignmentRecord;
   delegateWork(workId: string): AssignmentRecord;
-  reassignWork(workId: string, fromTeamId: string, toTeamId: string): AssignmentRecord;
+  reassignWork(workId: string, fromULId: string, toULId: string): AssignmentRecord;
   escalate(reason: string, context?: Record<string, unknown>, failedState?: LevelStatus): EscalationRecord;
-  onTeamFailure(teamId: string, workId: string, reason: string): { blocked: boolean; escalation?: EscalationRecord };
+  onULFailure(ulId: string, workId: string, reason: string): { blocked: boolean; escalation?: EscalationRecord };
   setStatus(childId: string, status: LevelStatus): void;
   rollup(): RollupResult;
   queueWork(workId: string): void;
@@ -62,17 +63,20 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
   }
   const id = options.id;
   const defaultCapacity = options.defaultCapacity ?? 2;
-  const teams = new Map<string, ChildLoad>();
+  if (!Number.isInteger(defaultCapacity) || defaultCapacity < 1) {
+    throw new VirError('defaultCapacity must be a positive integer', { code: 'UNIT_INVALID_CAPACITY', category: 'validation', retryable: false });
+  }
+  const uls = new Map<string, ChildLoad>();
   const queue: string[] = [];
 
   function fail(message: string, code: string): never {
     throw new VirError(message, { code, category: 'validation', retryable: false });
   }
 
-  function getTeam(teamId: string): ChildLoad {
-    const t = teams.get(teamId);
-    if (!t) fail(`unknown team ${teamId}`, 'UNIT_UNKNOWN_TEAM');
-    return t;
+  function getUL(ulId: string): ChildLoad {
+    const ul = uls.get(ulId);
+    if (!ul) fail(`unknown UL ${ulId}`, 'UNIT_UNKNOWN_UL');
+    return ul;
   }
 
   return {
@@ -80,78 +84,80 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
     name: options.name,
     dhId: options.dhId,
     ...(options.parentId ? { parentId: options.parentId } : {}),
-    registerTeam(teamId, capacity = defaultCapacity) {
-      if (typeof teamId !== 'string' || teamId.trim() === '') fail('teamId is required', 'UNIT_INVALID_TEAM');
-      if (teams.has(teamId)) fail(`team ${teamId} already registered`, 'UNIT_DUPLICATE_TEAM');
-      if (typeof capacity !== 'number' || capacity < 1) fail('capacity must be >= 1', 'UNIT_INVALID_CAPACITY');
-      const t: ChildLoad = { id: teamId, load: 0, capacity, status: 'idle' };
-      teams.set(teamId, t);
-      return { ...t };
+    registerUL(ulId, capacity = defaultCapacity) {
+      if (typeof ulId !== 'string' || ulId.trim() === '') fail('ulId is required', 'UNIT_INVALID_UL');
+      if (uls.has(ulId)) fail(`UL ${ulId} already registered`, 'UNIT_DUPLICATE_UL');
+      if (!Number.isInteger(capacity) || capacity < 1) fail('capacity must be a positive integer', 'UNIT_INVALID_CAPACITY');
+      const child: ChildLoad = { id: ulId, load: 0, capacity, status: 'idle' };
+      uls.set(ulId, child);
+      return { ...child };
     },
-    findTeam(teamId) {
-      const t = teams.get(teamId);
-      return t ? { ...t } : undefined;
+    findUL(ulId) {
+      const child = uls.get(ulId);
+      return child ? { ...child } : undefined;
     },
-    listTeams() {
-      return [...teams.values()].map((t) => ({ ...t }));
+    listULs() {
+      return [...uls.values()].map((child) => ({ ...child }));
     },
-    selectTeam() {
+    selectUL() {
       let best: ChildLoad | undefined;
-      for (const t of teams.values()) {
-        if (t.load < t.capacity && (!best || t.load < best.load)) best = t;
+      for (const child of uls.values()) {
+        if (child.load < child.capacity && (!best || child.load < best.load)) best = child;
       }
       return best?.id;
     },
     canContain(tier) {
-      return tier === 'TEAM';
+      return tier === 'UL';
     },
-    assignToTeam(teamId, workId) {
+    assignToUL(ulId, workId) {
       if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
-      const t = getTeam(teamId);
-      if (t.load >= t.capacity) fail(`team ${teamId} is at capacity`, 'UNIT_CAPACITY_EXCEEDED');
-      t.load += 1;
-      t.status = 'in_progress';
-      return { workId, from: id, to: teamId, childId: teamId };
+      const child = getUL(ulId);
+      if (child.load >= child.capacity) fail(`UL ${ulId} is at capacity`, 'UNIT_CAPACITY_EXCEEDED');
+      child.load += 1;
+      child.status = 'in_progress';
+      return { workId, from: id, to: ulId, childId: ulId };
     },
     delegateWork(workId) {
       if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
-      const teamId = this.selectTeam();
-      if (!teamId) fail('no team has capacity', 'UNIT_NO_CAPACITY');
-      return this.assignToTeam(teamId, workId);
+      const ulId = this.selectUL();
+      if (!ulId) fail('no UL has capacity', 'UNIT_NO_CAPACITY');
+      return this.assignToUL(ulId, workId);
     },
-    reassignWork(workId, fromTeamId, toTeamId) {
-      const from = getTeam(fromTeamId);
-      const to = getTeam(toTeamId);
-      if (to.load >= to.capacity) fail(`team ${toTeamId} is at capacity`, 'UNIT_CAPACITY_EXCEEDED');
+    reassignWork(workId, fromULId, toULId) {
+      if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
+      const from = getUL(fromULId);
+      const to = getUL(toULId);
+      if (fromULId === toULId) fail('source and destination UL must differ', 'UNIT_INVALID_REASSIGNMENT');
+      if (to.load >= to.capacity) fail(`UL ${toULId} is at capacity`, 'UNIT_CAPACITY_EXCEEDED');
       if (from.load > 0) from.load -= 1;
       if (from.load === 0) from.status = 'idle';
       to.load += 1;
       to.status = 'in_progress';
-      return { workId, from: fromTeamId, to: toTeamId, childId: toTeamId };
+      return { workId, from: fromULId, to: toULId, childId: toULId };
     },
     escalate(reason, context = {}, failedState = 'failed') {
       if (typeof reason !== 'string' || reason.trim() === '') fail('reason is required', 'UNIT_INVALID_ESCALATION');
       return { from: id, to: options.dhId, reason, context, failedState };
     },
-    onTeamFailure(teamId, workId, reason) {
-      const t = getTeam(teamId);
-      t.status = 'failed';
-      if (t.load > 0) t.load -= 1;
-      const escalation = this.escalate(`team ${teamId} failed: ${reason}`, { workId, teamId }, 'failed');
+    onULFailure(ulId, workId, reason) {
+      const child = getUL(ulId);
+      child.status = 'failed';
+      if (child.load > 0) child.load -= 1;
+      const escalation = this.escalate(`UL ${ulId} failed: ${reason}`, { workId, ulId }, 'failed');
       return { blocked: true, escalation };
     },
     setStatus(childId, status) {
-      const c = teams.get(childId);
-      if (!c) throw new VirError(`unknown team ${childId}`, { code: 'UNIT_UNKNOWN_TEAM', category: 'validation', retryable: false });
-      c.status = status;
+      const child = uls.get(childId);
+      if (!child) fail(`unknown UL ${childId}`, 'UNIT_UNKNOWN_UL');
+      child.status = status;
     },
     rollup() {
-      const result: RollupResult = { status: 'idle', total: teams.size, completed: 0, failed: 0, blocked: 0, inProgress: 0, idle: 0 };
-      for (const t of teams.values()) {
-        if (t.status === 'completed') result.completed += 1;
-        else if (t.status === 'failed') result.failed += 1;
-        else if (t.status === 'blocked') result.blocked += 1;
-        else if (t.status === 'in_progress' || t.status === 'partial') result.inProgress += 1;
+      const result: RollupResult = { status: 'idle', total: uls.size, completed: 0, failed: 0, blocked: 0, inProgress: 0, idle: 0 };
+      for (const child of uls.values()) {
+        if (child.status === 'completed') result.completed += 1;
+        else if (child.status === 'failed') result.failed += 1;
+        else if (child.status === 'blocked') result.blocked += 1;
+        else if (child.status === 'in_progress' || child.status === 'partial') result.inProgress += 1;
         else result.idle += 1;
       }
       if (result.failed > 0) result.status = 'failed';
