@@ -11,5 +11,5 @@ export const DEFAULT_CONFIG: AppConfig = Object.freeze({
   }),
   providers: Object.freeze({}),
   org: Object.freeze({ enabledDepartments: Object.freeze([]) }),
-  agent: Object.freeze({ maxToolCalls: 40 }),
+  agent: Object.freeze({ maxToolCalls: 40, contextBudgetTokens: 8000, contextKeepLast: 10 }),
 });
