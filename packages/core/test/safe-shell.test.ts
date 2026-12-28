@@ -34,6 +34,7 @@ describe('safe shell command execution', () => {
     const result = runShellCommand({
       command: 'node -e "process.stdout.write(process.cwd())"',
       cwd: root,
+      root,
     });
     assert.equal(result.exitCode, 0);
     assert.equal(result.cwd, path.resolve(root));
