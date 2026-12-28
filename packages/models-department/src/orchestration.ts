@@ -1062,7 +1062,8 @@ export async function runDurableOrchestration(
           if (options.signal?.aborted) throw new Error('orchestration cancelled after synthesis');
           const expectedSources = decision.synthesisCandidates!.map((candidate) => candidate.modelId).sort();
           const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
-          if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' || !synthesized.modelId.trim() ||
+          if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' ||
+              !synthesized.modelId.trim() || synthesized.modelId !== synthesized.modelId.trim() ||
               expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
               disallowedVerifierIds.includes(synthesized.modelId) ||
               synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
