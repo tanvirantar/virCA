@@ -77,9 +77,9 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
         throw new VirError(`Provider not registered: ${model.providerId}`, { code: 'PROVIDER_NOT_REGISTERED', category: 'validation', retryable: false });
       }
       const requiredCaps = model.capabilities && model.capabilities.length > 0 ? model.capabilities : ['chat'];
-      const hasCap = requiredCaps.some((c) => provider.capabilities.includes(c));
-      if (!hasCap) {
-        throw new VirError(`Provider lacks capability`, { code: 'CAPABILITY_MISMATCH', category: 'validation', retryable: false });
+      const missingCaps = requiredCaps.filter((capability) => !provider.capabilities.includes(capability));
+      if (missingCaps.length > 0) {
+        throw new VirError(`Provider lacks required capabilities: ${missingCaps.join(', ')}`, { code: 'CAPABILITY_MISMATCH', category: 'validation', retryable: false, details: { required: requiredCaps, missing: missingCaps } });
       }
       const timeoutMs = request.options?.timeoutMs ?? defaultTimeoutMs;
 
@@ -127,6 +127,11 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
       const provider = findProvider(providers, model.providerId);
       if (!provider) {
         throw new VirError(`Provider not registered: ${model.providerId}`, { code: 'PROVIDER_NOT_REGISTERED', category: 'validation', retryable: false });
+      }
+      const requiredCaps = model.capabilities && model.capabilities.length > 0 ? model.capabilities : ['chat'];
+      const missingCaps = requiredCaps.filter((capability) => !provider.capabilities.includes(capability));
+      if (missingCaps.length > 0) {
+        throw new VirError(`Provider lacks required capabilities: ${missingCaps.join(', ')}`, { code: 'CAPABILITY_MISMATCH', category: 'validation', retryable: false, details: { required: requiredCaps, missing: missingCaps } });
       }
       const timeoutMs = request.options?.timeoutMs ?? defaultTimeoutMs;
       const controller = new AbortController();
