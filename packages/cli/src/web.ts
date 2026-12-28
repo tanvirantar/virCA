@@ -1875,6 +1875,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           // Import a legacy session on demand, but never resolve arbitrary paths.
           if (!s && /^[A-Za-z0-9_-]{1,128}$/.test(id)) {
             const legacyPath = path.join(sessionsDir, id + '.json');
+            let createdLegacyRecord = false;
             try {
               const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
               if (legacy && legacy.id === id && Array.isArray(legacy.messages)) {
@@ -1885,21 +1886,30 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
                   metadata: {
                     ...(legacy.parent ? { parentSessionId: String(legacy.parent) } : {}),
                     importedFromLegacy: true,
+                    legacyCreatedAt: createdAt,
                   },
                 });
-                for (const message of legacy.messages) {
-                  const role = String(message?.role ?? 'user');
-                  const text = String(message?.text ?? message?.content ?? '');
-                  if (!text.trim()) continue;
-                  s = sessionStore.append(id, {
-                    role, content: text,
-                    ...(message?.id ? { id: String(message.id) } : {}),
-                    metadata: {
-                      ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
-                      ...(message?.toolCalls ? { tool_calls: message.toolCalls } : {}),
-                    },
-                    expectedRevision: s.revision,
-                  });
+                createdLegacyRecord = true;
+                try {
+                  for (const message of legacy.messages) {
+                    const role = String(message?.role ?? 'user');
+                    const text = String(message?.text ?? message?.content ?? '');
+                    if (!text.trim()) continue;
+                    s = sessionStore.append(id, {
+                      role, content: text,
+                      ...(message?.id ? { id: String(message.id) } : {}),
+                      metadata: {
+                        ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+                        ...(message?.toolCalls ? { tool_calls: message.toolCalls } : {}),
+                      },
+                      expectedRevision: s.revision,
+                    });
+                  }
+                } catch (error) {
+                  if (createdLegacyRecord) {
+                    try { sessionStore.delete(id); } catch { /* preserve the original error */ }
+                  }
+                  throw error;
                 }
               }
             } catch (error: any) {
