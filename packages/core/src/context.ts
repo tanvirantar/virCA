@@ -6,6 +6,12 @@ export interface ContextMessage {
   [key: string]: any;
 }
 
+function positiveInteger(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value) || value <= 0) throw new RangeError(name + ' must be a finite positive number');
+  return Math.floor(value);
+}
+
 export interface ContextOptions {
   budgetTokens?: number;
   maxToolOutputChars?: number;
@@ -28,7 +34,7 @@ function cloneMessage(message: ContextMessage): ContextMessage {
 }
 
 export function trimToolOutputs(messages: ContextMessage[], options: ContextOptions = {}): ContextMessage[] {
-  const maxChars = Math.max(256, Math.floor(options.maxToolOutputChars ?? 4000));
+  const maxChars = Math.max(256, positiveInteger(options.maxToolOutputChars, 4000, 'maxToolOutputChars'));
   return messages.map((message) => {
     if (message.role !== 'tool' || typeof message.content !== 'string' || message.content.length <= maxChars) return cloneMessage(message);
     const content = message.content;
@@ -102,7 +108,7 @@ function recentTailStart(messages: ContextMessage[], keepLast: number): number {
 }
 
 export function compactHistory(messages: ContextMessage[], options: ContextOptions = {}): ContextMessage[] {
-  const keepLast = Math.max(2, Math.floor(options.keepLast ?? 10));
+  const keepLast = Math.max(2, positiveInteger(options.keepLast, 10, 'keepLast'));
   if (messages.length <= keepLast + 2) return messages.map(cloneMessage);
 
   const systemMessages = messages.filter((message) => message.role === 'system').map(cloneMessage);
@@ -130,7 +136,7 @@ function fitNewestMessage(message: ContextMessage, maxTokens: number): ContextMe
 }
 
 export function manageContext(messages: ContextMessage[], options: ContextOptions = {}): ContextMessage[] {
-  const budget = Math.max(128, Math.floor(options.budgetTokens ?? 8000));
+  const budget = positiveInteger(options.budgetTokens, 8000, 'budgetTokens');
   let current = trimToolOutputs(messages, options);
   const tokenCount = (items: ContextMessage[]) => items.reduce((sum, message) => sum + estimateTokens(messageText(message)) + 4, 0);
   if (tokenCount(current) <= budget) return current;
