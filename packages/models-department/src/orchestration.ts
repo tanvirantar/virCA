@@ -673,28 +673,16 @@ export async function runDurableOrchestration(
   }
 
   if (reason === 'cancelled') {
-    for (const task of store.children(parentTaskId)) {
-      if (task.status === 'queued') cancelled.push(store.transition(task.id, {
-        status: 'cancelled', expectedRevision: task.revision,
-        reason: 'cancelled before dispatch by orchestration coordinator',
-      }));
-    }
     parent = store.get(parentTaskId)!;
     if (parent.status === 'running') parent = store.transition(parentTaskId, {
       status: 'interrupted', expectedRevision: parent.revision,
-      reason: 'orchestration cancelled; review interrupted worker outcomes before resuming',
+      reason: 'orchestration cancelled; explicitly review and requeue interrupted work before resuming',
     });
   } else if (reason === 'failed') {
-    for (const task of store.children(parentTaskId)) {
-      if (task.status === 'queued') cancelled.push(store.transition(task.id, {
-        status: 'cancelled', expectedRevision: task.revision,
-        reason: 'cancelled after another worker failed',
-      }));
-    }
     parent = store.get(parentTaskId)!;
     if (parent.status === 'running') parent = store.transition(parentTaskId, {
       status: 'failed', expectedRevision: parent.revision,
-      error: { message: 'One or more orchestration workers failed; inspect child task records before retrying', retryable: true },
+      error: { message: 'One or more orchestration workers failed; inspect child task records and explicitly authorize retries before resuming', retryable: true },
       reason: 'orchestration stopped after worker failure',
     });
   } else if (reason === 'limit') {
