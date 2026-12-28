@@ -96,7 +96,7 @@ function check(value: unknown): MemoryRecord {
   if (memory.forgottenAt !== undefined && (typeof memory.forgottenAt !== 'number' || !Number.isFinite(memory.forgottenAt))) {
     bad('INVALID_MEMORY', 'forgottenAt must be a finite timestamp');
   }
-  if (memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && !Number.isFinite(memory.lastAccessedAt))) {
+  if (typeof memory.accessCount !== 'number' || memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && (typeof memory.lastAccessedAt !== 'number' || !Number.isFinite(memory.lastAccessedAt)))) {
     bad('INVALID_MEMORY', 'Invalid memory access metadata');
   }
   return structuredClone(memory) as unknown as MemoryRecord;
@@ -229,8 +229,8 @@ export function createPersistentMemoryStore(options: {
     forget(id) {
       const memory = get(id);
       if (!memory || memory.forgottenAt !== undefined) return false;
-      update(id, { content: memory.content });
-      const forgotten = check({ ...memory, forgottenAt: now(), updatedAt: now() });
+      const timestamp = now();
+      const forgotten = check({ ...memory, forgottenAt: timestamp, updatedAt: timestamp });
       options.store.put(COLLECTION, id, forgotten, { replace: true });
       return true;
     },
