@@ -68,6 +68,9 @@ export interface RunAgentLoopOptions {
   transcript?: AgentLoopContext['transcript'];
   sessionStore?: AgentSessionPersistence;
   sessionId?: string;
+  memoryStore?: AgentMemoryRecall;
+  memoryScopeId?: string;
+  memoryLimit?: number;
 }
 
 export interface RunAgentLoopResult {
