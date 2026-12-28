@@ -38,7 +38,18 @@ describe('provider timeout', () => {
     baseUrl = `http://127.0.0.1:${serverInfo.port}`;
     token = serverInfo.token;
   });
-  after(() => { if (serverInfo) serverInfo.close(); if (mock) mock.close(); });
+  after(() => {
+    if (serverInfo) {
+      try { serverInfo.closeAllConnections?.(); } catch {}
+      serverInfo.close();
+    }
+    if (mock) {
+      // The hanging-provider fixture intentionally leaves its request pending; close sockets
+      // explicitly so the Node test worker can exit after the timeout assertion.
+      mock.closeAllConnections();
+      mock.close();
+    }
+  });
 
   it('hanging provider times out and server lives', async () => {
     const r = await fetch(`${baseUrl}/api/providers/p_h/test?token=${token}`, {
