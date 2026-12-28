@@ -527,3 +527,16 @@ export function completeDurableOrchestration(
   const current = store.get(parentTaskId)!;
   return store.transition(parentTaskId, { status: 'completed', expectedRevision: current.revision, result });
 }
+
+
+/** Mark the durable orchestration as running before dispatching its first worker. */
+export function startDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+): import('@virca/persistence').TaskRecord {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) fail('task store and parent task id are required');
+  const parent = store.get(parentTaskId);
+  if (!parent) fail(`orchestration parent not found: ${parentTaskId}`);
+  if (parent.status !== 'queued') fail('only a queued orchestration can be started; interrupted work requires explicit retry authorization');
+  return store.transition(parentTaskId, { status: 'running', expectedRevision: parent.revision });
+}
