@@ -705,7 +705,10 @@ export interface AgentLoopDurableVerifierOptions {
   readonly tools?: readonly AgentTool[];
   readonly timeoutMs?: number;
   readonly loadEvidence?: (refs: readonly string[]) => Promise<readonly unknown[]> | readonly unknown[];
-  readonly evidenceStore?: { list(filter?: { taskId?: string }): readonly unknown[] };
+  readonly evidenceStore?: {
+    list(filter?: { taskId?: string }): readonly unknown[];
+    record?(input: RecordEvidenceInput): { id: string };
+  };
   readonly evidenceRecordStore?: RecordStore;
 }
 
@@ -780,7 +783,14 @@ export function createAgentLoopDurableVerifier(options: AgentLoopDurableVerifier
     }
     const status = parsed?.status === 'passed' || parsed?.status === 'failed' || parsed?.status === 'inconclusive' ? parsed.status : 'inconclusive';
     const summary = typeof parsed?.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : 'Verifier did not provide a rationale';
-    return { status, verifierId: reviewer.internalId, summary };
+    const reviewRecord = evidenceStore?.record({
+      taskId: task.id,
+      kind: 'review',
+      summary: 'Independent verification ' + status + ': ' + summary,
+      reference: JSON.stringify({ verifierId: reviewer.internalId, producerId, evidenceRefs: handoff.evidenceRefs, status }),
+      producedBy: 'verifier:' + reviewer.internalId,
+    });
+    return { status, verifierId: reviewer.internalId, summary, ...(reviewRecord ? { evidenceRefs: [reviewRecord.id] } : {}) };
   };
 }
 
