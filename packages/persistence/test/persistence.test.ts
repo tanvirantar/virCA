@@ -411,12 +411,14 @@ describe('@virca/persistence - Tasks', () => {
     assert.deepEqual(store.tree(root.id).children[0]!.children.map((node) => node.task.id), [nested.id]);
     assert.throws(() => store.create({ id: 'orphan-child', title: 'Orphan', parentTaskId: 'missing-parent' }),
       (err: unknown) => err instanceof VirError && err.code === 'TASK_PARENT_NOT_FOUND');
-    assert.throws(() => store.create({ id: 'root-task', title: 'Self parent', parentTaskId: 'root-task' }),
+    assert.throws(() => store.create({ id: 'self-parent', title: 'Self parent', parentTaskId: 'self-parent' }),
       (err: unknown) => err instanceof VirError && err.code === 'TASK_CONFLICT');
 
     store.transition(root.id, { status: 'running' });
     assert.throws(() => store.transition(root.id, { status: 'completed', result: { ok: true } }),
       (err: unknown) => err instanceof VirError && err.code === 'TASK_CHILDREN_ACTIVE');
+    store.transition(nested.id, { status: 'running' });
+    store.transition(nested.id, { status: 'completed', result: { inspected: true } });
     store.transition(research.id, { status: 'running' });
     store.transition(research.id, { status: 'completed', result: { findings: 1 } });
     store.transition(implementation.id, { status: 'cancelled', reason: 'not needed' });
