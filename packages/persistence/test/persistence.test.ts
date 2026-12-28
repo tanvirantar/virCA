@@ -90,6 +90,25 @@ describe('@virca/persistence - RecordStore', () => {
     }
   });
 
+  it('file store reports disk write failures without changing in-memory state', () => {
+    const root = mkdtempSync(join(tmpdir(), 'virca-persist-failure-'));
+    const blocker = join(root, 'not-a-directory');
+    try {
+      writeFileSync(blocker, 'file blocks directory creation', 'utf8');
+      const store = createFileStore({ dir: blocker });
+      assert.throws(() => store.put('items', 'a', { n: 1 }), (err: unknown) => {
+        assert(err instanceof VirError);
+        assert.equal((err as VirError).code, 'STORE_WRITE_FAILED');
+        assert.equal((err as VirError).category, 'storage');
+        return true;
+      });
+      assert.equal(store.get('items', 'a'), undefined);
+      assert.equal(store.list('items').length, 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('file store invalid JSON gives VirError validation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-persist-'));
     try {
