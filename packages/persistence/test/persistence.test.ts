@@ -87,7 +87,7 @@ describe('@virca/persistence - RecordStore', () => {
         (err: unknown) => err instanceof VirError && err.code === 'INVALID_COLLECTION',
       );
       assert.throws(
-        () => store.put('nested\\\\collection', 'escape', { unsafe: true }),
+        () => store.put('nested\\collection', 'escape', { unsafe: true }),
         (err: unknown) => err instanceof VirError && err.code === 'INVALID_COLLECTION',
       );
     } finally {
