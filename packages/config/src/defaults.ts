@@ -10,5 +10,6 @@ export const DEFAULT_CONFIG: AppConfig = Object.freeze({
     defaultTimeoutMs: 60000,
   }),
   providers: Object.freeze({}),
-  org: Object.freeze({ enabledDepartments: Object.freeze([]) }),\n  agent: Object.freeze({ maxToolCalls: 40 }),
+  org: Object.freeze({ enabledDepartments: Object.freeze([]) }),
+  agent: Object.freeze({ maxToolCalls: 40 }),
 });
