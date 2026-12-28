@@ -27,6 +27,14 @@ export interface AgentLoopContext {
   transcript: Array<{ role: string; content?: string; tool_calls?: any[]; tool_call_id?: string }>;
 }
 
+export interface AgentSessionPersistence {
+  get(id: string): { id: string; status: string; revision: number; messages: Array<{ role: string; content: string; metadata?: Record<string, unknown> }> } | undefined;
+  create(input?: { id?: string }): { revision: number };
+  resume(id: string): { revision: number };
+  append(id: string, input: { role: string; content: string; metadata?: Record<string, unknown>; expectedRevision?: number }): { revision: number };
+  interrupt(id: string): { revision: number };
+}
+
 export interface RunAgentLoopOptions {
   provider: any;
   thinking?: string;
@@ -49,6 +57,8 @@ export interface RunAgentLoopOptions {
   onToolCall?: (name: string, args: any) => void;
   onToolResult?: (name: string, result: any) => void;
   transcript?: AgentLoopContext['transcript'];
+  sessionStore?: AgentSessionPersistence;
+  sessionId?: string;
 }
 
 export interface RunAgentLoopResult {
@@ -180,11 +190,47 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
   const systemPrompt = sysParts.join('\n\n');
 
-  const messages: any[] = options.messages ? [...options.messages] : [];
+  let sessionRevision: number | undefined;
+  let restoredSessionMessages: any[] = [];
+  if (options.sessionStore && options.sessionId) {
+    let session = options.sessionStore.get(options.sessionId);
+    if (!session) {
+      session = options.sessionStore.create({ id: options.sessionId }) as typeof session;
+    } else if (session.status === 'interrupted') {
+      session = options.sessionStore.resume(options.sessionId) as typeof session;
+    }
+    sessionRevision = session.revision;
+    restoredSessionMessages = session.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+      ...(message.metadata?.tool_call_id ? { tool_call_id: message.metadata.tool_call_id } : {}),
+      ...(message.metadata?.tool_calls ? { tool_calls: message.metadata.tool_calls } : {}),
+    }));
+  }
+  const messages: any[] = options.messages ? [...options.messages] : [...restoredSessionMessages];
   if (systemPrompt && !messages.some((m) => m.role === 'system')) {
     messages.unshift({ role: 'system', content: systemPrompt });
   }
+  let persistedMessageCount = messages.length;
   if (options.prompt) messages.push({ role: 'user', content: options.prompt });
+
+  const persistNewMessages = () => {
+    if (!options.sessionStore || !options.sessionId || sessionRevision === undefined) return;
+    while (persistedMessageCount < messages.length) {
+      const message = messages[persistedMessageCount++];
+      if (!message || message.role === 'system') continue;
+      const metadata: Record<string, unknown> = {};
+      if (message.tool_call_id) metadata.tool_call_id = message.tool_call_id;
+      if (Array.isArray(message.tool_calls)) metadata.tool_calls = message.tool_calls;
+      const saved = options.sessionStore.append(options.sessionId, {
+        role: String(message.role ?? 'assistant'),
+        content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? ''),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
+        expectedRevision: sessionRevision,
+      });
+      sessionRevision = saved.revision;
+    }
+  };
 
   const ctx: AgentLoopContext = { root, transcript } as AgentLoopContext;
   if (signal) (ctx as any).signal = signal;
@@ -199,6 +245,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   let pushbackCount = 0;
 
   while (steps < maxSteps) {
+    persistNewMessages();
     if (signal?.aborted) { cancelled = true; reason = 'cancelled'; break; }
     if (Date.now() > deadline) { reason = 'timeout'; break; }
     steps++;
@@ -256,6 +303,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         continue;
       }
       finalTextHolder.text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
+      if (finalTextHolder.text) messages.push({ role: 'assistant', content: finalTextHolder.text });
       reason = 'completed';
       break;
     }
@@ -339,6 +387,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         seenFailures.delete(sig);
       }
     }
+    persistNewMessages();
     if (cancelled || reason === 'repeated_failures') break;
     const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
     for (const sm of (steered || [])) {
@@ -349,6 +398,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   if (steps >= maxSteps && reason === 'completed' && !finalTextHolder.text) {
     reason = 'step_cap';
+  }
+
+  persistNewMessages();
+  if (options.sessionStore && options.sessionId && sessionRevision !== undefined && reason !== 'completed') {
+    options.sessionStore.interrupt(options.sessionId);
   }
 
   return {
