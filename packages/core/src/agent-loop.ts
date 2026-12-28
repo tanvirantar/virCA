@@ -24,6 +24,7 @@ export interface AgentTool {
 export interface AgentLoopContext {
   root: string;
   signal?: AbortSignal;
+  toolExecutionBudget?: AgentToolExecutionBudget;
   transcript: Array<{ role: string; content?: string; tool_calls?: any[]; tool_call_id?: string }>;
 }
 
@@ -136,7 +137,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
         const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\\n\\n');
-        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal, toolExecutionBudget: (ctx as any).toolExecutionBudget });
+        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal, toolExecutionBudget: ctx.toolExecutionBudget });
         return { agent: def.name, report: r.finalText, steps: r.steps, cancelled: r.cancelled, reason: r.reason };
       },
       needsPermission: false,
@@ -191,7 +192,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const maxSteps = options.maxSteps ?? 20;
   const configuredToolLimit = options.maxToolCalls ?? 40;
   if (!Number.isFinite(configuredToolLimit) || configuredToolLimit < 0) throw new Error('maxToolCalls must be a finite non-negative number; use 0 for unlimited');
-  const maxToolCalls = Math.floor(configuredToolLimit);
+  const maxToolCalls = configuredToolLimit === 0 ? 0 : Math.max(1, Math.floor(configuredToolLimit));
   const toolExecutionBudget = options.toolExecutionBudget ?? {
     limit: maxToolCalls,
     remaining: maxToolCalls === 0 ? Number.POSITIVE_INFINITY : maxToolCalls,
@@ -290,7 +291,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   const ctx: AgentLoopContext = { root, transcript } as AgentLoopContext;
   if (signal) (ctx as any).signal = signal;
-  (ctx as any).toolExecutionBudget = toolExecutionBudget;
+  ctx.toolExecutionBudget = toolExecutionBudget;
 
   const deadline = Date.now() + timeoutMs;
   let steps = 0;
