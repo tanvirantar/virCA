@@ -17,6 +17,9 @@ function allowProjectBash(root: string): void {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-git-'));
     allowProjectBash(root);
     execSync('git init', { cwd: root });
+    // Keep the test-only permission fixture out of git status so clean-repo
+    // assertions measure repository changes rather than local test setup.
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '\n.virca/\n');
     execSync('git config user.email "t@t.com"', { cwd: root });
     execSync('git config user.name "t"', { cwd: root });
     fs.writeFileSync(path.join(root, 'a.txt'), 'hello\n');
