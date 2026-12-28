@@ -223,6 +223,37 @@ describe('plan mode', () => {
     assert.equal(result.toolCalls[0]?.result?.cancelled, true);
   });
 
+  it('aborts an in-flight provider request when the run deadline expires', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-timeout-'));
+    let receivedSignal: AbortSignal | undefined;
+    const provider = {
+      invoke: async (_req: any, signal?: AbortSignal) => {
+        receivedSignal = signal;
+        return new Promise((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error('provider request aborted');
+            error.name = 'AbortError';
+            reject(error);
+          };
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      },
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Wait for a provider response.' }],
+      timeoutMs: 10,
+      maxSteps: 1,
+    });
+
+    assert.ok(receivedSignal?.aborted);
+    assert.equal(result.cancelled, false);
+    assert.equal(result.reason, 'timeout');
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
