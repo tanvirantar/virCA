@@ -399,7 +399,8 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     // Reserve a real active hierarchy path before dispatch so concurrent work can balance across branches.
     const chainIds = resolveChainIds(departmentId);
     reserveHierarchy(chainIds);
-
+    let workerResult: { status: string; output?: unknown; error?: unknown };
+    try {
     // model selection
     let selectedModelId: string | undefined;
     let selectionError: unknown;
@@ -441,7 +442,6 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     const __completedSteps = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
     const __skipWorker = isResume && __completedSteps.has('change') && task.result !== undefined;
     const __skipVerify = isResume && __completedSteps.has('verify');
-    let workerResult: { status: string; output?: unknown; error?: unknown };
     if (__skipWorker) {
       workerResult = { status: 'success', output: task.result };
     } else if (selectionError) {
@@ -470,7 +470,10 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       }
     }
 
-    releaseHierarchy(chainIds);
+    } finally {
+      // Always release branch reservations, including selection and dispatch errors.
+      releaseHierarchy(chainIds);
+    }
 
     const completedAt = iso(clock);
     let failed = workerResult.status !== 'success';
