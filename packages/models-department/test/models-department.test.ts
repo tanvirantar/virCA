@@ -280,6 +280,7 @@ describe('@virca/models-department', () => {
     assert.equal(durable.get(created.subtaskTaskIds['stage-two']!)?.status, 'queued');
 
     durable.authorizeRetry(created.parent.id);
+    startDurableOrchestration(durable, created.parent.id);
     authorizeDurableSubtaskRetry(durable, created.parent.id, firstId);
     const resumed = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => ({
       subtaskId: String(task.metadata?.subtaskId), output: 'reviewed retry result', evidenceRefs: [],
