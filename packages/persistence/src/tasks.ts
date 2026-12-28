@@ -89,6 +89,24 @@ function validateTask(value: unknown): TaskRecord {
   if (task.error !== undefined && (!task.error || typeof task.error.message !== 'string')) {
     fail('INVALID_TASK', 'Task error must include a message');
   }
+  for (const key of ['parentTaskId', 'sessionId']) {
+    if (task[key] !== undefined && (typeof task[key] !== 'string' || !task[key].trim())) {
+      fail('INVALID_TASK', `Task ${key} must be a non-blank string`);
+    }
+  }
+  for (const key of ['startedAt', 'finishedAt']) {
+    if (task[key] !== undefined && (!Number.isFinite(task[key]) || task[key] < task.createdAt || task[key] > task.updatedAt)) {
+      fail('INVALID_TASK', `Task ${key} timestamp is invalid`);
+    }
+  }
+  for (const event of task.events) {
+    if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id.trim() ||
+        !STATUSES.has(event.to) || (event.from !== null && !STATUSES.has(event.from)) ||
+        !Number.isFinite(event.at) || event.at < task.createdAt || event.at > task.updatedAt ||
+        (event.reason !== undefined && typeof event.reason !== 'string')) {
+      fail('INVALID_TASK', 'Task lifecycle event is invalid');
+    }
+  }
   if (task.metadata !== undefined && (!task.metadata || typeof task.metadata !== 'object' || Array.isArray(task.metadata))) {
     fail('INVALID_TASK', 'Task metadata must be an object');
   }
