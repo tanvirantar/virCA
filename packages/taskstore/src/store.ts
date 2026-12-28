@@ -69,6 +69,7 @@ export interface TaskStore {
   setCwd(id: string, cwd: string): TaskRecord;
   setSnapshotPath(id: string, snapshotPath: string): TaskRecord;
   setRollbackSnapshotPath(id: string, snapshotPath: string): TaskRecord;
+  authorizeRecoveryRetry(id: string): TaskRecord;
   recoverOnStartup(): string[];
 }
 
@@ -242,6 +243,30 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setCwd(id, cwd) {
       return this.setProjectRoot(id, cwd);
+    },
+    authorizeRecoveryRetry(id) {
+      const rec = load(id);
+      const resumeState = rec.resumeState && typeof rec.resumeState === 'object'
+        ? clone(rec.resumeState as Record<string, unknown>)
+        : {};
+      const recovery = resumeState.recovery && typeof resumeState.recovery === 'object'
+        ? clone(resumeState.recovery as Record<string, unknown>)
+        : undefined;
+      if (rec.state !== 'blocked' || recovery?.status !== 'interrupted') {
+        throw new VirError('Task has no unresolved interruption to retry', {
+          code: 'RECOVERY_NOT_PENDING', category: 'validation', retryable: false,
+        });
+      }
+      resumeState.recovery = {
+        ...recovery,
+        decision: 'retry',
+        authorizedAt: clock(),
+      };
+      rec.resumeState = resumeState;
+      rec.resumable = true;
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
     },
     recoverOnStartup() {
       const recovered: string[] = [];
