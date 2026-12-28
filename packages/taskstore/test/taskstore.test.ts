@@ -133,6 +133,17 @@ describe('@virca/taskstore - store', () => {
     assert.deepEqual(recovered, [t.id]);
     const updated = ts.get(t.id)!;
     assert.equal(updated.state, 'blocked');
-    assert.equal(updated.progress[updated.progress.length - 1]!.message, 'recovered on startup');
+    assert.equal(updated.resumable, true);
+    assert.deepEqual((updated.resumeState as any).recovery, {
+      status: 'interrupted',
+      recoveredAt: 1000,
+      previousState: 'running',
+      attempts: 1,
+      progressCount: 0,
+    });
+    assert.match(updated.progress[updated.progress.length - 1]!.message, /blocked pending explicit resume/);
+    // Recovery is idempotent: a second startup scan does not rewrite the task.
+    assert.deepEqual(ts.recoverOnStartup(), []);
+    assert.deepEqual(ts.get(t.id), updated);
   });
 });
