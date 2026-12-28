@@ -127,7 +127,7 @@ export function isReadOnlyCommand(command: string): boolean {
 }
 
 export function runShellCommand(options: RunShellCommandOptions): ShellCommandResult {
-  const root = path.resolve(options.root ?? process.env.VIRCA_ROOT ?? process.cwd());
+  const root = path.resolve(options.root ?? process.env.VIRCA_ROOT ?? options.cwd ?? process.cwd());
   const rules = loadPermissionRules(root);
   const decision = checkPermission(rules, { tool: 'bash', command: options.command });
   if (decision.effect === 'deny') {
