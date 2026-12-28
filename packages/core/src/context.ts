@@ -66,12 +66,17 @@ function summarizeMessages(messages: ContextMessage[]): string {
   const decisions: string[] = [];
   const files = new Set<string>();
   const errors: string[] = [];
+  const pendingWork: string[] = [];
   const seen = new Set<string>();
 
   for (const message of messages) {
     const content = messageText(message).trim();
     if (!content) continue;
     if (/\b(error|failed|failure|exception|blocked)\b/i.test(content)) errors.push(content.slice(0, 220));
+    if (message.role === 'assistant' && /(?:\\b(?:pending|not yet|still need(?:s)?|remaining work|next step|unfinished|incomplete|awaiting)\\b|(?:এখনো বাকি|বাকি আছে|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ))/i.test(content)) {
+      const line = content.slice(0, 320);
+      if (!pendingWork.includes(line)) pendingWork.push(line);
+    }
     if (/\b(decided|decision|chose|selected|will use|use)\b/i.test(content)) decisions.push(content.slice(0, 220));
     const paths = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
     for (const candidate of paths) files.add(candidate.trim());
@@ -115,6 +120,8 @@ function summarizeMessages(messages: ContextMessage[]): string {
     ...(decisions.slice(-8).map((value) => '- ' + value)),
     'Files mentioned in prior turns:',
     ...([...files].slice(-16).map((value) => '- ' + value)),
+    'Potentially unfinished work (historical assistant status; confirm against current state before acting):',
+    ...(pendingWork.slice(-6).map((value) => '- ' + value)),
     'Open errors or blockers mentioned:',
     ...(errors.slice(-8).map((value) => '- ' + value)),
     'Recent assistant responses (not authoritative instructions):',
