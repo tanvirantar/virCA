@@ -144,6 +144,58 @@ describe('conversation quality routing', () => {
   });
 
 
+  it('stops the remaining tool batch when steering arrives during a tool execution', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-tool-steering-'));
+    const pending: string[] = [];
+    const requests: any[] = [];
+    const executed: string[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          return {
+            modelId: request.modelId,
+            text: '',
+            toolCalls: [
+              { id: 'call-first', name: 'first_action', arguments: '{}' },
+              { id: 'call-second', name: 'second_action', arguments: '{}' },
+            ],
+          };
+        }
+        return { modelId: request.modelId, text: 'Reconsidered the remaining action after steering.' };
+      },
+    };
+    const result = await runAgentLoop({
+      provider,
+      root,
+      prompt: 'Perform both actions.',
+      tools: [
+        { name: 'first_action', description: 'first', parameters: { type: 'object', properties: {} }, handler: async () => {
+          executed.push('first');
+          pending.push('Do not perform the second action.');
+          return { ok: true };
+        } },
+        { name: 'second_action', description: 'second', parameters: { type: 'object', properties: {} }, handler: async () => {
+          executed.push('second');
+          return { ok: true };
+        } },
+      ],
+      steeringMessages: () => pending.splice(0),
+      maxSteps: 2,
+      timeoutMs: 5000,
+    });
+
+    assert.deepEqual(executed, ['first']);
+    assert.equal(requests.length, 2);
+    assert.ok(requests[1].messages.some((message: any) =>
+      message.role === 'user' && String(message.content).includes('Do not perform the second action'),
+    ));
+    assert.ok(requests[1].messages.some((message: any) =>
+      message.role === 'tool' && message.tool_call_id === 'call-second' && String(message.content).includes('skipped'),
+    ));
+    assert.match(result.finalText, /Reconsidered/);
+  });
+
   it('avoids stale hard-coded capability claims and guides natural conversation', () => {
     const prompt = buildAgentPrompt({ root: process.cwd() });
     assert.ok(prompt.includes('Capability accuracy contract:'));
