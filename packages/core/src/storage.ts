@@ -106,6 +106,7 @@ export function storageGrep(root: string, pattern: string, dir: string = '.'): {
   function walk(d: string) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
+      if (e.isSymbolicLink()) continue;
       if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== '.git') walk(full); }
       else {
         try {
@@ -130,6 +131,7 @@ export function storageFind(root: string, namePattern: string, dir: string = '.'
   function walk(d: string) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
+      if (e.isSymbolicLink()) continue;
       if (regex.test(e.name)) results.push(path.relative(base, full));
       if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git') walk(full);
     }
@@ -141,8 +143,9 @@ export function storageFind(root: string, namePattern: string, dir: string = '.'
 export const findStorage = storageFind;
 export const find = storageFind;
 
-export function storageBash(command: string, cwd?: string, timeoutMs: number = 30000): { stdout: string; stderr: string; status: number } {
-  const r = spawnSync(command, { shell: true, cwd: cwd ? path.resolve(cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
+export function storageBash(command: string, cwd?: string, timeoutMs: number = 30000, root: string = process.cwd()): { stdout: string; stderr: string; status: number } {
+  const safeCwd = cwd ? resolveDirectory(root, cwd) : resolveProjectRoot(root);
+  const r = spawnSync(command, { shell: true, cwd: safeCwd, encoding: 'utf8', timeout: timeoutMs });
   return { stdout: r.stdout || '', stderr: r.stderr || '', status: r.status ?? (r.error ? 1 : 0) };
 }
 
@@ -189,7 +192,7 @@ export function createStorageTools(rootOrOpts?: string | StorageToolsOptions) {
     copy: (fromPath: string, toPath: string) => storageCopy(root, fromPath, toPath),
     grep: (pattern: string, dir?: string) => storageGrep(root, pattern, dir),
     find: (namePattern: string, dir?: string) => storageFind(root, namePattern, dir),
-    bash: (command: string, cwd?: string, timeoutMs?: number) => storageBash(command, cwd ?? root, timeoutMs),
+    bash: (command: string, cwd?: string, timeoutMs?: number) => storageBash(command, cwd ?? '.', timeoutMs, root),
     clipboardSet: storageClipboardSet,
     clipboardGet: storageClipboardGet,
     open: storageOpen,
