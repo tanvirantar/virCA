@@ -120,6 +120,41 @@ describe('plan mode', () => {
     }
   });
 
+  it('propagates parent cancellation into an active subagent', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-subagent-cancel-'));
+    const controller = new AbortController();
+    let calls = 0;
+    const provider = {
+      invoke: async (_req: any, signal?: AbortSignal) => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            modelId: 'test',
+            text: '',
+            toolCalls: [{ id: 'subagent-1', name: 'run_subagent', arguments: JSON.stringify({ agent: 'explore', task: 'Inspect the repository.' }) }],
+          };
+        }
+        controller.abort();
+        const error = new Error('cancelled');
+        error.name = 'AbortError';
+        throw error;
+      },
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Delegate repository inspection.' }],
+      signal: controller.signal,
+      maxSteps: 2,
+    });
+
+    assert.equal(calls, 2);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.reason, 'cancelled');
+    assert.equal(result.toolCalls[0]?.result?.cancelled, true);
+  });
+
   it('does not execute a tool when cancellation arrives while permission is pending', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cancel-approval-'));
     process.env.VIRCA_ROOT = root;
