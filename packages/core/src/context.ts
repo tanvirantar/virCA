@@ -75,7 +75,7 @@ function summarizeMessages(messages: ContextMessage[]): string {
     if (/\b(decided|decision|chose|selected|will use|use)\b/i.test(content)) decisions.push(content.slice(0, 220));
     const paths = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
     for (const candidate of paths) files.add(candidate.trim());
-    if (message.role === 'user') {
+    if (message.role === 'user' && message.metadata?.contextualReference !== true) {
       const line = content.slice(0, 700);
       if (!seen.has('u:' + line)) { requests.push(line); seen.add('u:' + line); }
     } else if (message.role === 'assistant' && !message.tool_calls?.length) {
