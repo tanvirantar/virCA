@@ -518,6 +518,60 @@ export function readyDurableSubtasks(
   }).map((child) => freezeCopy(child))) as readonly import('@virca/persistence').TaskRecord[];
 }
 
+
+/**
+ * Atomically claim up to `limit` currently-ready subtasks by moving them to
+ * running with their observed revision. A competing scheduler must reload on
+ * a revision conflict; this helper never executes worker code itself.
+ */
+export function claimReadyDurableSubtasks(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  limit = 1,
+): readonly import('@virca/persistence').TaskRecord[] {
+  if (!Number.isSafeInteger(limit) || limit < 1) fail('claim limit must be a positive safe integer');
+  const ready = readyDurableSubtasks(store, parentTaskId).slice(0, limit);
+  const claimed: import('@virca/persistence').TaskRecord[] = [];
+  for (const task of ready) {
+    claimed.push(store.transition(task.id, {
+      status: 'running',
+      expectedRevision: task.revision,
+      reason: 'claimed by durable orchestration scheduler',
+    }));
+  }
+  return Object.freeze(claimed.map((task) => freezeCopy(task)));
+}
+
+/**
+ * Persist a worker's completed output and evidence references as one durable
+ * task result. It validates ownership and lifecycle before accepting handoff.
+ */
+export function completeDurableSubtask(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  subtaskTaskId: string,
+  handoff: HandoffPayload,
+): import('@virca/persistence').TaskRecord {
+  if (!store || !parentTaskId?.trim() || !subtaskTaskId?.trim()) fail('task store, parent id and subtask id are required');
+  const parent = store.get(parentTaskId);
+  if (!parent || parent.status !== 'running') fail('subtask handoff requires a running orchestration parent');
+  const child = store.get(subtaskTaskId);
+  if (!child || child.parentTaskId !== parentTaskId) fail('subtask does not belong to this orchestration');
+  const validated = validateHandoff(handoff);
+  if (child.metadata?.subtaskId !== validated.subtaskId) fail('handoff subtask id does not match durable task identity');
+  if (child.status !== 'running') fail('only a running subtask can accept a completion handoff');
+  return store.transition(subtaskTaskId, {
+    status: 'completed',
+    expectedRevision: child.revision,
+    result: {
+      output: freezeCopy(validated.output),
+      evidenceRefs: [...validated.evidenceRefs],
+      subtaskId: validated.subtaskId,
+    },
+    reason: 'worker completion handoff persisted',
+  });
+}
+
 /** Explicitly complete the parent after all children reach terminal states. */
 export function completeDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
