@@ -104,6 +104,12 @@ describe('@virca/cli', () => {
     assert.match(imported.stdout, /imported session session-cli-test/);
     const importedStore = JSON.parse(fs.readFileSync(path.join(destination, '.virca', 'agent_sessions.json'), 'utf8'));
     assert.equal(importedStore[sessionId].messages.length, stored[sessionId].messages.length);
+    const unconfirmedDelete = run(['session', 'delete', sessionId, '--dir', destination], destination);
+    assert.equal(unconfirmedDelete.status, 64);
+    const deleted = run(['session', 'delete', sessionId, '--confirm', '--dir', destination], destination);
+    assert.equal(deleted.status, 0, deleted.stderr);
+    const afterDelete = JSON.parse(fs.readFileSync(path.join(destination, '.virca', 'agent_sessions.json'), 'utf8'));
+    assert.equal(afterDelete[sessionId], undefined);
   });
 
   it('doctor passes on healthy temp dir', (t) => {
