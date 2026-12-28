@@ -91,12 +91,12 @@ export function createFileStore(options: { dir: string }): RecordStore {
   }
 
   function persistCollection(collection: string, records: Map<string, unknown>): void {
-    fsSync.mkdirSync(dir, { recursive: true });
     const obj: Record<string, unknown> = {};
     for (const [key, value] of records) obj[key] = value;
     const destination = filePath(collection);
     const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
     try {
+      fsSync.mkdirSync(dir, { recursive: true });
       fsSync.writeFileSync(temporary, JSON.stringify(obj), { encoding: 'utf8', flag: 'wx' });
       fsSync.renameSync(temporary, destination);
     } catch (error) {
