@@ -90,6 +90,22 @@ describe('conversation quality routing', () => {
     assert.match(summary, /Earlier user requests \(historical context/);
   });
 
+  it('retains unfinished-work signals in the compacted conversation summary', () => {
+    const history = [
+      { role: 'user', content: 'Implement the session recovery flow.' },
+      { role: 'assistant', content: 'Session persistence is complete; recovery handling is not yet implemented.' },
+      { role: 'user', content: 'Also preserve the original session metadata.' },
+      ...Array.from({ length: 10 }, (_, index) => ({ role: 'assistant', content: 'Additional discussion ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /Potentially unfinished work/);
+    assert.match(summary, /recovery handling is not yet implemented/);
+    assert.match(summary, /confirm against current state before acting/);
+  });
+
   it('applies context budgeting to provider requests without mutating the durable message history', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-conversation-budget-'));
     let observed: any;
