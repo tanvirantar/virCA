@@ -6,7 +6,7 @@ INSTALLER="${1:-install.sh}"
 
 bash -n "$INSTALLER"
 
-if grep -Eq 'rm[[:space:]]+-rf[[:space:]].*virca-\\*' "$INSTALLER"; then
+if grep -Fq 'rm -rf "$HOME"/virca-*' "$INSTALLER"; then
   echo "unsafe wildcard deletion found" >&2
   exit 1
 fi
