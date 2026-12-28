@@ -1,0 +1,36 @@
+{
+  "name": "@virca/department",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "Department runtime with delegation and reporting up the hierarchy",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4",
+    "@virca/contracts": "^0.2.4",
+    "@virca/org": "^0.2.4",
+    "@virca/worker": "^0.2.4",
+    "@virca/taskstore": "^0.2.4",
+    "@virca/audit": "^0.2.4",
+    "@virca/policy": "^0.2.4",
+    "@virca/evidence": "^0.2.4",
+    "@virca/models-department": "^0.2.4",
+    "@virca/dh": "^0.2.4",
+    "@virca/unit": "^0.2.4",
+    "@virca/ul": "^0.2.4",
+    "@virca/team": "^0.2.4",
+    "@virca/tl": "^0.2.4"
+  }
+}

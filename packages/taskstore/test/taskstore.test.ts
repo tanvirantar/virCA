@@ -1,0 +1,138 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { VirError } from '@virca/core';
+import { createMemoryStore, createFileStore } from '@virca/persistence';
+import { createTaskStore } from '../src/index.js';
+import { canTransition, assertTransition, ALLOWED_TRANSITIONS } from '../src/state.js';
+
+describe('@virca/taskstore - state', () => {
+  it('valid transitions', () => {
+    assert.equal(canTransition('queued', 'ready'), true);
+    assert.equal(canTransition('running', 'completed'), true);
+  });
+  it('invalid transition rejected', () => {
+    assert.throws(() => assertTransition('completed', 'running'), (err: unknown) => {
+      assert(err instanceof VirError);
+      assert.equal((err as VirError).category, 'validation');
+      assert((err as VirError).message.includes('completed'));
+      assert((err as VirError).message.includes('running'));
+      return true;
+    });
+  });
+  it('terminal states never transition', () => {
+    for (const t of ['completed', 'failed', 'cancelled'] as const) {
+      assert.equal(ALLOWED_TRANSITIONS[t].length, 0);
+    }
+  });
+  it('every invalid transition rejected', () => {
+    const states = Object.keys(ALLOWED_TRANSITIONS) as (keyof typeof ALLOWED_TRANSITIONS)[];
+    for (const from of states) {
+      for (const to of states) {
+        if (!ALLOWED_TRANSITIONS[from].includes(to as never)) {
+          assert.throws(() => assertTransition(from as never, to as never), VirError);
+        }
+      }
+    }
+  });
+});
+
+describe('@virca/taskstore - store', () => {
+  it('created task is queued', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.equal(t.state, 'queued');
+    assert.equal(t.createdAt, 1000);
+  });
+
+  it('progress only while running', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.throws(() => ts.recordProgress(t.id, 'msg'), (err: unknown) => err instanceof VirError);
+    ts.setState(t.id, 'ready');
+    ts.setState(t.id, 'running');
+    const updated = ts.recordProgress(t.id, 'msg');
+    assert.equal(updated.progress.length, 1);
+    assert.equal(updated.progress[0]!.message, 'msg');
+  });
+
+  it('result only while running', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.throws(() => ts.setResult(t.id, { x: 1 }), (err: unknown) => err instanceof VirError);
+    ts.setState(t.id, 'ready');
+    ts.setState(t.id, 'running');
+    const updated = ts.setResult(t.id, { x: 1 });
+    assert.deepEqual(updated.result, { x: 1 });
+  });
+
+  it('setError only while running', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.throws(() => ts.setError(t.id, new Error('x')), (err: unknown) => err instanceof VirError);
+  });
+
+  it('attempts bumps on entering running', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(t.id, 'ready');
+    const r = ts.setState(t.id, 'running');
+    assert.equal(r.attempts, 1);
+    assert.equal(r.updatedAt, 1000);
+  });
+
+  it('timestamps from injected clock', () => {
+    let now = 5000;
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => now });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.equal(t.createdAt, 5000);
+    now = 6000;
+    const t2 = ts.setState(t.id, 'ready');
+    assert.equal(t2.updatedAt, 6000);
+  });
+
+  it('filtering by state, department, correlationId', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.create({ assignmentId: 'a2', department: 'd2', capability: 'cap', correlationId: 'c2' });
+    assert.equal(ts.list({ department: 'd1' }).length, 1);
+    assert.equal(ts.list({ correlationId: 'c2' }).length, 1);
+    assert.equal(ts.list({ state: 'queued' }).length, 2);
+  });
+
+  it('second store instance sees persisted tasks', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-task-'));
+    try {
+      const s1 = createFileStore({ dir });
+      const ts1 = createTaskStore({ store: s1, clock: () => 1000 });
+      const t = ts1.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+      const s2 = createFileStore({ dir });
+      const ts2 = createTaskStore({ store: s2, clock: () => 2000 });
+      assert.equal(ts2.get(t.id)?.assignmentId, 'a1');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('recoverOnStartup moves running tasks to blocked', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const t = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(t.id, 'ready');
+    ts.setState(t.id, 'running');
+    const recovered = ts.recoverOnStartup();
+    assert.deepEqual(recovered, [t.id]);
+    const updated = ts.get(t.id)!;
+    assert.equal(updated.state, 'blocked');
+    assert.equal(updated.progress[updated.progress.length - 1]!.message, 'recovered on startup');
+  });
+});

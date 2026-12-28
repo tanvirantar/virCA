@@ -1,0 +1,262 @@
+import { VirError, generateId } from '@virca/core';
+import type { RecordStore } from '@virca/persistence';
+import { assertTransition, type TaskState } from './state.js';
+
+export interface TaskProgressEntry {
+  at: number;
+  message: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  assignmentId: string;
+  department: string;
+  capability: string;
+  state: TaskState;
+  correlationId: string;
+  createdAt: number;
+  updatedAt: number;
+  attempts: number;
+  progress: TaskProgressEntry[];
+  result?: unknown;
+  error?: unknown;
+  rollbackSnapshotPath?: string;
+  rollbackSnapshot?: string;
+  snapshotPath?: string;
+  rollbackSnapshotId?: string;
+  snapshotId?: string;
+  rollbackId?: string;
+  rollbackAvailable?: boolean;
+  rollbackAvailablePath?: string;
+  projectRoot?: string;
+  cwd?: string;
+  verification?: unknown;
+  verificationReport?: unknown;
+  verificationStatus?: string;
+  checks?: unknown;
+  plan?: unknown;
+  planStatus?: string;
+  completedSteps?: unknown;
+  filesChanged?: unknown;
+  pendingApprovals?: unknown;
+  lastError?: unknown;
+  goal?: string;
+  resumeState?: unknown;
+  resumable?: boolean;
+}
+
+export interface CreateTaskInput {
+  assignmentId: string;
+  department: string;
+  capability: string;
+  correlationId: string;
+}
+
+export interface TaskStore {
+  create(input: CreateTaskInput): TaskRecord;
+  get(id: string): TaskRecord | undefined;
+  list(filter?: { state?: TaskState; department?: string; correlationId?: string }): readonly TaskRecord[];
+  setState(id: string, next: TaskState): TaskRecord;
+  reopen(id: string): TaskRecord;
+  recordProgress(id: string, message: string): TaskRecord;
+  setResult(id: string, result: unknown): TaskRecord;
+  setError(id: string, error: unknown): TaskRecord;
+  setRollbackSnapshot(id: string, snapshotPath: string, projectRoot?: string): TaskRecord;
+  setVerification(id: string, report: unknown): TaskRecord;
+  setPlan(id: string, plan: unknown): TaskRecord;
+  setResumeState(id: string, state: unknown): TaskRecord;
+  setProjectRoot(id: string, projectRoot: string): TaskRecord;
+  setCwd(id: string, cwd: string): TaskRecord;
+  setSnapshotPath(id: string, snapshotPath: string): TaskRecord;
+  setRollbackSnapshotPath(id: string, snapshotPath: string): TaskRecord;
+  recoverOnStartup(): string[];
+}
+
+export function createTaskStore(options: { store: RecordStore; clock?: () => number }): TaskStore {
+  const store = options.store;
+  const clock = options.clock ?? (() => Date.now());
+  const collection = 'tasks';
+
+  function clone<T>(v: T): T {
+    return structuredClone(v);
+  }
+
+  function load(id: string): TaskRecord {
+    const raw = store.get(collection, id);
+    if (raw === undefined) {
+      throw new VirError(`Task not found: ${id}`, { code: 'NOT_FOUND', category: 'not_found' as never, retryable: false });
+    }
+    return clone(raw as TaskRecord);
+  }
+
+  function persist(rec: TaskRecord): void {
+    store.put(collection, rec.id, rec, { replace: true });
+  }
+
+  return {
+    create(input) {
+      const now = clock();
+      const rec: TaskRecord = {
+        id: generateId('task'),
+        assignmentId: input.assignmentId,
+        department: input.department,
+        capability: input.capability,
+        state: 'queued',
+        correlationId: input.correlationId,
+        createdAt: now,
+        updatedAt: now,
+        attempts: 0,
+        progress: [],
+      };
+      persist(rec);
+      return clone(rec);
+    },
+    get(id) {
+      const raw = store.get(collection, id);
+      if (raw === undefined) return undefined;
+      return clone(raw as TaskRecord);
+    },
+    list(filter) {
+      const all = store.list(collection).map((r) => clone(r as TaskRecord));
+      return all.filter((r) => {
+        if (filter?.state && r.state !== filter.state) return false;
+        if (filter?.department && r.department !== filter.department) return false;
+        if (filter?.correlationId && r.correlationId !== filter.correlationId) return false;
+        return true;
+      });
+    },
+    setState(id, next) {
+      const rec = load(id);
+      assertTransition(rec.state, next);
+      rec.state = next;
+      rec.updatedAt = clock();
+      if (next === 'running') rec.attempts += 1;
+      persist(rec);
+      return clone(rec);
+    },
+    reopen(id) {
+      const rec = load(id);
+      if (rec.state === 'completed') {
+        throw new VirError('Cannot reopen a completed task', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      }
+      if (rec.state !== 'ready' && rec.state !== 'running') {
+        rec.state = 'ready';
+      }
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    recordProgress(id, message) {
+      const rec = load(id);
+      if (rec.state !== 'running') {
+        throw new VirError('Progress can only be recorded while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      }
+      rec.progress.push({ at: clock(), message });
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setResult(id, result) {
+      const rec = load(id);
+      if (rec.state !== 'running') {
+        throw new VirError('Result can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      }
+      rec.result = clone(result);
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setError(id, error) {
+      const rec = load(id);
+      if (rec.state !== 'running') {
+        throw new VirError('Error can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      }
+      rec.error = clone(error);
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setRollbackSnapshot(id, snapshotPath, projectRoot?) {
+      const rec = load(id);
+      rec.rollbackSnapshotPath = snapshotPath;
+      rec.rollbackSnapshot = snapshotPath;
+      rec.snapshotPath = snapshotPath;
+      rec.rollbackSnapshotId = snapshotPath;
+      rec.snapshotId = snapshotPath;
+      rec.rollbackId = snapshotPath;
+      rec.rollbackAvailable = true;
+      if (projectRoot) {
+        rec.projectRoot = projectRoot;
+        rec.cwd = projectRoot;
+      }
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setSnapshotPath(id, snapshotPath) {
+      return this.setRollbackSnapshot(id, snapshotPath);
+    },
+    setRollbackSnapshotPath(id, snapshotPath) {
+      return this.setRollbackSnapshot(id, snapshotPath);
+    },
+    setVerification(id, report) {
+      const rec = load(id);
+      rec.verification = report;
+      rec.verificationReport = report;
+      rec.verificationStatus = (report as any)?.status;
+      rec.checks = (report as any)?.commands ?? (report as any)?.checks;
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setPlan(id, plan) {
+      const rec = load(id);
+      rec.plan = plan;
+      rec.planStatus = (plan as any)?.status ?? 'active';
+      rec.goal = (plan as any)?.goal ?? rec.goal;
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setResumeState(id, state) {
+      const rec = load(id);
+      rec.resumeState = state;
+      rec.completedSteps = (state as any)?.completedSteps ?? rec.completedSteps;
+      rec.filesChanged = (state as any)?.filesChanged ?? rec.filesChanged;
+      rec.pendingApprovals = (state as any)?.pendingApprovals ?? rec.pendingApprovals;
+      rec.lastError = (state as any)?.lastError ?? rec.lastError;
+      rec.snapshotId = (state as any)?.snapshotId ?? rec.snapshotId;
+      rec.goal = (state as any)?.goal ?? rec.goal;
+      rec.resumable = (state as any)?.resumable ?? true;
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setProjectRoot(id, projectRoot) {
+      const rec = load(id);
+      rec.projectRoot = projectRoot;
+      rec.cwd = projectRoot;
+      rec.updatedAt = clock();
+      persist(rec);
+      return clone(rec);
+    },
+    setCwd(id, cwd) {
+      return this.setProjectRoot(id, cwd);
+    },
+    recoverOnStartup() {
+      const recovered: string[] = [];
+      const all = store.list(collection).map((r) => clone(r as TaskRecord));
+      for (const rec of all) {
+        if (rec.state === 'running') {
+          assertTransition('running', 'blocked');
+          rec.state = 'blocked';
+          rec.progress.push({ at: clock(), message: 'recovered on startup' });
+          rec.updatedAt = clock();
+          persist(rec);
+          recovered.push(rec.id);
+        }
+      }
+      return recovered;
+    },
+  };
+}

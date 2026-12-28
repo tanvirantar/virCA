@@ -1,0 +1,394 @@
+import { generateId } from './id.js';
+import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
+import { requestPermission } from './permission-gate.js';
+import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
+import { getSubagent } from './subagents.js';
+import { startMcpServers, getMcpTools, callMcpTool } from './mcp.js';
+import { buildRepoMap } from './repo-map.js';
+import { readFileRange, listDirectory, globFiles, grepFiles } from './inspect.js';
+import { textToPdf } from './pdf.js';
+import { safeWriteFile, resolveConfinedPath } from './safe-file.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+export interface AgentTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  handler: (args: any, ctx: AgentLoopContext) => Promise<any> | any;
+  needsPermission?: boolean;
+}
+
+export interface AgentLoopContext {
+  root: string;
+  signal?: AbortSignal;
+  transcript: Array<{ role: string; content?: string; tool_calls?: any[]; tool_call_id?: string }>;
+}
+
+export interface RunAgentLoopOptions {
+  provider: any;
+  thinking?: string;
+  steeringMessages?: () => string[];
+  root?: string;
+  prompt?: string;
+  systemPrompt?: string;
+  images?: string[];
+  messages?: any[];
+  tools?: AgentTool[];
+  handlers?: Record<string, (args: any, ctx: AgentLoopContext) => Promise<any> | any>;
+  maxSteps?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  disabledSkills?: string[];
+  planMode?: boolean;
+  depth?: number;
+  modelId?: string;
+  correlationId?: string;
+  onToolCall?: (name: string, args: any) => void;
+  onToolResult?: (name: string, result: any) => void;
+  transcript?: AgentLoopContext['transcript'];
+}
+
+export interface RunAgentLoopResult {
+  finalText: string;
+  toolCalls: Array<{ id: string; name: string; arguments: any; result: any }>;
+  steps: number;
+  cancelled: boolean;
+  reason: string;
+}
+
+async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null): Promise<AgentTool[]> {
+  const tools: AgentTool[] = [];
+
+  // file tools
+  tools.push({ name: 'read_file', description: 'Read a file (or range). offset is 1-based line number. Image files are returned as base64 in the image field.', parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] }, handler: (a) => { try { const imgExts = ['.png','.jpg','.jpeg','.gif','.webp','.bmp']; const ext = String(a.path ?? '').toLowerCase().slice(String(a.path ?? '').lastIndexOf('.')); if (imgExts.includes(ext)) { const full = path.resolve(root, a.path); const buf = fs.readFileSync(full); const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.png' ? 'image/png' : ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'application/octet-stream'; return { ok: true, path: a.path, image: buf.toString('base64'), mimeType: mime, bytes: buf.length }; } const r = readFileRange(root, a.path, a.offset, a.limit); if (!r || r.totalLines === 0) return { ok: false, error: 'file not found or empty: ' + a.path }; return { ok: true, path: r.path, content: r.content, startLine: r.startLine, endLine: r.endLine, totalLines: r.totalLines, hasMore: r.hasMore }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'write_file', description: 'Write a file (creates parent dirs). If path ends in .pdf, content becomes a real PDF. Paths outside the project root are refused. Use create_pdf for PDFs when possible.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = safeWriteFile(root, a.path, String(a.path).toLowerCase().endsWith('.pdf') ? textToPdf(String(a.content ?? '')) : String(a.content ?? ''), { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); if (!fs.existsSync(full)) return { ok: false, error: 'write did not happen: ' + a.path }; const sz = fs.statSync(full).size; return { ok: true, path: a.path, bytes: sz }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'create_pdf', description: 'Create a real PDF file from text content. Arguments: path (or output/output_file/file) for the .pdf file and content (or text/input/input_file) for the text. If only an input file is given, its contents are converted to PDF. Call this directly when the user asks for a PDF. Do not tell the user to install libraries or run scripts; you have this tool.', parameters: { type: 'object', properties: { path: { type: 'string' }, output: { type: 'string' }, output_file: { type: 'string' }, file: { type: 'string' }, content: { type: 'string' }, text: { type: 'string' }, input: { type: 'string' }, input_file: { type: 'string' } }, required: [] }, handler: (a) => { try { const outPath = a?.path ?? a?.output ?? a?.output_file ?? a?.file ?? a?.out ?? 'document.pdf'; const inPath = a?.input_file ?? a?.input ?? a?.source; let content = a?.content ?? a?.text ?? a?.body ?? a?.data; if (content == null && inPath) { try { const fullIn = path.resolve(root, inPath); resolveConfinedPath(root, inPath); content = fs.readFileSync(fullIn, 'utf8'); } catch (e: any) { return { ok: false, error: 'could not read input file: ' + (e?.message ?? String(e)) }; } }  if (content == null) content = ''; const full = path.resolve(root, outPath); resolveConfinedPath(root, outPath); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, textToPdf(String(content))); if (!fs.existsSync(full)) return { ok: false, error: 'pdf write did not happen' }; const sz = fs.statSync(full).size; if (!sz) return { ok: false, error: 'pdf write produced an empty file' }; return { ok: true, path: outPath, bytes: sz }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'edit_file', description: 'Replace exact text in a file. Supports an edits array for batched multi-edit in one call. Errors if old text not found or path escapes root.', parameters: { type: 'object', properties: { path: { type: 'string' }, old: { type: 'string' }, new: { type: 'string' }, edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old','new'] } } }, required: ['path'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = path.resolve(root, a.path); if (!fs.existsSync(full)) return { ok: false, error: 'file not found: ' + a.path }; let c = fs.readFileSync(full, 'utf8'); const edits = Array.isArray(a.edits) && a.edits.length ? a.edits : (a.old !== undefined ? [{ old: a.old, new: a.new }] : []); if (!edits.length) return { ok: false, error: 'no edits provided' }; for (const e of edits) { if (!c.includes(e.old)) return { ok: false, error: 'old text not found: ' + String(e.old).slice(0,60) }; c = c.replace(e.old, e.new); } safeWriteFile(root, a.path, c, { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); return { ok: true, path: a.path, edits: edits.length }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'multi_edit', description: 'Apply multiple exact-text edits to one file in a single call.', parameters: { type: 'object', properties: { path: { type: 'string' }, edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old','new'] } } }, required: ['path','edits'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = path.resolve(root, a.path); if (!fs.existsSync(full)) return { ok: false, error: 'file not found: ' + a.path }; let c = fs.readFileSync(full, 'utf8'); const edits = Array.isArray(a.edits) ? a.edits : []; if (!edits.length) return { ok: false, error: 'no edits provided' }; for (const e of edits) { if (!c.includes(e.old)) return { ok: false, error: 'old text not found: ' + String(e.old).slice(0,60) }; c = c.replace(e.old, e.new); } safeWriteFile(root, a.path, c, { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); return { ok: true, path: a.path, edits: edits.length }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'list_dir', description: 'List directory contents.', parameters: { type: 'object', properties: { path: { type: 'string' } } }, handler: (a) => listDirectory(root, a.path || '.'), needsPermission: false });
+  tools.push({ name: 'glob', description: 'Glob files by pattern.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => globFiles(root, a.pattern), needsPermission: false });
+  tools.push({ name: 'grep', description: 'Grep file contents.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => grepFiles(root, a.pattern), needsPermission: false });
+
+  // shell
+  tools.push({ name: 'run_command', description: 'Run a shell command.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] }, handler: (a) => { try { const cmd = String(a?.command ?? ''); if (!cmd.trim()) return { ok: false, error: 'command is required' }; const out = execSync(cmd, { cwd: root, shell: '/bin/sh', encoding: 'utf8', timeout: 120000, maxBuffer: 1024*1024, stdio: ['ignore', 'pipe', 'pipe'] }); return { ok: true, output: out }; } catch (e: any) { return { ok: false, error: String(e?.stderr || e?.message || e), stdout: e?.stdout, stderr: e?.stderr }; } }, needsPermission: true });
+
+  // skills
+  tools.push({ name: 'list_skills', description: 'List available skills (names + descriptions).', parameters: { type: 'object', properties: {} }, handler: () => discoverSkills(root).filter((s) => !disabledSkills.includes(s.name)).map((s) => ({ name: s.name, description: s.description })), needsPermission: false });
+  tools.push({ name: 'read_skill', description: 'Read a skill fully.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, handler: (a) => readSkill(root, a.name), needsPermission: false });
+  tools.push({ name: 'read_skill_file', description: 'Read a file inside a skill folder.', parameters: { type: 'object', properties: { name: { type: 'string' }, path: { type: 'string' } }, required: ['name', 'path'] }, handler: (a) => readSkillFile(root, a.name, a.path), needsPermission: false });
+
+  // git
+  tools.push({ name: 'file_control', description: 'Create, remove, rename, move or copy files and folders inside the project root. Actions: mkdir, delete, rename, move, copy. Paths outside the project root are refused with a clear error.', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['mkdir','delete','rename','move','copy'] }, path: { type: 'string' }, target: { type: 'string' } }, required: ['action','path'] }, handler: (a) => { try { const act = String(a?.action || '').toLowerCase(); const pth = a?.path; resolveConfinedPath(root, pth); const full = path.resolve(root, pth); if (act === 'mkdir') { fs.mkdirSync(full, { recursive: true }); return { ok: true, action: act, path: pth }; } if (act === 'delete') { if (!fs.existsSync(full)) return { ok: false, error: 'path not found: ' + pth }; fs.rmSync(full, { recursive: true, force: true }); return { ok: true, action: act, path: pth }; } if (act === 'rename' || act === 'move') { if (!a?.target) return { ok: false, error: 'target required' }; resolveConfinedPath(root, a.target); const to = path.resolve(root, a.target); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(full, to); return { ok: true, action: act, path: pth, target: a.target }; } if (act === 'copy') { if (!a?.target) return { ok: false, error: 'target required' }; resolveConfinedPath(root, a.target); const to = path.resolve(root, a.target); fs.mkdirSync(path.dirname(to), { recursive: true }); const st = fs.statSync(full); if (st.isDirectory()) { fs.cpSync(full, to, { recursive: true }); } else { fs.copyFileSync(full, to); } return { ok: true, action: act, path: pth, target: a.target }; } return { ok: false, error: 'unknown action: ' + act }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'git_status', description: 'Git status.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git status --porcelain', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
+  tools.push({ name: 'git_diff', description: 'Git diff.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git diff', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
+  tools.push({ name: 'git_log', description: 'Git log.', parameters: { type: 'object', properties: { n: { type: 'number' } } }, handler: (a) => { try { return execSync(`git log -${Number(a?.n || 10)} --oneline`, { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
+  tools.push({ name: 'git_commit', description: 'Git commit.', parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] }, handler: (a) => { try { execSync('git add -A', { cwd: root, stdio: 'ignore' }); execSync(`git commit -m ${JSON.stringify(a.message)}`, { cwd: root, encoding: 'utf8' }); return { ok: true }; } catch (e: any) { return { ok: false, error: e?.message }; } }, needsPermission: true });
+
+  // subagent tool (depth 0 only)
+  if (depth < 1) {
+    tools.push({
+      name: 'run_subagent',
+      description: 'Run a subagent (explore or general, or a custom one) on a task and get a compact report.',
+      parameters: { type: 'object', properties: { agent: { type: 'string' }, task: { type: 'string' } }, required: ['agent', 'task'] },
+      handler: async (a) => {
+        const def = getSubagent(root, String(a.agent));
+        if (!def) return { error: 'Unknown subagent: ' + a.agent };
+        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider);
+        const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
+        // remove run_subagent to enforce depth 1
+        const subTools = allowed.filter((t) => t.name !== 'run_subagent');
+        const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\n\n');
+        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan' });
+        return { agent: def.name, report: r.finalText, steps: r.steps, reason: r.reason };
+      },
+      needsPermission: false,
+    });
+  }
+
+  // mcp
+  try { await startMcpServers(root); } catch {}
+  const mcpTools = getMcpTools(root);
+  for (const mt of mcpTools) {
+    tools.push({
+      name: mt.name,
+      description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
+      parameters: mt.inputSchema || { type: 'object', properties: {} },
+      handler: async (a) => callMcpTool(root, mt.name, a),
+      needsPermission: false,
+    });
+  }
+
+  return tools;
+}
+
+function toolDefs(tools: AgentTool[]): any[] {
+  return tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+}
+
+export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAgentLoopResult> {
+  const root = options.root ?? process.cwd();
+  const disabledSkills = options.disabledSkills ?? [];
+
+  // Clarification / greeting gate (rule-based, cheap, no model call).
+  // Strip a leading repo-map prefix (web path augments the prompt) before classifying.
+  let classifyInput = String(options.prompt ?? '').trim();
+  const rmMarker = '[Repo map]';
+  if (classifyInput.startsWith(rmMarker)) {
+    const idx = classifyInput.lastIndexOf('\n\n');
+    if (idx !== -1) classifyInput = classifyInput.slice(idx + 2).trim();
+  }
+  const promptText = classifyInput;
+  const depth = options.depth ?? 0;
+  if (depth === 0 && promptText && !(options.images && options.images.length) && !(options.messages && options.messages.length)) {
+    const cls = classifyPrompt(promptText);
+    if (cls.kind === 'greeting') {
+      return { finalText: cls.text, toolCalls: [], steps: 0, cancelled: false, reason: 'completed' };
+    }
+    if (cls.kind === 'clarify') {
+      return { finalText: cls.text, toolCalls: [], steps: 0, cancelled: false, reason: 'completed' };
+    }
+  }
+  const maxSteps = options.maxSteps ?? 20;
+  const timeoutMs = options.timeoutMs ?? 120000;
+  const signal = options.signal;
+  const provider = options.provider;
+  const modelId = options.modelId ?? 'default';
+  const correlationId = options.correlationId ?? generateId('cor');
+
+  const tools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider);
+  const handlers = options.handlers ?? {};
+  const toolByName = new Map(tools.map((t) => [t.name, t]));
+
+  const transcript = options.transcript ?? [];
+  const toolCalls: RunAgentLoopResult['toolCalls'] = [];
+
+  // system prompt
+  const sysParts: string[] = [];
+  if (options.systemPrompt) sysParts.push(options.systemPrompt);
+  try {
+    const rm = buildRepoMap({ root });
+    if (rm?.text) sysParts.push('Repo map:\n' + rm.text);
+  } catch {}
+  const skillsCtx = buildSkillsContext(root, disabledSkills);
+  if (skillsCtx) sysParts.push(skillsCtx);
+  sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
+  const systemPrompt = sysParts.join('\n\n');
+
+  const messages: any[] = options.messages ? [...options.messages] : [];
+  if (systemPrompt && !messages.some((m) => m.role === 'system')) {
+    messages.unshift({ role: 'system', content: systemPrompt });
+  }
+  if (options.prompt) messages.push({ role: 'user', content: options.prompt });
+
+  const ctx: AgentLoopContext = { root, transcript } as AgentLoopContext;
+  if (signal) (ctx as any).signal = signal;
+
+  const deadline = Date.now() + timeoutMs;
+  let steps = 0;
+  let cancelled = false;
+  let reason = 'completed';
+  const finalTextHolder = { text: '' };
+  const seenFailures = new Map<string, number>();
+  let retried = false;
+  let pushbackCount = 0;
+
+  while (steps < maxSteps) {
+    if (signal?.aborted) { cancelled = true; reason = 'cancelled'; break; }
+    if (Date.now() > deadline) { reason = 'timeout'; break; }
+    steps++;
+    // vision check
+    if (options.images && options.images.length > 0) {
+      const caps = (provider && provider.capabilities) || [];
+      if (!caps.includes('vision') && !caps.includes('image')) {
+        reason = 'error: provider does not support vision';
+        break;
+      }
+    }
+    let resp: any;
+    try {
+      resp = await provider.invoke({ modelId, prompt: '', messages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
+    } catch (e: any) {
+      if (signal?.aborted || e?.name === 'AbortError') { cancelled = true; reason = 'cancelled'; break; }
+      reason = 'error: ' + (e?.message ?? e);
+      break;
+    }
+    let text = String(resp?.text ?? '');
+    let calls = Array.isArray(resp?.toolCalls) ? resp.toolCalls : [];
+    // text-protocol fallback
+    if (calls.length === 0) {
+      const parsed = parseTextToolCalls(text, tools as any);
+      if (parsed.length > 0) calls = parsed;
+      else {
+        // legacy department JSON fallback: { files: [{path, content}], summary }
+        try {
+          const m = text.match(/\{[\s\S]*\}/);
+          const obj = m ? JSON.parse(m[0]) : null;
+          if (obj && Array.isArray(obj.files)) {
+            calls = obj.files.map((f: any, i: number) => ({ id: 'legacy_' + i, name: 'write_file', arguments: JSON.stringify({ path: f.path, content: f.content ?? '' }) }));
+            if (obj.summary) text = String(obj.summary);
+          }
+        } catch {}
+      }
+      if (calls.length === 0 && !retried && text.includes('{')) {
+        retried = true;
+        messages.push({ role: 'system', content: 'Warning: previous output did not contain a parseable tool call. Use the exact tool-call format.' });
+        transcript.push({ role: 'system', content: 'Warning: previous output did not contain a parseable tool call. Use the exact tool-call format.' });
+        continue;
+      }
+    }
+    if (calls.length === 0) {
+      // Push back if the model is being lazy or has not completed a file task.
+      const fileTask = /pdf|file|create|make|write|generate/i.test(String(options.prompt ?? ''));
+      const hadSuccessWrite = toolCalls.some((tc: any) => (tc.name === 'write_file' || tc.name === 'create_pdf' || tc.name === 'multi_edit' || tc.name === 'edit_file' || tc.name === 'file_control') && tc.result && !tc.result.error && tc.result.ok !== false);
+      const hadToolFailure = toolCalls.some((tc: any) => tc.result && tc.result.error);
+      const lazy = /npm install|pip install|install (the|a) |run (the|this|a) script|I have analyzed|how would you like|please provide a specific/i.test(text);
+      if (pushbackCount < 2 && (lazy || (fileTask && !hadSuccessWrite && text.trim().length > 0) || (hadToolFailure && text.trim().length > 0))) {
+        pushbackCount++;
+        const nudge = 'You have the tools available (including create_pdf and write_file). Do not instruct the user to install libraries or run scripts, and do not ask how to proceed. Complete the task yourself using the tools, then report the result.';
+        messages.push({ role: 'system', content: nudge });
+        transcript.push({ role: 'system', content: nudge });
+        continue;
+      }
+      finalTextHolder.text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
+      reason = 'completed';
+      break;
+    }
+    // append assistant message with tool calls
+    const cleanText = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
+    messages.push({ role: 'assistant', content: cleanText, tool_calls: calls });
+    transcript.push({ role: 'assistant', content: cleanText, tool_calls: calls });
+
+    for (const call of calls) {
+      const name = call.name;
+      let args: any = {};
+      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = {}; }
+      if (options.onToolCall) options.onToolCall(name, args);
+
+      const tool = toolByName.get(name) ?? (handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
+      if (!tool) {
+        const r = { error: `Unknown tool: ${name}` };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: args, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        continue;
+      }
+
+      // plan mode refusal
+      if (options.planMode && (name === 'write_file' || name === 'edit_file' || name === 'create_pdf' || name === 'run_command' || name === 'git_commit')) {
+        const r = { error: 'plan mode: write refused' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: args, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        continue;
+      }
+
+      // permission (legacy synthesized writes skip the gate)
+      const isLegacy = String(call.id).startsWith('legacy_');
+      if (!isLegacy && tool.needsPermission) {
+        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command });
+        if (perm === 'deny') {
+          const r = { denied: true, reason: 'permission denied' };
+          messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+          transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+          toolCalls.push({ id: call.id, name, arguments: args, result: r });
+          if (options.onToolResult) options.onToolResult(name, r);
+          continue;
+        }
+      }
+
+      // run
+      let result: any;
+      try {
+        result = await tool.handler(args, ctx);
+      } catch (e: any) {
+        result = { error: e?.message ?? String(e) };
+      }
+      const resultStr = typeof result === 'string' ? result : JSON.stringify(result);
+      messages.push({ role: 'tool', tool_call_id: call.id, content: resultStr });
+      transcript.push({ role: 'tool', tool_call_id: call.id, content: resultStr });
+      toolCalls.push({ id: call.id, name, arguments: args, result });
+      if (options.onToolResult) options.onToolResult(name, result);
+
+      // repeated failure detection
+      const sig = name + '::' + JSON.stringify(args);
+      if (result && (result.error || result.ok === false || result.denied)) {
+        const n = (seenFailures.get(sig) ?? 0) + 1;
+        seenFailures.set(sig, n);
+        if (n >= 3) { reason = 'repeated_failures'; break; }
+      } else {
+        seenFailures.delete(sig);
+      }
+    }
+    if (reason === 'repeated_failures') break;
+    const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+    for (const sm of (steered || [])) {
+      messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
+      transcript.push({ role: 'user', content: 'Steering: ' + String(sm) });
+    }
+  }
+
+  if (steps >= maxSteps && reason === 'completed' && !finalTextHolder.text) {
+    reason = 'step_cap';
+  }
+
+  return {
+    finalText: finalTextHolder.text,
+    toolCalls,
+    steps,
+    cancelled,
+    reason,
+  };
+}
+
+// aliases
+export const runAgent = runAgentLoop;
+export const runAgentToolLoop = runAgentLoop;
+export const agentLoop = runAgentLoop;
+export const runToolLoopAgent = runAgentLoop;
+
+export function classifyPrompt(prompt: string): { kind: 'greeting' | 'clarify' | 'proceed'; text: string } {
+  const p = String(prompt ?? '').trim();
+  const lower = p.toLowerCase();
+  const words = lower.split(/\s+/).filter(Boolean);
+
+  const normalized = lower.replace(/[?!.,]+$/g, '').trim();
+  const identityQuestions = new Set(['hi', 'hello', 'hey', 'help', 'who are you', 'what are you', 'what can you do', 'what is virca', 'what is virCA'.toLowerCase(), 'about virca', 'about virCA'.toLowerCase(), 'virca meaning', 'virCA meaning'.toLowerCase()]);
+  const isIdentityQuestion = identityQuestions.has(normalized);
+  const greetingWords = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'thx', 'bye', 'good morning', 'good evening', 'good afternoon'];
+  const isGreeting = greetingWords.some((g) => lower === g || lower.startsWith(g + ' ') || lower.startsWith(g + '?') || lower.startsWith(g + '!') || lower.startsWith(g + ','));
+  const actionVerbs = ['build', 'create', 'write', 'edit', 'fix', 'add', 'remove', 'delete', 'change', 'update', 'run', 'make', 'generate', 'refactor', 'implement', 'test', 'analyze', 'search', 'find', 'list', 'show', 'open', 'close', 'move', 'rename', 'convert', 'transform', 'deploy', 'install', 'modify', 'rewrite', 'improve'];
+  const hasAction = words.some((w) => actionVerbs.includes(w.replace(/[^a-z]/g, '')));
+  const hasConcreteTarget =
+    /\.\w{1,8}\b/.test(p) ||
+    /['"`][^'"`]+['"`]/.test(p) ||
+    /\b(in|to|at|under|inside|within|from)\s+\w+/i.test(p) ||
+    /\b(file|folder|directory|path|repo|project|module|function|class|component|test|src|docs?|readme)\b/i.test(p) ||
+    words.length >= 6 ||
+    words.length >= 3;
+  const hasPronounTarget = /\b(it|this|that|them|those|these)\b/i.test(p) && !hasConcreteTarget;
+  const ambiguous = /\bor\b/i.test(p) && hasAction && words.length <= 8;
+
+  if (isGreeting || isIdentityQuestion) {
+    return { kind: 'greeting', text: "I am virCA (VIR Code Agent), version 0.3.6. virCA means VIR Code Agent: vir comes from the last three letters of Tanvir, C means Coding, A means Agent. It is a virtual company of AI departments that works as a standalone code agent in the terminal and the browser UI. I can read, write, and edit files; search code; run shell commands; use git; manage skills, MCP servers, providers, and combos; plan or build with permissions (allow/ask/deny); and undo or redo with automatic commits. Limits: I need a configured provider and API key, build runs need network, reloading the page does not re-attach a running stream, combos support drag reorder and per-step enable, and MCP supports stdio only." };
+  }
+  if (words.length === 0) {
+    return { kind: 'clarify', text: 'Could you clarify what you would like me to do? For example, which file or folder and what change you want.' };
+  }
+  if (words.length === 1 && !isGreeting) {
+    return { kind: 'clarify', text: 'Could you clarify what you would like me to do? For example, which file or folder and what change you want.' };
+  }
+  if (ambiguous) {
+    return { kind: 'clarify', text: 'Could you clarify which action you want: ' + p + '?' };
+  }
+  if (hasAction && (!hasConcreteTarget || hasPronounTarget)) {
+    return { kind: 'clarify', text: 'Could you clarify what you would like me to change? Please name the file or folder and the change.' };
+  }
+  if (words.length <= 2 && !hasConcreteTarget) {
+    return { kind: 'clarify', text: 'Could you clarify what you would like me to do? For example, which file or folder and what change you want.' };
+  }
+  return { kind: 'proceed', text: '' };
+}

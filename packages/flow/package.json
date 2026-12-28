@@ -1,0 +1,29 @@
+{
+  "name": "@virca/flow",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "End-to-end user request path through COO and departments",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4",
+    "@virca/contracts": "^0.2.4",
+    "@virca/runtime": "^0.2.4",
+    "@virca/coo": "^0.2.4",
+    "@virca/scheduler": "^0.2.4",
+    "@virca/org": "^0.2.4",
+    "@virca/audit": "^0.2.4"
+  }
+}

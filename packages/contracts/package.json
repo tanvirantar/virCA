@@ -1,0 +1,20 @@
+{
+  "name": "@virca/contracts",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "Authoritative boundary contracts, schemas, and nominal types for virCA",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4"
+  }
+}

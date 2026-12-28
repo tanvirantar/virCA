@@ -1,0 +1,25 @@
+{
+  "name": "@virca/cli",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "virca command-line interface",
+  "main": "./dist/index.js",
+  "types": "./dist/index.js",
+  "bin": {
+    "virca": "./dist/packages/cli/src/main.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4",
+    "@virca/contracts": "^0.2.4",
+    "@virca/config": "^0.2.4",
+    "@virca/runtime": "^0.2.4",
+    "@virca/flow": "^0.2.4",
+    "@virca/experience-department": "^0.2.4"
+  }
+}

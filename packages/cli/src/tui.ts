@@ -1,0 +1,651 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const THEMES = ['light', 'dark', 'sepia', 'ocean'] as const;
+export const KEYBINDINGS = {
+  submit: 'Enter',
+  cancel: 'Ctrl+C',
+  backspace: 'Backspace',
+  cursorLeft: 'Left',
+  cursorRight: 'Right',
+  help: '/help',
+  quit: '/quit or Ctrl+C',
+};
+
+export interface TuiOptions { dir?: string; url?: string; token?: string; cols?: number; rows?: number; theme?: string; }
+
+export interface TuiMessage { id?: string; role: string; text: string; source?: string; ts?: number; }
+
+export interface TuiState {
+  cols: number;
+  rows: number;
+  messages: TuiMessage[];
+  activity: string[];
+  tasks: any[];
+  approvals: any[];
+  input: string;
+  cursor: number;
+  scroll: number;
+  status: string;
+  running: boolean;
+  url: string;
+  token: string;
+  dir: string;
+  help: boolean;
+  streaming: boolean;
+  streamingText: string;
+  streamText: string;
+  streamedText: string;
+  diffs: any[];
+  changedFiles: any[];
+  fileDiffs: any[];
+  selectedDiff: any;
+  selectedDiffPath: string;
+  theme: string;
+}
+
+export function createTuiState(opts: { cols?: number; rows?: number; url?: string; token?: string; dir?: string; theme?: string } = {}): TuiState {
+  return {
+    cols: opts.cols ?? 80,
+    rows: opts.rows ?? 24,
+    messages: [],
+    activity: [],
+    tasks: [],
+    approvals: [],
+    input: '',
+    cursor: 0,
+    scroll: 0,
+    status: 'idle',
+    running: false,
+    url: opts.url ?? '',
+    token: opts.token ?? '',
+    dir: opts.dir ?? process.cwd(),
+    help: false,
+    streaming: false,
+    streamingText: '',
+    streamText: '',
+    streamedText: '',
+    diffs: [],
+    changedFiles: [],
+    fileDiffs: [],
+    selectedDiff: null,
+    selectedDiffPath: '',
+    theme: opts.theme ?? 'dark',
+  };
+}
+
+export function reduce(state: TuiState, action: any): TuiState {
+  const s = { ...state };
+  switch (action.type) {
+    case 'resize':
+      s.cols = action.cols; s.rows = action.rows; return s;
+    case 'input':
+      s.input = s.input.slice(0, s.cursor) + action.ch + s.input.slice(s.cursor);
+      s.cursor += action.ch.length; return s;
+    case 'backspace':
+      if (s.cursor > 0) { s.input = s.input.slice(0, s.cursor - 1) + s.input.slice(s.cursor); s.cursor--; } return s;
+    case 'cursorLeft':
+      if (s.cursor > 0) s.cursor--; return s;
+    case 'cursorRight':
+      if (s.cursor < s.input.length) s.cursor++; return s;
+    case 'clearInput':
+      s.input = ''; s.cursor = 0; return s;
+    case 'setMessages':
+      s.messages = action.messages ?? s.messages; return s;
+    case 'addMessage':
+      s.messages = [...s.messages, action.message]; return s;
+    case 'setActivity':
+      s.activity = action.activity ?? s.activity; return s;
+    case 'addActivity':
+      s.activity = [...s.activity, action.text]; return s;
+    case 'setTasks':
+      s.tasks = action.tasks ?? s.tasks; return s;
+    case 'setApprovals':
+      s.approvals = action.approvals ?? s.approvals; return s;
+    case 'setStatus':
+      s.status = action.status ?? s.status; return s;
+    case 'setRunning':
+      s.running = !!action.running; return s;
+    case 'clear':
+      s.messages = []; s.activity = []; return s;
+    case 'toggleHelp':
+      s.help = !s.help; return s;
+    case 'setConnection':
+      s.url = action.url ?? s.url; s.token = action.token ?? s.token; return s;
+    case 'setTheme':
+      s.theme = action.theme ?? s.theme; return s;
+    case 'startStream':
+    case 'streamStart':
+    case 'beginStream':
+    case 'streamingStart':
+      s.streaming = true; s.streamingText = ''; s.streamText = ''; s.streamedText = ''; return s;
+    case 'appendStream':
+    case 'streamChunk':
+    case 'streamAppend':
+    case 'appendStreaming':
+    case 'stream':
+      {
+        const chunk = String(action.text ?? action.chunk ?? action.delta ?? action.content ?? '');
+        s.streamingText += chunk; s.streamText = s.streamingText; s.streamedText = s.streamingText; return s;
+      }
+    case 'endStream':
+    case 'streamEnd':
+    case 'finishStream':
+    case 'streamDone':
+    case 'clearStream':
+      s.streaming = false; s.streamingText = ''; s.streamText = ''; s.streamedText = ''; return s;
+    case 'setDiffs':
+    case 'setChangedFiles':
+    case 'setFileDiffs':
+    case 'setChanges':
+      {
+        const d = action.diffs ?? action.changedFiles ?? action.fileDiffs ?? action.changes ?? action.files ?? [];
+        s.diffs = Array.isArray(d) ? d : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+      }
+    case 'addDiff':
+    case 'addDiffs':
+    case 'addChangedFile':
+      {
+        const d = action.diff ?? action.changedFile ?? action.file ?? action.diffs ?? action.changedFiles ?? action.files;
+        const arr = Array.isArray(d) ? d : (d ? [d] : []);
+        s.diffs = [...s.diffs, ...arr]; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+      }
+    case 'clearDiffs':
+    case 'clearChanges':
+      s.diffs = []; s.changedFiles = []; s.fileDiffs = []; s.selectedDiff = null; s.selectedDiffPath = ''; return s;
+    case 'selectDiff':
+    case 'setSelectedDiff':
+    case 'showDiff':
+      {
+        const idx = typeof action.index === 'number' ? action.index : null;
+        const pth = action.path ?? action.file ?? action.filePath;
+        if (pth) {
+          s.selectedDiffPath = String(pth);
+          s.selectedDiff = s.diffs.find((d: any) => d?.path === pth) ?? null;
+        } else if (idx !== null && s.diffs[idx]) {
+          s.selectedDiff = s.diffs[idx];
+          s.selectedDiffPath = s.selectedDiff?.path ?? '';
+        }
+        return s;
+      }
+    default:
+      return s;
+  }
+}
+
+function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    if (line.length <= width) { out.push(line); continue; }
+    let i = 0;
+    while (i < line.length) { out.push(line.slice(i, i + width)); i += width; }
+  }
+  return out;
+}
+
+export function render(state: TuiState): string {
+  const cols = Math.max(20, state.cols);
+  const rows = Math.max(10, state.rows);
+  const lines: string[] = [];
+  const header = `virCA  ${state.dir}`;
+  lines.push(header.slice(0, cols));
+  const sub = `${state.url ? state.url : 'local'}  ${state.status}`;
+  lines.push(sub.slice(0, cols));
+  const providerLine = `folder: ${state.dir}  provider/model: ${state.tasks.length} tasks`;
+  lines.push(providerLine.slice(0, cols));
+
+  const chatHeight = rows - 6;
+  const chatLines: string[] = [];
+  for (const m of state.messages) {
+    const prefix = m.role === 'user' ? '> ' : m.role === 'assistant' ? '< ' : '# ';
+    for (const w of wrap(prefix + m.text, cols)) chatLines.push(w);
+  }
+  if (state.streaming) {
+    for (const w of wrap('< (streaming) ' + state.streamingText, cols)) chatLines.push(w);
+  }
+  for (const a of state.activity) {
+    for (const w of wrap('  * ' + a, cols)) chatLines.push(w);
+  }
+  if (Array.isArray(state.diffs) && state.diffs.length > 0) {
+    chatLines.push('Changed files:');
+    for (const d of state.diffs) {
+      chatLines.push(`  ${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}`);
+    }
+    if (state.selectedDiff) {
+      const sd = state.selectedDiff;
+      const compact = (sd.lines ?? []).slice(0, Math.max(0, (state.rows ?? 24) - chatLines.length - 2));
+      for (const l of compact) {
+        const mark = l.type === 'add' ? '+' : l.type === 'remove' ? '-' : ' ';
+        const line = mark + ' ' + String(l.text ?? '');
+        for (const w of wrap(line, cols)) chatLines.push(w);
+      }
+    }
+  }
+  const view = chatLines.slice(Math.max(0, chatLines.length - chatHeight));
+  for (let i = 0; i < chatHeight; i++) {
+    lines.push((view[i] ?? '').padEnd(cols));
+  }
+  // input line
+  const inputLine = state.input;
+  const cursorPos = state.cursor;
+  const before = inputLine.slice(0, cursorPos);
+  const after = inputLine.slice(cursorPos);
+  lines.push(( '> ' + before + '\u2588' + after).slice(0, cols).padEnd(cols));
+  const hints = '/help /web /model /status /approvals /verify /clear /quit  Ctrl+C cancel';
+  lines.push(hints.slice(0, cols).padEnd(cols));
+  if (state.help) {
+    lines.splice(3, 0, 'Commands: /help /web /model /status /approvals /verify /clear /quit'.slice(0, cols));
+  }
+  return '\x1b[2J\x1b[H' + lines.join('\n');
+}
+
+function regPath(dir: string): string {
+  return path.join(os.homedir(), '.virCA', 'servers', crypto.createHash('sha1').update(dir).digest('hex') + '.json');
+}
+
+async function readRegistry(dir: string): Promise<any | null> {
+  try { return JSON.parse(fs.readFileSync(regPath(dir), 'utf8')); } catch { return null; }
+}
+
+async function tryAttach(info: any): Promise<boolean> {
+  try {
+    const r = await fetch(`http://127.0.0.1:${info.port}/api/state?token=${info.token}`);
+    return r.ok;
+  } catch { return false; }
+}
+
+export async function discoverOrStart(dir: string): Promise<{ url: string; token: string; port: number; close?: () => void; started: boolean }> {
+  const reg = await readRegistry(dir);
+  if (reg && await tryAttach(reg)) {
+    return { url: `http://127.0.0.1:${reg.port}`, token: reg.token, port: reg.port, started: false };
+  }
+  const web = await import('./web.js');
+  const info: any = await web.createWebServer({ port: 0, dir });
+  return { url: `http://127.0.0.1:${info.port}`, token: info.token, port: info.port, close: info.close, started: true };
+}
+
+function authHeaders(token: string): any {
+  return { 'X-Virca-Token': token, 'Content-Type': 'application/json' };
+}
+
+export async function runTui(opts: TuiOptions = {}): Promise<void> {
+  const dir = path.resolve(opts.dir ?? process.cwd());
+  const conn = await discoverOrStart(dir);
+  const state = createTuiState({ cols: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24, url: conn.url, token: conn.token, dir });
+
+  let current = state;
+  const write = (s: string) => { process.stdout.write(s); };
+
+  const refresh = async () => {
+    try {
+      const r = await fetch(`${current.url}/api/state?token=${current.token}`);
+      if (r.ok) {
+        const j: any = await r.json();
+        current = reduce(current, { type: 'setTasks', tasks: j.tasks ?? [] });
+      }
+      const ar = await fetch(`${current.url}/api/approvals?token=${current.token}`);
+      if (ar.ok) {
+        const j: any = await ar.json();
+        current = reduce(current, { type: 'setApprovals', approvals: j.approvals ?? [] });
+      }
+      const mr = await fetch(`${current.url}/api/messages?token=${current.token}`);
+      if (mr.ok) {
+        const j: any = await mr.json();
+        current = reduce(current, { type: 'setMessages', messages: j.messages ?? [] });
+      }
+    } catch { /* ignore */ }
+    write(render(current));
+  };
+
+  const sendPrompt = async (prompt: string) => {
+    current = reduce(current, { type: 'setRunning', running: true });
+    current = reduce(current, { type: 'setStatus', status: 'running' });
+    write(render(current));
+    const esUrl = `${current.url}/api/run?token=${current.token}&prompt=${encodeURIComponent(prompt)}&source=tui`;
+    try {
+      const res = await fetch(esUrl);
+      if (!res.ok || !res.body) throw new Error('stream unavailable');
+      current = reduce(current, { type: 'startStream' });
+      write(render(current));
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let sawResult = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf('\n\n')) !== -1) {
+          const chunk = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          let event = 'message';
+          const dataLines: string[] = [];
+          for (const line of chunk.split('\n')) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          let data: any = null;
+          try { data = JSON.parse(dataLines.join('\n')); } catch { data = dataLines.join('\n'); }
+          if (event === 'assistant') {
+            if (data && data.append) {
+              current = reduce(current, { type: 'appendStream', text: data.text ?? '' });
+              write(render(current));
+            } else if (data && typeof data.text === 'string') {
+              current = reduce(current, { type: 'addMessage', message: { role: 'assistant', text: data.text } });
+              write(render(current));
+            }
+          } else if (event === 'activity') {
+            current = reduce(current, { type: 'addActivity', text: (data && data.text) ? data.text : String(data) });
+            write(render(current));
+          } else if (event === 'status') {
+            current = reduce(current, { type: 'setStatus', status: (data && data.text) ? data.text : current.status });
+            write(render(current));
+          } else if (event === 'result') {
+            sawResult = true;
+            if (data && Array.isArray(data.diffs)) {
+              current = reduce(current, { type: 'setDiffs', diffs: data.diffs });
+              for (const d of data.diffs) current = reduce(current, { type: 'addActivity', text: `${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}` });
+            }
+            current = reduce(current, { type: 'endStream' });
+            write(render(current));
+          } else if (event === 'permission') {
+            const pid = data && data.id;
+            const desc = (data && (data.command || data.path)) || '';
+            current = reduce(current, { type: 'addActivity', text: 'Permission required: ' + (data && data.tool) + ' ' + desc });
+            write(render(current));
+            // prompt in terminal
+            let answer = 'deny';
+            try {
+              const rl = await import('node:readline');
+              const iface = rl.createInterface({ input: process.stdin, output: process.stdout });
+              const ans: string = await new Promise((res) => iface.question('Allow? [y]es/[a]lways/[n]o: ', (a) => { iface.close(); res(a.trim().toLowerCase()); }));
+              if (ans === 'y' || ans === 'yes') answer = 'allow';
+              else if (ans === 'a' || ans === 'always') answer = 'always';
+              else answer = 'deny';
+            } catch { answer = 'deny'; }
+            try {
+              await fetch(`${current.url}/api/permission/resolve?token=${current.token}`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pid, decision: answer }) });
+            } catch {}
+            current = reduce(current, { type: 'addActivity', text: 'Permission answer: ' + answer });
+            write(render(current));
+          } else if (event === 'error') {
+            current = reduce(current, { type: 'addActivity', text: 'Error: ' + ((data && data.message) ? data.message : String(data)) });
+            write(render(current));
+          }
+        }
+      }
+      if (!sawResult) await refresh();
+    } catch (e: any) {
+      try { await fetch(esUrl); } catch {}
+      current = reduce(current, { type: 'addActivity', text: 'Streaming unavailable; showing final reply.' });
+      await refresh();
+    }
+    current = reduce(current, { type: 'setRunning', running: false });
+    current = reduce(current, { type: 'setStatus', status: 'idle' });
+    await refresh();
+  };
+
+  const handleCommand = async (cmd: string) => {
+    const parts = cmd.trim().split(/\s+/);
+    const c = parts[0];
+    if (c === '/help') {
+      current = reduce(current, { type: 'toggleHelp' });
+    } else if (c === '/plan') {
+      process.env.VIRCA_PLAN_MODE = '1';
+      current = reduce(current, { type: 'addActivity', text: 'plan mode on (read-only)' });
+    } else if (c === '/build') {
+      delete process.env.VIRCA_PLAN_MODE;
+      current = reduce(current, { type: 'addActivity', text: 'build mode on' });
+    } else if (c === '/undo') {
+      const r = await fetch(`${current.url}/api/undo?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+      const j: any = await r.json();
+      if (j.error) current = reduce(current, { type: 'addActivity', text: 'undo failed: ' + j.error });
+      else current = reduce(current, { type: 'addActivity', text: 'undone: ' + (j.files || []).join(', ') });
+    } else if (c === '/redo') {
+      const r = await fetch(`${current.url}/api/redo?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+      const j: any = await r.json();
+      if (j.error) current = reduce(current, { type: 'addActivity', text: 'redo failed: ' + j.error });
+      else current = reduce(current, { type: 'addActivity', text: 'redone: ' + (j.files || []).join(', ') });
+    } else if (c === '/tree') {
+      const r = await fetch(`${current.url}/api/session/branch`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+      const j: any = await r.json();
+      if (j.error) current = reduce(current, { type: 'addActivity', text: 'branch failed: ' + j.error });
+      else current = reduce(current, { type: 'addActivity', text: 'branched session: ' + j.id });
+    } else if (c === '/fork') {
+      const name = parts[1] || ('fork_' + Date.now());
+      const r = await fetch(`${current.url}/api/session/fork`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      const j: any = await r.json();
+      if (j.error) current = reduce(current, { type: 'addActivity', text: 'fork failed: ' + j.error });
+      else current = reduce(current, { type: 'addActivity', text: 'forked session: ' + j.id });
+    } else if (typeof c === 'string' && c.startsWith('/') && !['/clear','/undo','/redo','/plan','/build'].includes(c.split(' ')[0] || '')) {
+      const name = String(c.slice(1).split(' ')[0] || '');
+      const args = c.slice(1 + name.length).trim();
+      const cmds = (await import('@virca/core')).discoverCommands(process.cwd());
+      const cmd = cmds.find((x: any) => x.name === name);
+      if (!cmd) { current = reduce(current, { type: 'addActivity', text: 'unknown command: ' + name }); }
+      else {
+        const core: any = await import('@virca/core');
+        const prompt = core.expandCommand(cmd, args);
+        if (cmd.mode === 'plan') process.env.VIRCA_PLAN_MODE = '1';
+        // run via existing run path not trivial; just send prompt as a task
+        current = reduce(current, { type: 'addActivity', text: 'running /' + name });
+        // reuse cmdRun-like? TUI runs through server? Simpler: store expanded prompt in input
+        current = reduce(current, { type: 'setInput', value: prompt });
+      }
+    } else if (c === '/clear') {
+      current = reduce(current, { type: 'clear' });
+    } else if (c === '/quit') {
+      process.exit(0);
+    } else if (c === '/web') {
+      if (!conn.started) {
+        // start server
+        const web = await import('./web.js');
+        const info: any = await web.createWebServer({ port: 0, dir });
+        conn.url = `http://127.0.0.1:${info.port}`;
+        conn.token = info.token;
+        conn.started = true;
+        current = reduce(current, { type: 'setConnection', url: conn.url, token: conn.token });
+        current = reduce(current, { type: 'addActivity', text: 'Web URL: ' + conn.url + '/?token=' + conn.token });
+      } else {
+        current = reduce(current, { type: 'addActivity', text: 'Web URL: ' + conn.url + '/?token=' + conn.token });
+      }
+    } else if (c === '/status') {
+      await refresh();
+      current = reduce(current, { type: 'addActivity', text: `tasks: ${current.tasks.length}` });
+    } else if (c === '/approvals') {
+      await refresh();
+      for (const a of current.approvals) current = reduce(current, { type: 'addActivity', text: `${a.id} ${a.status}` });
+    } else if (c === '/verify') {
+      const id = parts[1];
+      if (id) {
+        const r = await fetch(`${current.url}/api/verify/${id}?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+        const j: any = await r.json();
+        current = reduce(current, { type: 'addActivity', text: 'verify: ' + JSON.stringify(j.result ?? j) });
+      }
+    } else if (c === '/rollback') {
+      const id = parts[1];
+      if (id) {
+        const r = await fetch(`${current.url}/api/rollback/${id}?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+        const j: any = await r.json();
+        current = reduce(current, { type: 'addActivity', text: 'rollback: ' + JSON.stringify(j.result ?? j) });
+      }
+    } else if (c === '/resume') {
+      const id = parts[1];
+      if (id) {
+        const r = await fetch(`${current.url}/api/tasks/${id}/resume?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+        const j: any = await r.json();
+        current = reduce(current, { type: 'addActivity', text: 'resume: ' + JSON.stringify(j.result ?? j.state ?? j) });
+      }
+    } else if (c === '/model') {
+      const r = await fetch(`${current.url}/api/models?token=${current.token}`);
+      const j: any = await r.json();
+      const models = j.models ?? [];
+      if (parts[1]) {
+        await fetch(`${current.url}/api/providers/active?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ activeProviderId: ((await (await fetch(`${current.url}/api/providers?token=${current.token}`)).json()) as any).activeProviderId, activeModel: parts[1] }) });
+        current = reduce(current, { type: 'addActivity', text: 'model set: ' + parts[1] });
+      } else {
+        current = reduce(current, { type: 'addActivity', text: 'models: ' + models.join(', ') });
+      }
+    } else if (c === '/providers') {
+      const r = await fetch(`${current.url}/api/providers?token=${current.token}`);
+      const j: any = await r.json();
+      current = reduce(current, { type: 'addActivity', text: 'active: ' + (j.activeProviderId ?? 'none') + ' backup: ' + (j.backupProviderId ?? 'none') });
+      for (const p of (j.providers ?? [])) current = reduce(current, { type: 'addActivity', text: `${p.id} ${p.name} ${p.model} key=${p.hasKey}` });
+    } else if (c === '/provider') {
+      const sub = parts[1];
+      if (sub === 'add') {
+        const name = parts[2] ?? 'provider';
+        const baseUrl = parts[3] ?? '';
+        const apiKey = parts[4] ?? '';
+        const model = parts[5] ?? '';
+        const r = await fetch(`${current.url}/api/providers?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ name, baseUrl, apiKey, model, kind: 'openai' }) });
+        const j: any = await r.json();
+        current = reduce(current, { type: 'addActivity', text: 'added: ' + (j.provider?.id ?? 'error') });
+      } else if (sub === 'use') {
+        const id = parts[2];
+        const model = parts[3];
+        await fetch(`${current.url}/api/providers/active?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ activeProviderId: id, activeModel: model }) });
+        current = reduce(current, { type: 'addActivity', text: 'active provider: ' + id });
+      } else if (sub === 'test') {
+        const id = parts[2];
+        const r = await fetch(`${current.url}/api/providers/${id}/test?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
+        const j: any = await r.json();
+        current = reduce(current, { type: 'addActivity', text: 'test ' + id + ': ' + (j.ok ? 'ok' : (j.error ?? 'fail')) });
+      } else if (sub === 'backup') {
+        const id = parts[2] === 'none' ? null : parts[2];
+        await fetch(`${current.url}/api/providers/backup?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ backupProviderId: id }) });
+        current = reduce(current, { type: 'addActivity', text: 'backup: ' + (id ?? 'none') });
+      } else if (sub === 'delete') {
+        const id = parts[2];
+        await fetch(`${current.url}/api/providers/${id}?token=${current.token}`, { method: 'DELETE', headers: authHeaders(current.token) });
+        current = reduce(current, { type: 'addActivity', text: 'deleted: ' + id });
+      } else {
+        current = reduce(current, { type: 'addActivity', text: 'usage: /provider add|use|test|backup|delete' });
+      }
+    } else if (c === '/diffs') {
+      if (!current.diffs || current.diffs.length === 0) {
+        current = reduce(current, { type: 'addActivity', text: 'no changed files' });
+      } else {
+        for (const d of current.diffs) current = reduce(current, { type: 'addActivity', text: `${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}` });
+      }
+    } else if (c === '/diff') {
+      const pth = parts[1];
+      const d = pth ? current.diffs.find((x: any) => x?.path === pth) : (current.diffs[0] ?? null);
+      if (!d) {
+        current = reduce(current, { type: 'addActivity', text: 'no diff selected' });
+      } else {
+        current = reduce(current, { type: 'selectDiff', path: d.path });
+        const lines = compactDiff ? compactDiff(d, current.cols, 20) : [];
+        for (const l of lines) current = reduce(current, { type: 'addActivity', text: l });
+      }
+    } else {
+      current = reduce(current, { type: 'addActivity', text: 'unknown command: ' + c });
+    }
+    write(render(current));
+  };
+
+  // raw mode
+  if (process.stdin.isTTY) {
+    process.stdin.setRawMode(true);
+  }
+  process.stdin.resume();
+  process.stdin.setEncoding('utf8');
+
+  const onData = async (chunk: string) => {
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i] as string;
+      if (ch === '\u0003') { // Ctrl+C
+        if (current.running) {
+          current = reduce(current, { type: 'setRunning', running: false });
+          current = reduce(current, { type: 'setStatus', status: 'cancelled' });
+          write(render(current));
+        } else {
+          process.exit(0);
+        }
+        continue;
+      }
+      if (ch === '\r' || ch === '\n') {
+        const line = current.input;
+        current = reduce(current, { type: 'clearInput' });
+        write(render(current));
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith('/')) {
+          await handleCommand(trimmed);
+        } else {
+          if (!conn.started && !conn.token) {
+            current = reduce(current, { type: 'addActivity', text: 'No provider configured. Run /web to set up.' });
+            write(render(current));
+            continue;
+          }
+          // check provider
+          const st = await fetch(`${current.url}/api/state?token=${current.token}`).then((r) => r.json()).catch(() => null);
+          if (!st || (st as any).provider === 'none') {
+            current = reduce(current, { type: 'addActivity', text: 'No provider configured. Run /web to finish setup.' });
+            write(render(current));
+            continue;
+          }
+          current = reduce(current, { type: 'addMessage', message: { role: 'user', text: trimmed } });
+          write(render(current));
+          await sendPrompt(trimmed);
+        }
+        continue;
+      }
+      if (ch === '\u007f') { current = reduce(current, { type: 'backspace' }); write(render(current)); continue; }
+      if (ch === '\u001b') {
+        // escape sequences
+        if (chunk[i + 1] === '[') {
+          const code = chunk[i + 2];
+          if (code === 'D') current = reduce(current, { type: 'cursorLeft' });
+          if (code === 'C') current = reduce(current, { type: 'cursorRight' });
+          i += 2;
+        }
+        write(render(current));
+        continue;
+      }
+      if (ch >= ' ') {
+        current = reduce(current, { type: 'input', ch });
+        write(render(current));
+      }
+    }
+  };
+
+  process.stdin.on('data', (d) => { onData(String(d)).catch(() => {}); });
+
+  process.stdout.on('resize', () => {
+    current = reduce(current, { type: 'resize', cols: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 });
+    write(render(current));
+  });
+
+  // initial
+  current = reduce(current, { type: 'resize', cols: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 });
+  write(render(current));
+
+  // poll
+  setInterval(() => { refresh().catch(() => {}); }, 1500);
+  await refresh();
+}
+
+export function formatDiffSummary(diff: any): string {
+  return `${diff?.path ?? '?'} +${diff?.added ?? 0} -${diff?.removed ?? 0}`;
+}
+
+export function compactDiff(diff: any, width: number = 80, maxLines: number = 20): string[] {
+  const out: string[] = [];
+  const lines = Array.isArray(diff?.lines) ? diff.lines : [];
+  for (const l of lines.slice(0, maxLines)) {
+    const mark = l?.type === 'add' ? '+' : l?.type === 'remove' ? '-' : ' ';
+    const text = String(l?.text ?? '');
+    const line = mark + ' ' + text;
+    if (line.length <= width) out.push(line);
+    else {
+      let i = 0;
+      while (i < line.length) { out.push(line.slice(i, i + width)); i += width; }
+    }
+  }
+  return out;
+}
+
