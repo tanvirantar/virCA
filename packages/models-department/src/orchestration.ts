@@ -145,7 +145,7 @@ export interface RoleAssignment {
   readonly specialist: string;
   readonly reviewer: string;
   readonly verifier: string;
-  readonly synthesizer: string;
+  readonly synthesizer?: string;
 }
 
 export interface AssignRolesResult {
@@ -198,20 +198,31 @@ export function assignRoles(plan: OrchestrationPlan, availableModels: unknown): 
       fail(`no acceptable verifier for subtask ${sub.id}: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // synthesizer: may equal specialist
-    const synthesizerId = specialistId;
-
-    // enforce independence
-    if (verifierId === specialistId || reviewerId === specialistId) {
-      fail(`verifier or reviewer must differ from specialist for subtask ${sub.id}`);
+    // A synthesizer must be independent from the specialist, reviewer and verifier.
+    // It is optional when the pool has only three eligible models; the synthesizer
+    // adapter can then resolve another eligible model dynamically at execution time.
+    let synthesizerId: string | undefined;
+    try {
+      const d = selectModel({ task: { ...task, excludedModels: [specialistId, reviewerId, verifierId] }, models });
+      synthesizerId = d.modelId;
+    } catch {
+      synthesizerId = undefined;
     }
 
-    const assignment: RoleAssignment = freezeCopy({ specialist: specialistId, reviewer: reviewerId, verifier: verifierId, synthesizer: synthesizerId }) as RoleAssignment;
+    // enforce independence
+    if (verifierId === specialistId || reviewerId === specialistId || verifierId === reviewerId) {
+      fail(`specialist, reviewer and verifier must be independent for subtask ${sub.id}`);
+    }
+
+    const assignment: RoleAssignment = freezeCopy({
+      specialist: specialistId, reviewer: reviewerId, verifier: verifierId,
+      ...(synthesizerId ? { synthesizer: synthesizerId } : {}),
+    }) as RoleAssignment;
     result[sub.id] = assignment;
     flat.push({ subtaskId: sub.id, role: 'specialist', modelId: specialistId });
     flat.push({ subtaskId: sub.id, role: 'reviewer', modelId: reviewerId });
     flat.push({ subtaskId: sub.id, role: 'verifier', modelId: verifierId });
-    flat.push({ subtaskId: sub.id, role: 'synthesizer', modelId: synthesizerId });
+    if (synthesizerId) flat.push({ subtaskId: sub.id, role: 'synthesizer', modelId: synthesizerId });
   }
 
   const out: any = { ...result, assignments: Object.freeze(flat.map((f) => Object.freeze({ ...f }))), bySubtask: result };
