@@ -120,6 +120,48 @@ describe('plan mode', () => {
     }
   });
 
+  it('does not execute a tool when cancellation arrives while permission is pending', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cancel-approval-'));
+    process.env.VIRCA_ROOT = root;
+    const controller = new AbortController();
+    let invoked = false;
+    setPermissionNotifier((request) => {
+      controller.abort();
+      setTimeout(() => resolvePendingPermission(request.id, 'allow'), 0);
+    });
+    const provider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: '',
+        toolCalls: [{ id: 'approval-race-1', name: 'protected_action', arguments: '{}' }],
+      }),
+    };
+
+    try {
+      const result = await runAgentLoop({
+        provider,
+        root,
+        messages: [{ role: 'user', content: 'Perform the protected action.' }],
+        signal: controller.signal,
+        maxSteps: 1,
+        tools: [{
+          name: 'protected_action',
+          description: 'protected side effect',
+          parameters: {},
+          needsPermission: true,
+          handler: () => { invoked = true; return { ok: true }; },
+        }],
+      });
+      assert.equal(invoked, false);
+      assert.equal(result.cancelled, true);
+      assert.equal(result.reason, 'cancelled');
+      assert.equal(result.toolCalls[0]?.result?.cancelled, true);
+    } finally {
+      setPermissionNotifier(null);
+      delete process.env.VIRCA_ROOT;
+    }
+  });
+
   it('does not start queued tool calls when cancellation arrives after provider response', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-cancel-'));
     const controller = new AbortController();
