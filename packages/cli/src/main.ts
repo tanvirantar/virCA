@@ -102,6 +102,9 @@ function parseArgs(argv: string[]) {
     } else if (a === '--mode') {
       if (i + 1 >= argv.length) failUsage('Missing value for --mode');
       flags.mode = argv[i + 1]!; i += 2;
+    } else if (a === '--session') {
+      if (i + 1 >= argv.length) failUsage('Missing value for --session');
+      flags.session = argv[i + 1]!; i += 2;
     } else if (a === '--image') {
       if (i + 1 >= argv.length) failUsage('Missing value for --image');
       flags.image = argv[i + 1]!; i += 2;
