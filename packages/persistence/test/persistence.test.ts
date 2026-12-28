@@ -78,6 +78,37 @@ describe('@virca/persistence - RecordStore', () => {
     });
   });
 
+  it('confines file-store collection names to the configured directory', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-path-'));
+    try {
+      const store = createFileStore({ dir });
+      assert.throws(
+        () => store.put('../outside', 'escape', { unsafe: true }),
+        (err: unknown) => err instanceof VirError && err.code === 'INVALID_COLLECTION',
+      );
+      assert.throws(
+        () => store.put('nested\\\\collection', 'escape', { unsafe: true }),
+        (err: unknown) => err instanceof VirError && err.code === 'INVALID_COLLECTION',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('file store preserves prototype-sensitive record ids across restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-keys-'));
+    try {
+      const first = createFileStore({ dir });
+      first.put('items', '__proto__', { safe: true });
+      first.put('items', 'constructor', { alsoSafe: true });
+      const restarted = createFileStore({ dir });
+      assert.deepEqual(restarted.get('items', '__proto__'), { safe: true });
+      assert.deepEqual(restarted.get('items', 'constructor'), { alsoSafe: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('file store restart persistence', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-persist-'));
     try {
