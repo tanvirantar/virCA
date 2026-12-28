@@ -222,11 +222,26 @@ describe('@virca/models-department', () => {
       { modelId: 'm2', output: 2, verification: 'passed', confidence: 0.8 },
     ] } as any);
     assert.equal(skipped.selected?.modelId, 'm2');
+    assert.deepEqual(skipped.rejectedCandidates.map((candidate) => candidate.modelId), ['m1']);
     const tied = reconcile({ subtaskId: 'a', candidates: [
       { modelId: 'm1', output: 1, verification: 'passed', confidence: 0.9 },
       { modelId: 'm2', output: 2, verification: 'passed', confidence: 0.9 },
     ] } as any);
     assert.equal(tied.synthesisRequired, true);
+    assert.deepEqual(tied.synthesisCandidates?.map((candidate) => candidate.modelId), ['m1', 'm2']);
+    assert.throws(() => reconcile({ subtaskId: 'a', candidates: [
+      { modelId: 'm1', output: 'x', verification: 'passed', confidence: 1.1 },
+    ] } as any), (error: unknown) => error instanceof VirError);
+    assert.throws(() => reconcile({ subtaskId: 'a', candidates: [
+      { modelId: 'm1', output: 'x', verification: 'passed', confidence: 0.5 },
+      { modelId: 'm1', output: 'y', verification: 'passed', confidence: 0.4 },
+    ] } as any), (error: unknown) => error instanceof VirError);
+    assert.throws(() => reconcile({ subtaskId: 'a', candidates: [
+      { modelId: 'm1', output: 'x', verification: 'passed', confidence: Number.NaN },
+    ] } as any), (error: unknown) => error instanceof VirError);
+    assert.throws(() => reconcile({ subtaskId: 'a', candidates: [
+      { modelId: 'm1', output: 'x', verification: 'failed', confidence: 0.5 },
+    ] } as any), (error: unknown) => error instanceof VirError);
   });
 
 
