@@ -149,6 +149,8 @@ describe('conversation quality routing', () => {
     assert.ok(prompt.includes('Capability accuracy contract:'));
     assert.ok(prompt.includes('Describe only capabilities confirmed by the active runtime'));
     assert.ok(prompt.includes('Answer the actual question first'));
+    assert.ok(prompt.includes('Conversation quality contract:\\n- Treat each turn as part of the same conversation.'));
+    assert.ok(!prompt.includes('\\\\n- Treat each turn'));
     assert.ok(prompt.includes('Bangla, Banglish'));
     assert.ok(!prompt.includes('MCP servers over stdio only'));
     assert.ok(!prompt.includes('reloading the page does not re-attach a running stream'));
