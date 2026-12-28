@@ -4,7 +4,7 @@ export function isDepartmentId(id: string): boolean {
   return typeof id === 'string' && id.startsWith('dept_');
 }
 
-export function getDepartmentRuntime(departments: unknown, id: string): { execute: (a: unknown, c?: string) => Promise<any> } | undefined {
+export function getDepartmentRuntime(departments: unknown, id: string): { execute: (a: unknown, c?: string, taskId?: string, signal?: AbortSignal) => Promise<any> } | undefined {
   if (departments instanceof Map) return departments.get(id) as any;
   if (departments && typeof departments === 'object') {
     const d = departments as Record<string, unknown>;
