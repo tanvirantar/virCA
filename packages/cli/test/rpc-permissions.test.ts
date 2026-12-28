@@ -12,7 +12,7 @@ describe('RPC permission bridge', () => {
       resolvePendingPermission(id: string, answer: 'allow' | 'deny') { resolved.push({ id, answer }); return true; },
     };
     const receive = attachRpcPermissionBridge(core, (event) => events.push(event));
-    const request: RpcPermissionRequest = { id: 'perm-1', tool: 'run_command', command: 'npm test', reason: 'approval required', createdAt: 1 };
+    const request: RpcPermissionRequest = { id: 'perm-1', tool: 'run_command', path: 'package.json', command: 'npm test', reason: 'approval required', createdAt: 1 };
 
     assert.ok(notifier);
     notifier!(request);
