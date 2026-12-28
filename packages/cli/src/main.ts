@@ -247,6 +247,7 @@ async function cmdRun(argv: string[]) {
       emit({ type: 'message_start', role: 'user', text: prompt, ts: Date.now() });
       cancelController = new AbortController();
       let ar: any;
+      const agentConfig = readConfig(dir)?.agent;
       try {
         ar = await coreMod.runAgentLoop({
           provider: providerInstance,
@@ -255,9 +256,9 @@ async function cmdRun(argv: string[]) {
           images,
           maxSteps: 20,
           timeoutMs: 120000,
-          maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
-          contextBudgetTokens: readConfig(dir)?.agent?.contextBudgetTokens ?? 8000,
-          contextKeepLast: readConfig(dir)?.agent?.contextKeepLast ?? 10,
+          maxToolCalls: agentConfig?.maxToolCalls ?? 40,
+          contextBudgetTokens: agentConfig?.contextBudgetTokens ?? 8000,
+          contextKeepLast: agentConfig?.contextKeepLast ?? 10,
           sessionStore,
           sessionId,
           planMode: !!flags.plan,
@@ -288,6 +289,7 @@ async function cmdRun(argv: string[]) {
   coreMod.setPermissionNotifier(null);
   let res: any;
   let jsonMode = false;
+  const agentConfig = readConfig(dir)?.agent;
   try {
     const mode = String(flags.mode ?? '');
     jsonMode = mode === 'json' || mode === 'stream' || mode === 'stream-json';
@@ -299,9 +301,9 @@ async function cmdRun(argv: string[]) {
       images,
       maxSteps: 20,
       timeoutMs: 120000,
-      maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
-          contextBudgetTokens: readConfig(dir)?.agent?.contextBudgetTokens ?? 8000,
-          contextKeepLast: readConfig(dir)?.agent?.contextKeepLast ?? 10,
+      maxToolCalls: agentConfig?.maxToolCalls ?? 40,
+      contextBudgetTokens: agentConfig?.contextBudgetTokens ?? 8000,
+      contextKeepLast: agentConfig?.contextKeepLast ?? 10,
       sessionStore,
       sessionId,
       planMode: !!flags.plan,
