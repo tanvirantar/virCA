@@ -501,7 +501,8 @@ export function readyDurableSubtasks(
 ): readonly import('@virca/persistence').TaskRecord[] {
   if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) fail('task store and parent task id are required');
   const parent = store.get(parentTaskId);
-  if (!parent || parent.status !== 'running') return Object.freeze([]);
+  if (!parent) fail(`orchestration parent not found: ${parentTaskId}`);
+  if (parent.status !== 'running') return Object.freeze([]);
   const children = store.children(parentTaskId);
   const completed = new Set<string>();
   for (const child of children) {
