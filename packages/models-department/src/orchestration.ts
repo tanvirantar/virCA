@@ -691,6 +691,87 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
   };
 }
 
+
+export interface AgentLoopDurableVerifierOptions {
+  readonly provider: {
+    invoke(request: any, signal?: AbortSignal): Promise<any>;
+    stream?(request: any, onChunk: (chunk: string) => void, signal?: AbortSignal): Promise<any>;
+  };
+  readonly registry: ModelRegistry;
+  readonly roleAssignments?: Readonly<Record<string, RoleAssignment>>;
+  readonly resolveModelId?: (model: ModelRecord) => string;
+  readonly root?: string;
+  readonly systemPrompt?: string;
+  readonly tools?: readonly AgentTool[];
+  readonly timeoutMs?: number;
+  readonly loadEvidence?: (refs: readonly string[]) => Promise<readonly unknown[]> | readonly unknown[];
+}
+
+/** Build an independent model-based verifier. It is read-only and fails closed on malformed model output. */
+export function createAgentLoopDurableVerifier(options: AgentLoopDurableVerifierOptions): DurableHandoffVerifier {
+  if (!options || !options.provider || typeof options.provider.invoke !== 'function' || !options.registry) {
+    fail('agent-loop verifier requires a provider runtime and model registry');
+  }
+  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+    fail('verifier timeoutMs must be a positive finite number');
+  }
+  const readOnlyTools = (options.tools ?? []).filter((tool) => tool.readOnly === true);
+  return async ({ task, handoff, signal }) => {
+    if (signal?.aborted) throw new Error('verification cancelled before reviewer start');
+    const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
+    const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
+    const assignedId = options.roleAssignments?.[subtaskId]?.verifier;
+    let reviewer: ModelRecord | undefined;
+    if (assignedId) {
+      reviewer = options.registry.get(assignedId);
+      if (!reviewer) fail('assigned verifier model is not registered: ' + assignedId);
+      if (reviewer.internalId === producerId) fail('independent verifier must differ from the producing model');
+      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels: producerId ? [producerId] : [], models: [reviewer] } });
+      if (decision.modelId !== reviewer.internalId) fail('assigned verifier model is not eligible: ' + assignedId);
+    } else {
+      const decision = selectModel({ task: { requiredCapabilities: [], minContextTokens: 0, sensitivity: false, excludedModels: producerId ? [producerId] : [] }, registry: options.registry });
+      reviewer = options.registry.get(decision.modelId);
+    }
+    if (!reviewer) fail('no eligible independent verifier for subtask ' + subtaskId);
+    if (reviewer.internalId === producerId) fail('independent verifier must differ from the producing model');
+    const evidence = options.loadEvidence ? await options.loadEvidence(handoff.evidenceRefs) : [];
+    if (signal?.aborted) throw new Error('verification cancelled while loading evidence');
+    const prompt = [
+      'Independently review this completed orchestration subtask.',
+      'Do not assume the producer is correct. Assess only the supplied output and evidence.',
+      'Return JSON only: {"status":"passed"|"failed"|"inconclusive","summary":"specific rationale"}.',
+      'A pass requires sufficient evidence for the stated result. If evidence is absent or insufficient, return inconclusive.',
+      'Subtask: ' + task.title,
+      'Producer model: ' + (producerId ?? 'unknown'),
+      'Producer output: ' + JSON.stringify(handoff.output),
+      'Evidence references: ' + JSON.stringify(handoff.evidenceRefs),
+      'Loaded evidence: ' + JSON.stringify(evidence),
+    ].join('\n\n');
+    const result = await runAgentLoop({
+      provider: options.provider,
+      modelId: options.resolveModelId?.(reviewer) ?? reviewer.internalId,
+      prompt,
+      signal,
+      planMode: true,
+      tools: readOnlyTools,
+      ...(options.root !== undefined ? { root: options.root } : {}),
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    });
+    if (result.cancelled || result.reason !== 'completed') throw new Error('independent verifier did not complete (' + result.reason + ')');
+    let parsed: any;
+    try {
+      const text = result.finalText.trim().replace(/^\`\`\`(?:json)?\s*/i, '').replace(/\s*\`\`\`$/, '');
+      parsed = JSON.parse(text);
+    } catch {
+      return { status: 'inconclusive', verifierId: reviewer.internalId, summary: 'Verifier returned malformed or non-JSON output' };
+    }
+    const status = parsed?.status === 'passed' || parsed?.status === 'failed' || parsed?.status === 'inconclusive' ? parsed.status : 'inconclusive';
+    const summary = typeof parsed?.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : 'Verifier did not provide a rationale';
+    return { status, verifierId: reviewer.internalId, summary };
+  };
+}
+
 export interface DurableWorkerContext {
   readonly parentTaskId: string;
   readonly task: import('@virca/persistence').TaskRecord;
