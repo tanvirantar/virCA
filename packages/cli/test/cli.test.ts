@@ -79,11 +79,13 @@ describe('@virca/cli', () => {
     const sessionId = 'session-cli-test';
     const executed = run(['run', 'remember this task context', '--session', sessionId, '--dir', dir], dir);
     assert.equal(executed.status, 0, executed.stderr);
+    const continued = run(['run', 'continue the previous task', '--session', sessionId, '--dir', dir], dir);
+    assert.equal(continued.status, 0, continued.stderr);
     const storePath = path.join(dir, '.virca', 'agent_sessions.json');
     assert.ok(fs.existsSync(storePath));
     const stored = JSON.parse(fs.readFileSync(storePath, 'utf8'));
     assert.ok(Array.isArray(stored[sessionId]?.messages));
-    assert.ok(stored[sessionId].messages.length >= 2);
+    assert.ok(stored[sessionId].messages.length >= 4);
 
     const listed = run(['session', 'list', '--dir', dir], dir);
     assert.equal(listed.status, 0, listed.stderr);
