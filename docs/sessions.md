@@ -25,6 +25,14 @@ virCA session export project-review --format md
 virCA session export project-review --format html
 ```
 
+Import a JSON session export into another project:
+
+```sh
+virCA session import ./project-review.json
+```
+
+Imports preserve the session ID, lifecycle state, timestamps, revision, and messages. An existing session with the same ID is never overwritten; choose a different ID before importing if there is a conflict.
+
 The CLI generates a session ID automatically when `--session` is omitted. Use `--session` when you want to continue a specific conversation. With the memory persistence driver, session data is process-local and does not survive a process restart.
 
 ## Legacy Web sessions
