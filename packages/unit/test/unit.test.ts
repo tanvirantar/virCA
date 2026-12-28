@@ -4,65 +4,74 @@ import { VirError } from '@virca/core';
 import { createUnit } from '../src/index.js';
 
 describe('@virca/unit', () => {
-  it('registers multiple teams', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 2 });
-    u.registerTeam('t1');
-    u.registerTeam('t2', 3);
-    assert.equal(u.listTeams().length, 2);
-    assert.equal(u.findTeam('t2')?.capacity, 3);
+  it('registers multiple Unit Leaders', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 2 });
+    unit.registerUL('ul1');
+    unit.registerUL('ul2', 3);
+    assert.equal(unit.listULs().length, 2);
+    assert.equal(unit.findUL('ul2')?.capacity, 3);
   });
-  it('refuses duplicate team and invalid capacity', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
-    u.registerTeam('t1');
-    assert.throws(() => u.registerTeam('t1'), (e: unknown) => e instanceof VirError);
-    assert.throws(() => u.registerTeam('t2', 0), (e: unknown) => e instanceof VirError);
+
+  it('refuses duplicate Unit Leaders and invalid capacity', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    unit.registerUL('ul1');
+    assert.throws(() => unit.registerUL('ul1'), (error: unknown) => error instanceof VirError);
+    assert.throws(() => unit.registerUL('ul2', 0), (error: unknown) => error instanceof VirError);
   });
-  it('enforces capacity and queues', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 1 });
-    u.registerTeam('t1', 1);
-    u.assignToTeam('t1', 'w1');
-    assert.throws(() => u.assignToTeam('t1', 'w2'), (e: unknown) => e instanceof VirError);
-    u.queueWork('w2');
-    assert.deepEqual(u.clearQueue(), ['w2']);
+
+  it('enforces UL capacity and queues work', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 1 });
+    unit.registerUL('ul1');
+    unit.assignToUL('ul1', 'w1');
+    assert.throws(() => unit.assignToUL('ul1', 'w2'), (error: unknown) => error instanceof VirError);
+    unit.queueWork('w2');
+    assert.deepEqual(unit.clearQueue(), ['w2']);
   });
-  it('delegates to least loaded team', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 2 });
-    u.registerTeam('t1', 2);
-    u.registerTeam('t2', 2);
-    const a1 = u.delegateWork('w1');
-    const a2 = u.delegateWork('w2');
-    assert.notEqual(a1.childId, a2.childId);
+
+  it('delegates to the least-loaded Unit Leader', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    unit.registerUL('ul1');
+    unit.registerUL('ul2');
+    const first = unit.delegateWork('w1');
+    const second = unit.delegateWork('w2');
+    assert.notEqual(first.childId, second.childId);
   });
-  it('reassigns work', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 2 });
-    u.registerTeam('t1', 2);
-    u.registerTeam('t2', 2);
-    u.assignToTeam('t1', 'w1');
-    const r = u.reassignWork('w1', 't1', 't2');
-    assert.equal(r.from, 't1');
-    assert.equal(r.to, 't2');
+
+  it('reassigns work between Unit Leaders', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    unit.registerUL('ul1');
+    unit.registerUL('ul2');
+    unit.assignToUL('ul1', 'w1');
+    const result = unit.reassignWork('w1', 'ul1', 'ul2');
+    assert.equal(result.from, 'ul1');
+    assert.equal(result.to, 'ul2');
   });
-  it('escalates to DH', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
-    const e = u.escalate('boom', { workId: 'w1' }, 'failed');
-    assert.equal(e.to, 'dh1');
-    assert.equal(e.failedState, 'failed');
+
+  it('escalates to the Department Head', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    const escalation = unit.escalate('boom', { workId: 'w1' }, 'failed');
+    assert.equal(escalation.to, 'dh1');
+    assert.equal(escalation.failedState, 'failed');
   });
-  it('rolls up and propagates failure', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
-    u.registerTeam('t1');
-    u.registerTeam('t2');
-    u.assignToTeam('t1', 'w1');
-    u.assignToTeam('t2', 'w2');
-    const onFail = u.onTeamFailure('t1', 'w1', 'boom');
-    assert.equal(onFail.blocked, true);
-    const r = u.rollup();
-    assert.equal(r.failed, 1);
-    assert.equal(r.status, 'failed');
+
+  it('rolls up Unit Leader failures', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    unit.registerUL('ul1');
+    unit.registerUL('ul2');
+    unit.assignToUL('ul1', 'w1');
+    unit.assignToUL('ul2', 'w2');
+    const failure = unit.onULFailure('ul1', 'w1', 'boom');
+    assert.equal(failure.blocked, true);
+    assert.equal(failure.escalation?.to, 'dh1');
+    const rollup = unit.rollup();
+    assert.equal(rollup.failed, 1);
+    assert.equal(rollup.status, 'failed');
   });
-  it('checks containment', () => {
-    const u = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
-    assert.equal(u.canContain('TEAM'), true);
-    assert.equal(u.canContain('WORKER'), false);
+
+  it('only contains Unit Leaders, not Teams or Workers', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    assert.equal(unit.canContain('UL'), true);
+    assert.equal(unit.canContain('TEAM'), false);
+    assert.equal(unit.canContain('WORKER'), false);
   });
 });
