@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { savePermissionRules } from './permissions.js';
 import {
   storageBash,
   storageCopy,
@@ -66,6 +67,7 @@ test('storage bash confines its working directory', () => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-storage-cwd-'));
   const root = path.join(parent, 'project');
   fs.mkdirSync(root);
+  savePermissionRules(root, [{ effect: 'allow', tool: 'bash' }]);
   try {
     assert.throws(() => storageBash('pwd', parent, 30000, root));
     const result = storageBash('pwd', '.', 30000, root);
