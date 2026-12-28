@@ -12,6 +12,7 @@ import {
   exportSnapshot,
   importSnapshot,
   createSessionStore,
+  createTaskStore,
 } from '../src/index.js';
 
 describe('@virca/persistence - RecordStore', () => {
@@ -313,7 +314,57 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.throws(() => sessions.get('broken'), (err: unknown) => err instanceof VirError && err.code === 'INVALID_SESSION');
   });
 
-  it('does not allow appending or resuming a completed session', () => {\n    const sessions = createSessionStore({ store: createMemoryStore() });\n    sessions.create({ id: 'session-3' });\n    sessions.complete('session-3');\n    assert.throws(() => sessions.append('session-3', { role: 'user', content: 'late' }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n    assert.throws(() => sessions.resume('session-3'), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n  });\n});\ndescribe('@virca/persistence - Migrations', () => {
+  it('does not allow appending or resuming a completed session', () => {\n    const sessions = createSessionStore({ store: createMemoryStore() });\n    sessions.create({ id: 'session-3' });\n    sessions.complete('session-3');\n    assert.throws(() => sessions.append('session-3', { role: 'user', content: 'late' }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n    assert.throws(() => sessions.resume('session-3'), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n  });\n});\n
+describe('@virca/persistence - Tasks', () => {
+  it('persists task lifecycle, attempts and recoverable states', () => {
+    let time = 100;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time++ });
+    const task = store.create({ id: 'task-1', title: 'Implement recovery', maxAttempts: 2 });
+    assert.equal(task.status, 'queued');
+    const running = store.transition(task.id, { status: 'running', expectedRevision: task.revision });
+    assert.equal(running.attempts, 1);
+    assert.equal(store.recoverable()[0]!.id, task.id);
+    const interrupted = store.transition(task.id, { status: 'interrupted', reason: 'process shutdown' });
+    assert.equal(interrupted.status, 'interrupted');
+    const queued = store.transition(task.id, { status: 'queued', reason: 'resume after restart' });
+    const retry = store.transition(task.id, { status: 'running', expectedRevision: queued.revision });
+    assert.equal(retry.attempts, 2);
+    const completed = store.transition(task.id, { status: 'completed', result: { ok: true } });
+    assert.deepEqual(completed.result, { ok: true });
+    assert.equal(store.recoverable().length, 0);
+  });
+
+  it('rejects illegal transitions, stale revisions and attempts beyond the limit', () => {
+    const store = createTaskStore({ store: createMemoryStore(), now: () => 50 });
+    const task = store.create({ id: 'task-guard', title: 'Guard transitions', maxAttempts: 1 });
+    const running = store.transition(task.id, { status: 'running' });
+    assert.throws(() => store.transition(task.id, { status: 'completed', expectedRevision: task.revision, result: true }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_CONFLICT');
+    assert.throws(() => store.transition(task.id, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
+    const failed = store.transition(task.id, { status: 'failed', error: { message: 'provider unavailable', retryable: true } });
+    const queued = store.transition(task.id, { status: 'queued' });
+    assert.throws(() => store.transition(task.id, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'ATTEMPTS_EXHAUSTED');
+    assert.equal(failed.status, 'failed');
+    assert.equal(queued.status, 'queued');
+    assert.equal(running.attempts, 1);
+  });
+
+  it('filters tasks by parent and session without exposing mutable stored state', () => {
+    const store = createTaskStore({ store: createMemoryStore(), now: () => 70 });
+    const parent = store.create({ id: 'parent', title: 'Parent', sessionId: 's1' });
+    store.create({ id: 'child', title: 'Child', parentTaskId: parent.id, sessionId: 's1' });
+    store.create({ id: 'other', title: 'Other', sessionId: 's2' });
+    assert.equal(store.list({ parentTaskId: parent.id }).length, 1);
+    assert.equal(store.list({ sessionId: 's1' }).length, 2);
+    const fetched = store.get('child')!;
+    fetched.events.push({ id: 'fake', from: null, to: 'queued', at: 70 });
+    assert.equal(store.get('child')!.events.length, 1);
+  });
+});
+
+describe('@virca/persistence - Migrations', () => {
   it('applied in order', () => {
     const store = createMemoryStore();
     store.put('items', 'a', { n: 1 });
