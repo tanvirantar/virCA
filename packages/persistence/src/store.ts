@@ -133,8 +133,14 @@ export function createFileStore(options: { dir: string }): RecordStore {
         let raw: string;
         try {
           raw = fsSync.readFileSync(full, 'utf8');
-        } catch {
-          continue;
+        } catch (error) {
+          throw new VirError('Failed to read record-store collection', {
+            code: 'STORE_READ_FAILED',
+            category: 'storage',
+            retryable: true,
+            details: { collection },
+            cause: error,
+          });
         }
         let parsed: unknown;
         try {
@@ -160,7 +166,12 @@ export function createFileStore(options: { dir: string }): RecordStore {
         return;
       }
       if (err instanceof VirError) throw err;
-      // ignore other errors
+      throw new VirError('Failed to read record-store directory', {
+        code: 'STORE_READ_FAILED',
+        category: 'storage',
+        retryable: true,
+        cause: err,
+      });
     }
   })();
 
