@@ -1907,8 +1907,10 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/sessions' && req.method === 'POST') {
         const body = await readBody(req);
         const id = String(body.id || ('s_' + crypto.randomBytes(4).toString('hex')));
+        let sessionStore: any = null;
+        let createdSession = false;
         try {
-          const sessionStore = await ensureDurableWebSession(false);
+          sessionStore = await ensureDurableWebSession(false);
           let session = sessionStore.create({
             id,
             title: String(body.title || 'Session').slice(0, 120),
@@ -1918,14 +1920,17 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               ...(Number.isFinite(body.created) ? { legacyCreatedAt: Number(body.created) } : {}),
             },
           });
+          createdSession = true;
           if (body.messages !== undefined && !Array.isArray(body.messages)) {
             sessionStore.delete(id);
+            createdSession = false;
             json(res, 400, { error: 'messages must be an array' });
             return;
           }
           const importedMessages = Array.isArray(body.messages) ? body.messages : [];
           if (importedMessages.length > 10000) {
             sessionStore.delete(id);
+            createdSession = false;
             json(res, 413, { error: 'session contains too many messages' });
             return;
           }
@@ -1944,7 +1949,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             });
           }
           json(res, 201, { ok: true, session: { id: session.id, title: session.title, status: session.status, created: session.createdAt, updated: session.updatedAt, messageCount: session.messages.length } });
-        } catch (error: any) { json(res, 409, { error: error?.message || 'session create failed' }); }
+        } catch (error: any) {
+          if (createdSession && sessionStore) {
+            try { sessionStore.delete(id); } catch { /* preserve the original error */ }
+          }
+          json(res, 409, { error: error?.message || 'session create failed' });
+        }
         return;
       }
       if (_sm && req.method === 'DELETE') {
