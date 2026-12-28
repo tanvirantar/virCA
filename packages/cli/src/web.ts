@@ -1761,85 +1761,111 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (pathname === '/api/sessions' && req.method === 'GET') {
-        const sessionsDir = path.join(dir, '.virCA', 'sessions');
-        try { fs.mkdirSync(sessionsDir, { recursive: true }); } catch {}
-        const out = [];
         try {
-          for (const f of fs.readdirSync(sessionsDir)) {
-            if (!f.endsWith('.json')) continue;
-            try { out.push(JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8'))); } catch {}
-          }
-        } catch {}
-        out.sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
-        json(res, 200, { sessions: out });
+          const sessionStore = await ensureDurableWebSession();
+          const sessions = sessionStore.list({ limit: 500 }).map((s: any) => ({
+            id: s.id, title: s.title || 'Session', status: s.status,
+            created: s.createdAt, updated: s.updatedAt, revision: s.revision,
+            parent: s.metadata?.parent ?? null,
+            messages: s.messages.map((m: any) => ({
+              id: m.id, role: m.role, text: m.content, ts: m.createdAt,
+              ...(m.metadata?.tool_calls ? { toolCalls: m.metadata.tool_calls } : {}),
+            })),
+          }));
+          json(res, 200, { sessions });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session storage unavailable' }); }
         return;
       }
       const _sm = pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (_sm && req.method === 'GET') {
         const id = decodeURIComponent(_sm[1]!);
-        const fp = path.join(dir, '.virCA', 'sessions', id + '.json');
-        try { json(res, 200, { session: JSON.parse(fs.readFileSync(fp, 'utf8')) }); } catch { json(res, 404, { error: 'not found' }); }
+        try {
+          const sessionStore = await ensureDurableWebSession();
+          const s = sessionStore.get(id);
+          if (!s) { json(res, 404, { error: 'not found' }); return; }
+          json(res, 200, { session: {
+            id: s.id, title: s.title || 'Session', status: s.status,
+            created: s.createdAt, updated: s.updatedAt, revision: s.revision,
+            parent: s.metadata?.parent ?? null,
+            messages: s.messages.map((m: any) => ({
+              id: m.id, role: m.role, text: m.content, ts: m.createdAt,
+              ...(m.metadata?.tool_calls ? { toolCalls: m.metadata.tool_calls } : {}),
+            })),
+          } });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session read failed' }); }
         return;
       }
       if (pathname === '/api/sessions' && req.method === 'POST') {
         const body = await readBody(req);
         const id = String(body.id || ('s_' + crypto.randomBytes(4).toString('hex')));
-        const sessionsDir2 = path.join(dir, '.virCA', 'sessions');
-        try { fs.mkdirSync(sessionsDir2, { recursive: true }); } catch {}
-        const sess = {
-          id,
-          title: String(body.title || 'Session'),
-          model: String(body.model || ''),
-          created: Number(body.created || Date.now()),
-          updated: Date.now(),
-          messages: Array.isArray(body.messages) ? body.messages : [],
-          changes: Array.isArray(body.changes) ? body.changes : [],
-        };
-        fs.writeFileSync(path.join(sessionsDir2, id + '.json'), JSON.stringify(sess, null, 2));
-        json(res, 200, { ok: true, session: sess });
+        try {
+          const sessionStore = await ensureDurableWebSession();
+          const session = sessionStore.create({ id, title: String(body.title || 'Session') });
+          json(res, 201, { ok: true, session: { id: session.id, title: session.title, status: session.status, created: session.createdAt, updated: session.updatedAt } });
+        } catch (error: any) { json(res, 409, { error: error?.message || 'session create failed' }); }
         return;
       }
       if (_sm && req.method === 'DELETE') {
         const id = decodeURIComponent(_sm[1]!);
-        const fp = path.join(dir, '.virCA', 'sessions', id + '.json');
-        try { fs.unlinkSync(fp); } catch {}
-        json(res, 200, { ok: true });
+        try {
+          const sessionStore = await ensureDurableWebSession();
+          const deleted = sessionStore.delete(id);
+          if (id === activeSessionId) {
+            activeSessionId = null;
+            messages.length = 0;
+            sessionTokens = { input: 0, output: 0 };
+            sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
+          }
+          json(res, deleted ? 200 : 404, { ok: deleted, ...(deleted ? {} : { error: 'not found' }) });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session delete failed' }); }
         return;
       }
       if (pathname === '/api/session/current' && req.method === 'GET') {
         if (!activeSessionId) { json(res, 200, { session: null }); return; }
         try {
-          const sess = JSON.parse(fs.readFileSync(path.join(sessionsDir, activeSessionId + '.json'), 'utf8'));
-          json(res, 200, { session: sess });
-        } catch { json(res, 200, { session: null }); }
+          const sessionStore = await ensureDurableWebSession();
+          const s = sessionStore.get(activeSessionId);
+          json(res, 200, { session: s ? {
+            id: s.id, title: s.title || 'Session', status: s.status,
+            created: s.createdAt, updated: s.updatedAt, revision: s.revision,
+            messages: s.messages.map((m: any) => ({ id: m.id, role: m.role, text: m.content, ts: m.createdAt })),
+          } : null });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session read failed' }); }
         return;
       }
       if (pathname === '/api/session/current' && req.method === 'POST') {
         const body = await readBody(req);
         const id = String(body.id || '');
-        if (id) {
+        try {
+          const sessionStore = await ensureDurableWebSession();
+          const s = id ? sessionStore.get(id) : undefined;
+          if (!s) { json(res, 404, { error: 'session not found' }); return; }
           activeSessionId = id;
-          activeSessionCreated = Date.now();
-          try {
-            const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, id + '.json'), 'utf8'));
-            messages.splice(0, messages.length, ...(Array.isArray(s.messages) ? s.messages : []));
-            sessionTokens = s.tokens || sessionTokens;
-            sessionMemory = s.memory || sessionMemory;
-            activeSessionCreated = s.created || activeSessionCreated;
-          } catch {}
+          activeSessionCreated = s.createdAt;
+          messages.splice(0, messages.length, ...s.messages.map((m: any) => ({
+            id: m.metadata?.legacyMessageId || m.id, role: m.role, text: m.content,
+            ts: m.metadata?.legacyTimestamp || m.createdAt,
+          })));
+          sessionTokens = { input: 0, output: 0 };
+          sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
           try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id })); } catch {}
-        }
-        json(res, 200, { ok: true });
+          json(res, 200, { ok: true });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session activation failed' }); }
         return;
       }
       if (pathname === '/api/session/new' && req.method === 'POST') {
-        activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
-        activeSessionCreated = Date.now();
-        messages.length = 0;
-        sessionTokens = { input: 0, output: 0 };
-        sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
-        try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id: activeSessionId })); } catch {}
-        json(res, 200, { ok: true, id: activeSessionId });
+        try {
+          const sessionStore = await ensureDurableWebSession();
+          const id = 's_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+          const session = sessionStore.create({ id, title: 'Session' });
+          activeSessionId = session.id;
+          activeSessionCreated = session.createdAt;
+          messages.length = 0;
+          sessionTokens = { input: 0, output: 0 };
+          sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
+          try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id })); } catch {}
+          json(res, 200, { ok: true, id });
+        } catch (error: any) { json(res, 500, { error: error?.message || 'session create failed' }); }
         return;
       }
       if (pathname === '/api/files' && req.method === 'GET') {
