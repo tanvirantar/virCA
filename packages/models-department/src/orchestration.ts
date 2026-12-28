@@ -267,18 +267,22 @@ export function validateHandoff(...args: any[]): HandoffPayload {
   if (payload.output === undefined) {
     fail('handoff output is required');
   }
-  if (!Array.isArray(payload.evidenceRefs)) {
-    fail('handoff evidenceRefs must be an array');
+  if (!Array.isArray(payload.evidenceRefs) ||
+      payload.evidenceRefs.some((reference: unknown) => typeof reference !== 'string' || !reference.trim())) {
+    fail('handoff evidenceRefs must be an array of non-blank strings');
   }
   const normalized: HandoffPayload = {
     subtaskId: payload.subtaskId.trim(),
     output: payload.output,
-    evidenceRefs: Object.freeze([...payload.evidenceRefs.map((x: any) => String(x))]) as readonly string[],
+    evidenceRefs: Object.freeze([...payload.evidenceRefs]) as readonly string[],
     ...(payload.verification !== undefined ? { verification: (() => {
       const v = payload.verification;
       if (!isPlainObject(v) || !['passed', 'failed', 'inconclusive'].includes(String(v.status)) || typeof v.verifierId !== 'string' || !v.verifierId.trim() || typeof v.summary !== 'string' || !v.summary.trim()) fail('handoff verification must include status, verifierId and summary');
-      if (v.evidenceRefs !== undefined && !Array.isArray(v.evidenceRefs)) fail('verification evidenceRefs must be an array');
-      return { status: v.status, verifierId: v.verifierId.trim(), summary: v.summary.trim(), ...(v.evidenceRefs !== undefined ? { evidenceRefs: [...v.evidenceRefs.map((x: any) => String(x))] } : {}) } as HandoffVerification;
+      if (v.evidenceRefs !== undefined &&
+          (!Array.isArray(v.evidenceRefs) || v.evidenceRefs.some((reference: unknown) => typeof reference !== 'string' || !reference.trim()))) {
+        fail('verification evidenceRefs must be an array of non-blank strings');
+      }
+      return { status: v.status, verifierId: v.verifierId.trim(), summary: v.summary.trim(), ...(v.evidenceRefs !== undefined ? { evidenceRefs: [...v.evidenceRefs] } : {}) } as HandoffVerification;
     })() } : {}),
   };
   return freezeCopy(normalized) as HandoffPayload;
