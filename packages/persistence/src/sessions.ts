@@ -41,6 +41,7 @@ export interface SessionStore {
   create(input?: CreateSessionInput): SessionRecord;
   import(session: SessionRecord): SessionRecord;
   get(id: string): SessionRecord | undefined;
+  delete(id: string): boolean;
   list(options?: { status?: SessionStatus; limit?: number }): readonly SessionRecord[];
   append(id: string, input: AppendSessionMessageInput): SessionRecord;
   interrupt(id: string): SessionRecord;
@@ -152,6 +153,11 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       return value === undefined ? undefined : validateSession(value);
     },
     list: listSessions,
+    delete(id) {
+      if (store.get(COLLECTION, id) === undefined) return false;
+      store.delete(COLLECTION, id);
+      return true;
+    },
     append(id, input) {
       if (typeof input.role !== 'string' || !input.role.trim() || typeof input.content !== 'string' ||
           (input.metadata !== undefined && (!input.metadata || typeof input.metadata !== 'object' || Array.isArray(input.metadata)))) {
