@@ -67,12 +67,27 @@ function validateSession(value: unknown): SessionRecord {
   if (!['active', 'interrupted', 'completed'].includes(String(v.status))) fail('INVALID_SESSION', 'Session status is invalid');
   if (!Array.isArray(v.messages)) fail('INVALID_SESSION', 'Session messages must be an array');
   if (!Number.isInteger(v.revision) || Number(v.revision) < 1) fail('INVALID_SESSION', 'Session revision is invalid');
-  if (typeof v.createdAt !== 'number' || typeof v.updatedAt !== 'number') fail('INVALID_SESSION', 'Session timestamps are invalid');
+  if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt) ||
+      typeof v.updatedAt !== 'number' || !Number.isFinite(v.updatedAt) || v.updatedAt < v.createdAt) {
+    fail('INVALID_SESSION', 'Session timestamps are invalid');
+  }
+  if (v.title !== undefined && typeof v.title !== 'string') fail('INVALID_SESSION', 'Session title is invalid');
+  if (v.metadata !== undefined && (!v.metadata || typeof v.metadata !== 'object' || Array.isArray(v.metadata))) {
+    fail('INVALID_SESSION', 'Session metadata must be an object');
+  }
+  const messageIds = new Set<string>();
   for (const message of v.messages) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) fail('INVALID_SESSION', 'Session message is invalid');
     const m = message as Record<string, unknown>;
-    if (typeof m.id !== 'string' || !m.id.trim() || typeof m.role !== 'string' || !m.role.trim() || typeof m.content !== 'string' || typeof m.createdAt !== 'number') {
+    if (typeof m.id !== 'string' || !m.id.trim() || typeof m.role !== 'string' || !m.role.trim() ||
+        typeof m.content !== 'string' || typeof m.createdAt !== 'number' || !Number.isFinite(m.createdAt) ||
+        m.createdAt < v.createdAt || m.createdAt > v.updatedAt) {
       fail('INVALID_SESSION', 'Session message fields are invalid');
+    }
+    if (messageIds.has(m.id)) fail('INVALID_SESSION', 'Session message ids must be unique');
+    messageIds.add(m.id);
+    if (m.metadata !== undefined && (!m.metadata || typeof m.metadata !== 'object' || Array.isArray(m.metadata))) {
+      fail('INVALID_SESSION', 'Session message metadata must be an object');
     }
   }
   return structuredClone(v) as unknown as SessionRecord;
@@ -129,8 +144,9 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
     },
     list: listSessions,
     append(id, input) {
-      if (typeof input.role !== 'string' || !input.role.trim() || typeof input.content !== 'string') {
-        fail('INVALID_MESSAGE', 'Message role and string content are required');
+      if (typeof input.role !== 'string' || !input.role.trim() || typeof input.content !== 'string' ||
+          (input.metadata !== undefined && (!input.metadata || typeof input.metadata !== 'object' || Array.isArray(input.metadata)))) {
+        fail('INVALID_MESSAGE', 'Message role, string content and object metadata are required');
       }
       const current = read(id);
       if (current.status === 'completed') fail('SESSION_COMPLETED', 'Cannot append to a completed session', 'conflict');
@@ -145,6 +161,9 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         ...(input.metadata ? { metadata: structuredClone(input.metadata) } : {}),
       };
       if (!message.id.trim()) fail('INVALID_MESSAGE', 'Message id must be a non-blank string');
+      if (current.messages.some((existing) => existing.id === message.id)) {
+        fail('MESSAGE_CONFLICT', `Message already exists in session: ${message.id}`, 'conflict');
+      }
       return save({ ...current, messages: [...current.messages, message] }, current.revision);
     },
     interrupt(id) {
