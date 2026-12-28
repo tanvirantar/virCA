@@ -171,6 +171,34 @@ describe('@virca/persistence - RecordStore', () => {
     }
   });
 
+  it('rejects non-object collection files instead of treating them as empty stores', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-shape-'));
+    try {
+      for (const invalid of ['null', '[]', '42', '"records"']) {
+        writeFileSync(join(dir, 'items.json'), invalid, 'utf8');
+        assert.throws(
+          () => createFileStore({ dir }),
+          (err: unknown) => err instanceof VirError && err.code === 'INVALID_STORE_FILE',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects blank persisted record ids during startup', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-blank-id-'));
+    try {
+      writeFileSync(join(dir, 'items.json'), JSON.stringify({ '   ': { value: 1 } }), 'utf8');
+      assert.throws(
+        () => createFileStore({ dir }),
+        (err: unknown) => err instanceof VirError && err.code === 'INVALID_STORE_FILE',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('file store invalid JSON gives VirError validation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-persist-'));
     try {
