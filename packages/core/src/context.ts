@@ -99,9 +99,14 @@ function summarizeMessages(messages: ContextMessage[]): string {
     }
   }
 
-  const correctionPattern = /(?:\b(?:correction|actually|i meant|what i meant|not that|instead|change of plan|to clarify)\b|\b(?:na|noy|ashole|bolte cheyechi|amar mane|vul hoyeche)\b|(?:না|নয়|আসলে|বলতে চেয়েছি|আমার মানে|ভুল হয়েছে|সংশোধন))/i;
+  const isExplicitCorrection = (request: string): boolean => {
+    const englishCorrection = /(?:^|[.!?\\n])\\s*(?:correction\\b|actually\\s*,?\\s*(?:i\\s+)?(?:meant|want|need)\\b|i\\s+meant\\b|what i meant\\b|not that\\b|instead\\b|change of plan\\b|to clarify\\b|no\\s*,\\s*(?:i\\s+)?meant\\b)/i;
+    const banglishCorrection = /(?:^|[.!?])\\s*(?:na|noy)\\s*[,!:-]\\s*(?:ami\\s+)?[\\s\\S]{0,180}\\b(?:bolte cheyechi|amar mane|meant|meant to say)\\b|\\b(?:ashole|amar mane)\\b[\\s\\S]{0,120}\\b(?:bolte cheyechi|vul hoyeche)\\b/i;
+    const banglaCorrection = /(?:^|[.!?।])\\s*না\\s*[,،!:-]\\s*[\\s\\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\\s\\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/;
+    return englishCorrection.test(request) || banglishCorrection.test(request) || banglaCorrection.test(request);
+  };
   const correctionIndex = requests.reduce((latest, request, index) =>
-    correctionPattern.test(request) ? index : latest, -1);
+    isExplicitCorrection(request) ? index : latest, -1);
   const hasSupersedingCorrection = correctionIndex > 0;
   const activeGoal = hasSupersedingCorrection ? requests[correctionIndex] : requests[0];
   const recentUserHistory = hasSupersedingCorrection
