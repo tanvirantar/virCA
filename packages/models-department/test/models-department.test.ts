@@ -833,4 +833,31 @@ describe('@virca/models-department', () => {
     assert.match(result.failed[0]?.error?.message ?? '', /evidenceRefs must contain only non-blank strings/);
   });
 
+
+  it('prevents the model-backed verifier from selecting any candidate model', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-verifier-selection', subtasks: [{ id: 'select', title: 'Select candidate' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-a', 'provider-a', ['tools'], false));
+    registry.register(baseModel('candidate-b', 'provider-b', ['tools'], false));
+    let providerCalls = 0;
+    const verifier = createAgentLoopDurableVerifier({
+      provider: { invoke: async () => { providerCalls++; return { text: '{"status":"passed","summary":"verified"}' }; } },
+      registry,
+      roleAssignments: { select: { specialist: 'candidate-a', reviewer: 'candidate-b', verifier: 'candidate-b' } },
+    });
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
+      candidateWorker: async () => ({ candidates: [
+        { modelId: 'candidate-a', output: 'best', verification: 'passed', confidence: 0.95 },
+        { modelId: 'candidate-b', output: 'other', verification: 'passed', confidence: 0.7 },
+      ] }),
+      verifier,
+    });
+    assert.equal(result.reason, 'failed');
+    assert.equal(providerCalls, 0);
+    assert.match(result.failed[0]?.error?.message ?? '', /differ from every excluded producer or candidate model/);
+  });
+
 });
