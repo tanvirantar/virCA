@@ -1039,11 +1039,14 @@ export async function runDurableOrchestration(
             signal: options.signal,
           });
           if (options.signal?.aborted) throw new Error('orchestration cancelled after synthesis');
-          if (synthesized.subtaskId !== subtaskId || !synthesized.modelId ||
-              synthesized.sourceModelIds.length !== decision.synthesisCandidates!.length ||
-              synthesized.sourceModelIds.some((id) => !decision.synthesisCandidates!.some((candidate) => candidate.modelId === id)) ||
-              synthesized.verification !== 'inconclusive') {
-            fail('synthesizer returned invalid identity, provenance or verification state');
+          const expectedSources = decision.synthesisCandidates!.map((candidate) => candidate.modelId).sort();
+          const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
+          if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' || !synthesized.modelId.trim() ||
+              expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
+              decision.synthesisCandidates!.some((candidate) => candidate.modelId === synthesized.modelId) ||
+              synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
+              !Array.isArray(synthesized.evidenceRefs) || synthesized.verification !== 'inconclusive') {
+            fail('synthesizer returned invalid identity, provenance, confidence, evidence or verification state');
           }
           producerId = synthesized.modelId;
           output = { modelId: producerId, result: synthesized.output, synthesis: {
