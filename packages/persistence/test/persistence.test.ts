@@ -322,6 +322,45 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('validates every snapshot collection before applying any record', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-validation-'));
+    const snapshotPath = join(dir, 'invalid-late-collection.json');
+    try {
+      writeFileSync(snapshotPath, JSON.stringify({
+        formatVersion: 1,
+        items: { added: { value: 1 } },
+        broken: 42,
+      }), 'utf8');
+      const target = createMemoryStore();
+      target.put('items', 'existing', { value: 9 });
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (err: unknown) => err instanceof VirError && err.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.get('items', 'existing'), { value: 9 });
+      assert.equal(target.get('items', 'added'), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('round-trips records with prototype-sensitive ids', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-keys-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('items', '__proto__', { safe: true });
+      source.put('items', 'constructor', { alsoSafe: true });
+      exportSnapshot({ store: source, path: snapshotPath });
+      const target = createMemoryStore();
+      importSnapshot({ store: target, path: snapshotPath });
+      assert.deepEqual(target.get('items', '__proto__'), { safe: true });
+      assert.deepEqual(target.get('items', 'constructor'), { alsoSafe: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('invalid JSON file gives clear VirError', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-'));
     const path = join(dir, 'bad.json');
