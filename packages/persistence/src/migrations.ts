@@ -102,7 +102,7 @@ export function runMigrations(options: RunMigrationsOptions): void {
   }
 
   const storedVersion = readVersion(store, collection);
-  const latestVersion = migrations.at(-1)?.version ?? 0;
+  const latestVersion = migrations.length > 0 ? migrations[migrations.length - 1]!.version : 0;
   if (storedVersion > latestVersion) {
     throw new VirError(
       `Stored schema version ${storedVersion} is newer than the available migration set (${latestVersion})`,
