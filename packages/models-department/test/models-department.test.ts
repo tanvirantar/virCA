@@ -291,6 +291,39 @@ describe('@virca/models-department', () => {
     assert.equal(resumed.completed.length, 2);
   });
 
+  it('persists tool execution evidence and returns its durable references in worker handoff', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const { createEvidenceStore } = await import('@virca/evidence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const evidence = createEvidenceStore({ store: createMemoryStore() });
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('evidence-model', 'evidence-provider', ['tools'], false));
+    let calls = 0;
+    const provider = {
+      invoke: async (request: any) => {
+        calls++;
+        if (calls === 1) return { modelId: request.modelId, text: '', toolCalls: [{ id: 'inspect-1', name: 'inspect_workspace', arguments: '{}' }] };
+        return { modelId: request.modelId, text: 'Workspace inspection completed.' };
+      },
+    };
+    const tools = [{
+      name: 'inspect_workspace', description: 'Read-only workspace inspection', parameters: { type: 'object', properties: {} },
+      readOnly: true, handler: async () => ({ inspected: true, files: 3 }),
+    }];
+    const plan = decomposeTask({ taskId: 'worker-evidence', subtasks: [{ id: 'inspect', title: 'Inspect workspace' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const worker = createAgentLoopDurableWorker({ provider, registry, tools, evidenceStore: evidence, maxToolCalls: 2 });
+    const result = await runDurableOrchestration(durable, created.parent.id, worker);
+    const child = result.completed[0]!;
+    const refs = (child.result as any).evidenceRefs as string[];
+    const records = evidence.list({ taskId: child.id });
+    assert.equal(result.reason, 'completed');
+    assert.equal(records.length, 1);
+    assert.equal(records[0]!.kind, 'check');
+    assert.deepEqual(refs, [records[0]!.id]);
+    assert.equal(records[0]!.producedBy, 'agent:evidence-model');
+  });
+
   it('adapts the core agent loop into a model-selected durable worker', async () => {
     const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
