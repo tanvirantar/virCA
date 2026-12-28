@@ -263,6 +263,37 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       ...(message.metadata?.tool_call_id ? { tool_call_id: message.metadata.tool_call_id } : {}),
       ...(message.metadata?.tool_calls ? { tool_calls: message.metadata.tool_calls } : {}),
     }));
+
+    // A process may stop after recording a provider tool-call request but
+    // before every tool result is durable. Close that final incomplete block
+    // with explicit unknown-outcome results; never silently replay side effects.
+    const lastToolRequest = [...restoredSessionMessages].reverse().find((message) =>
+      message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0,
+    );
+    if (lastToolRequest) {
+      const requestIndex = restoredSessionMessages.lastIndexOf(lastToolRequest);
+      const trailing = restoredSessionMessages.slice(requestIndex + 1);
+      const completedIds = new Set(trailing.filter((message) => message.role === 'tool').map((message) => message.tool_call_id));
+      const laterConversationMessage = trailing.some((message) => message.role !== 'tool');
+      if (!laterConversationMessage) {
+        for (const call of lastToolRequest.tool_calls) {
+          if (!call?.id || completedIds.has(call.id)) continue;
+          const content = JSON.stringify({
+            interrupted: true,
+            outcome: 'unknown',
+            instruction: 'The process stopped before this tool result was saved. Do not repeat this action automatically; inspect current state and request approval before retrying.',
+          });
+          const recovered = options.sessionStore.append(options.sessionId, {
+            role: 'tool',
+            content,
+            metadata: { tool_call_id: call.id, recoveredAfterInterruption: true },
+            expectedRevision: sessionRevision,
+          });
+          sessionRevision = recovered.revision;
+          restoredSessionMessages.push({ role: 'tool', tool_call_id: call.id, content });
+        }
+      }
+    }
   }
   const messages: any[] = options.messages ? [...options.messages] : [...restoredSessionMessages];
   if (systemPrompt && !messages.some((m) => m.role === 'system')) {
@@ -274,8 +305,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const persistNewMessages = () => {
     if (!options.sessionStore || !options.sessionId || sessionRevision === undefined) return;
     while (persistedMessageCount < messages.length) {
-      const message = messages[persistedMessageCount++];
-      if (!message || message.role === 'system') continue;
+      const message = messages[persistedMessageCount];
+      if (!message || message.role === 'system') {
+        persistedMessageCount++;
+        continue;
+      }
       const metadata: Record<string, unknown> = {};
       if (message.tool_call_id) metadata.tool_call_id = message.tool_call_id;
       if (Array.isArray(message.tool_calls)) metadata.tool_calls = message.tool_calls;
@@ -286,6 +320,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         expectedRevision: sessionRevision,
       });
       sessionRevision = saved.revision;
+      persistedMessageCount++;
     }
   };
 
@@ -371,6 +406,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     // append assistant message with tool calls
     const cleanText = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
     messages.push({ role: 'assistant', content: cleanText, tool_calls: calls });
+    // Persist intent before any tool handler can cause an external side effect.
+    persistNewMessages();
     transcript.push({ role: 'assistant', content: cleanText, tool_calls: calls });
 
     for (const call of calls) {
@@ -379,6 +416,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         reason = 'tool_call_limit';
         const r = { limited: true, reason: 'maximum tool calls per shared agent run reached' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: {}, result: r });
         if (options.onToolResult) options.onToolResult(name, r);
@@ -391,6 +429,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         reason = 'cancelled';
         const r = { cancelled: true, reason: 'run cancelled before tool execution' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: {}, result: r });
         if (options.onToolResult) options.onToolResult(name, r);
@@ -404,6 +443,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       if (!tool) {
         const r = { error: `Unknown tool: ${name}` };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: args, result: r });
         if (options.onToolResult) options.onToolResult(name, r);
@@ -414,6 +454,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       if (options.planMode && (name === 'write_file' || name === 'edit_file' || name === 'create_pdf' || name === 'run_command' || name === 'git_commit')) {
         const r = { error: 'plan mode: write refused' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: args, result: r });
         if (options.onToolResult) options.onToolResult(name, r);
@@ -427,6 +468,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         if (perm === 'deny' && !signal?.aborted) {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+          persistNewMessages();
           transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
           toolCalls.push({ id: call.id, name, arguments: args, result: r });
           if (options.onToolResult) options.onToolResult(name, r);
@@ -442,6 +484,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         reason = 'cancelled';
         const r = { cancelled: true, reason: 'run cancelled while awaiting permission' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: args, result: r });
         if (options.onToolResult) options.onToolResult(name, r);
@@ -458,6 +501,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
       const resultStr = typeof result === 'string' ? result : JSON.stringify(result);
       messages.push({ role: 'tool', tool_call_id: call.id, content: resultStr });
+      persistNewMessages();
       transcript.push({ role: 'tool', tool_call_id: call.id, content: resultStr });
       toolCalls.push({ id: call.id, name, arguments: args, result });
       if (options.onToolResult) options.onToolResult(name, result);
