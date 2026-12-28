@@ -262,7 +262,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     },
     recoverable() {
       return options.store.list(COLLECTION).map(validateTask)
-        .filter((task) => task.status === 'queued' || task.status === 'interrupted')
+        .filter((task) => task.status === 'queued' || task.status === 'interrupted' || task.status === 'failed')
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     recoverOnStartup() {
