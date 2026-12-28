@@ -29,7 +29,8 @@ test('background jobs honor ask permissions before spawning', () => {
   try {
     savePermissionRules(root, [{ effect: 'ask', tool: 'bash', reason: 'approval required by test' }]);
     assert.throws(() => startJob(root, 'printf safe'), /approval required for risky command/);
-    assert.deepEqual(fs.readdirSync(path.join(root, '.virCA')).sort(), ['permissions.json']);
+    assert.equal(fs.existsSync(path.join(root, '.virCA')), false);
+    assert.equal(fs.existsSync(path.join(root, '.virca', 'permissions.json')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
