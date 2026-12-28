@@ -66,7 +66,7 @@ describe('@virca/providers - runtime', () => {
       modelId: 'm1',
       providerId: 'fake',
       apiModelId: 'fake-1',
-      capabilities: ['vision'],
+      capabilities: ['chat', 'vision'],
       limits: { maxInputTokens: 100, maxOutputTokens: 50 },
     });
     const fp = createFakeProvider({});
