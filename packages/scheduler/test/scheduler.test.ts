@@ -190,6 +190,33 @@ describe('@virca/scheduler - scheduler', () => {
     assert.equal(a.state, 'cancelled');
   });
 
+  it('parent abort cancels running work and prevents queued nodes from starting', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'first' });
+    graph.addNode({ id: 'second' });
+    const controller = new AbortController();
+    const started: string[] = [];
+    const scheduler = createScheduler({
+      graph,
+      concurrency: 1,
+      signal: controller.signal,
+      runner: async (id, ctx) => {
+        started.push(id);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 500);
+          ctx.signal.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); }, { once: true });
+        });
+      },
+    });
+    const pending = scheduler.run();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    const snapshot = await pending;
+    assert.equal(snapshot.state, 'cancelled');
+    assert.deepEqual(started, ['first']);
+    assert.equal(snapshot.nodes.find((node) => node.id === 'second')?.state, 'cancelled');
+  });
+
   it('final snapshot complete and frozen', async () => {
     const g = makeGraph();
     const runner = async (nodeId: string) => nodeId;
