@@ -18,6 +18,8 @@ describe('@virca/config - Configuration', () => {
     assert.equal(cfg.limits.maxQueueDepth, 100);
     assert.equal(cfg.limits.defaultTimeoutMs, 60000);
     assert.equal(cfg.agent.maxToolCalls, 40);
+    assert.equal(cfg.agent.contextBudgetTokens, 8000);
+    assert.equal(cfg.agent.contextKeepLast, 10);
     assert.equal(cfg.providers.defaultProviderId, undefined);
     assert.deepEqual(cfg.org.enabledDepartments, []);
   });
@@ -91,6 +93,17 @@ describe('@virca/config - Configuration', () => {
   it('allows zero tool-call limit as explicit unlimited mode', () => {
     const cfg = loadConfig({ file: { agent: { maxToolCalls: 0 } } });
     assert.equal(cfg.agent.maxToolCalls, 0);
+  });
+
+  it('accepts configured context budget and recent-turn retention', () => {
+    const cfg = loadConfig({ file: { agent: { maxToolCalls: 40, contextBudgetTokens: 16000, contextKeepLast: 14 } } });
+    assert.equal(cfg.agent.contextBudgetTokens, 16000);
+    assert.equal(cfg.agent.contextKeepLast, 14);
+  });
+
+  it('rejects invalid context budget and retention limits', () => {
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 40, contextBudgetTokens: 0, contextKeepLast: 10 } } }), 'positive integer');
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 40, contextBudgetTokens: 8000, contextKeepLast: 1.5 } } }), 'positive integer');
   });
 
   it('rejects negative tool-call limit', () => {
