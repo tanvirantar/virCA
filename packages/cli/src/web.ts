@@ -290,17 +290,18 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   // session files remain readable by the existing UI endpoints and are imported
   // lazily the first time a legacy session is used by the agent loop.
   let durableWebSessionStore: any = null;
-  async function ensureDurableWebSession() {
+  async function ensureDurableWebSession(initializeActive = true) {
     if (!durableWebSessionStore) {
       const persistence = await import('@virca/persistence');
       durableWebSessionStore = persistence.createSessionStore({
         store: persistence.createFileStore({ dir: path.join(dir, '.virCA') }),
       });
     }
-    if (!activeSessionId) {
+    if (!activeSessionId && initializeActive) {
       activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
       activeSessionCreated = Date.now();
     }
+    if (!activeSessionId) return durableWebSessionStore;
     let session = durableWebSessionStore.get(activeSessionId);
     if (!session) {
       const firstUser = messages.find((m: any) => m?.role === 'user' && String(m?.text ?? '').trim());
@@ -697,14 +698,40 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           return;
         }
         if (pathname === '/api/sessions' && req.method === 'GET') {
-          const list: any[] = [];
           try {
-            for (const f of fs.readdirSync(sessionsDir)) {
-              if (!f.endsWith('.json')) continue;
-              try { const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')); list.push({ id: s.id, parent: s.parent ?? null, name: s.name ?? null, created: s.created }); } catch {}
+            const store = await ensureDurableWebSession(false);
+            const sessionsById = new Map<string, any>();
+            for (const session of store.list({ limit: 500 })) {
+              sessionsById.set(session.id, {
+                id: session.id,
+                parent: session.metadata?.parentSessionId ?? null,
+                name: session.title ?? null,
+                created: session.createdAt,
+                updated: session.updatedAt,
+                status: session.status,
+                revision: session.revision,
+              });
             }
-          } catch {}
-          json(res, 200, { sessions: list });
+            // Include legacy sessions until each is imported through normal session use.
+            try {
+              for (const file of fs.readdirSync(sessionsDir)) {
+                if (!file.endsWith('.json')) continue;
+                try {
+                  const legacy = JSON.parse(fs.readFileSync(path.join(sessionsDir, file), 'utf8'));
+                  if (typeof legacy?.id === 'string' && !sessionsById.has(legacy.id)) {
+                    sessionsById.set(legacy.id, {
+                      id: legacy.id, parent: legacy.parent ?? null,
+                      name: legacy.name ?? null, created: legacy.created ?? null,
+                      legacy: true,
+                    });
+                  }
+                } catch { /* ignore malformed legacy files */ }
+              }
+            } catch { /* legacy directory may not exist */ }
+            json(res, 200, { sessions: [...sessionsById.values()].sort((a, b) => Number(b.updated ?? b.created ?? 0) - Number(a.updated ?? a.created ?? 0)) });
+          } catch (err) {
+            json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+          }
           return;
         }
         if (pathname === '/api/session/fork' && req.method === 'POST') {
