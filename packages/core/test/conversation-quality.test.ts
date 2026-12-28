@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runAgentLoop } from '../src/index.js';
+import { buildAgentPrompt, runAgentLoop } from '../src/index.js';
 
 describe('conversation quality routing', () => {
   it('sends short follow-up turns to the model instead of keyword-only clarification', async () => {
@@ -141,6 +141,17 @@ describe('conversation quality routing', () => {
       message.role === 'user' && message.content.includes('Stop the current approach'),
     ));
     assert.equal(result.finalText, 'I changed approach based on your steering.');
+  });
+
+
+  it('avoids stale hard-coded capability claims and guides natural conversation', () => {
+    const prompt = buildAgentPrompt({ root: process.cwd() });
+    assert.ok(prompt.includes('Capability accuracy contract:'));
+    assert.ok(prompt.includes('Describe only capabilities confirmed by the active runtime'));
+    assert.ok(prompt.includes('Answer the actual question first'));
+    assert.ok(prompt.includes('Bangla, Banglish'));
+    assert.ok(!prompt.includes('MCP servers over stdio only'));
+    assert.ok(!prompt.includes('reloading the page does not re-attach a running stream'));
   });
 
 });
