@@ -30,6 +30,8 @@ import {
   readyDurableSubtasks,
   completeDurableOrchestration,
   startDurableOrchestration,
+  inspectDurableOrchestration,
+  authorizeDurableSubtaskRetry,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -250,6 +252,60 @@ describe('@virca/models-department', () => {
     durable.transition(reviewId, { status: 'completed', result: { approved: true } });
     const finished = completeDurableOrchestration(durable, created.parent.id, { ok: true });
     assert.equal(finished.status, 'completed');
+  });
+
+
+  it('inspects durable orchestration recovery and requires reviewed retry before redispatch', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore(), now: (() => { let n = 3000; return () => n++; })() });
+    const plan = decomposeTask({ taskId: 'recovery-plan', subtasks: [
+      { id: 'prepare', title: 'Prepare' },
+      { id: 'build', title: 'Build', dependsOn: ['prepare'] },
+      { id: 'verify', title: 'Verify', dependsOn: ['build'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    assert.equal(readyDurableSubtasks(durable, created.parent.id).length, 0);
+    startDurableOrchestration(durable, created.parent.id);
+    const prepareId = created.subtaskTaskIds.prepare!;
+    durable.transition(prepareId, { status: 'running' });
+    durable.transition(prepareId, { status: 'completed', result: { ok: true } });
+    const buildId = created.subtaskTaskIds.build!;
+    durable.transition(buildId, { status: 'running' });
+    durable.transition(buildId, { status: 'failed', error: { message: 'worker crashed', retryable: true } });
+
+    let status = inspectDurableOrchestration(durable, created.parent.id);
+    assert.equal(status.failed.length, 1);
+    assert.equal(status.blocked.length, 1);
+    assert.equal(status.ready.length, 0);
+    assert.equal(status.canComplete, false);
+    assert.throws(() => durable.transition(buildId, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
+
+    const requeued = authorizeDurableSubtaskRetry(durable, created.parent.id, buildId);
+    assert.equal(requeued.status, 'queued');
+    status = inspectDurableOrchestration(durable, created.parent.id);
+    assert.deepEqual(status.ready.map((task) => task.metadata?.subtaskId), ['build']);
+    assert.throws(() => authorizeDurableSubtaskRetry(durable, created.parent.id, created.subtaskTaskIds.verify!),
+      (err: unknown) => err instanceof VirError);
+    durable.transition(buildId, { status: 'running' });
+    durable.transition(buildId, { status: 'completed', result: { code: 'done' } });
+    assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['verify']);
+  });
+
+  it('does not authorize retry for a subtask whose prerequisites are incomplete', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'blocked-retry', subtasks: [
+      { id: 'first' },
+      { id: 'second', dependsOn: ['first'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const secondId = created.subtaskTaskIds.second!;
+    durable.transition(secondId, { status: 'running' });
+    durable.transition(secondId, { status: 'interrupted' });
+    assert.throws(() => authorizeDurableSubtaskRetry(durable, created.parent.id, secondId),
+      (err: unknown) => err instanceof VirError);
   });
 
   it('orchestration applies recovery rules', () => {
