@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { runShellCommand } from './safe-shell.js';
 import { resolveProjectRoot, resolveConfinedPath } from './safe-file.js';
@@ -35,8 +36,9 @@ function runGit(root: string, command: string, options: any = {}): GitResult {
 
 export function isGitRepo(root: unknown): boolean {
   const safeRoot = resolveProjectRoot(root);
-  const r = runGit(safeRoot, 'git status --porcelain=v1 -b');
-  return r.exitCode === 0;
+  // A .git directory or worktree file is the authoritative marker at this root.
+  // Avoid running a shell command merely to answer this filesystem-level query.
+  return fs.existsSync(path.join(safeRoot, '.git'));
 }
 
 export function gitStatus(root: unknown, options: any = {}): GitResult & { branch?: string; clean?: boolean } {
@@ -81,6 +83,19 @@ export function gitAdd(root: unknown, files: string[], options: any = {}): GitRe
 export function gitCommit(root: unknown, message: string, options: any = {}): GitResult {
   const safeRoot = resolveProjectRoot(root);
   if (typeof message !== 'string' || message.trim() === '') throw new Error('commit message is required');
+  // A no-op commit cannot change repository state, so report it before invoking
+  // the approval-gated commit command.
+  const staged = runGit(safeRoot, 'git diff --cached --quiet', options);
+  if (staged.exitCode === 0) {
+    return {
+      command: `git commit -m ${JSON.stringify(message)}`,
+      exitCode: 1,
+      stdout: '',
+      stderr: 'nothing to commit (no staged changes)',
+      output: 'nothing to commit (no staged changes)',
+      isRepo: true,
+    };
+  }
   return runGit(safeRoot, `git commit -m ${JSON.stringify(message)}`, options);
 }
 
