@@ -94,6 +94,16 @@ describe('@virca/cli', () => {
     const exported = run(['session', 'export', sessionId, '--format', 'json', '--dir', dir], dir);
     assert.equal(exported.status, 0, exported.stderr);
     assert.equal(JSON.parse(exported.stdout).id, sessionId);
+
+    const archive = path.join(dir, 'session-export.json');
+    fs.writeFileSync(archive, exported.stdout, 'utf8');
+    const destination = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-session-import-'));
+    run(['init', '--dir', destination], destination);
+    const imported = run(['session', 'import', archive, '--dir', destination], destination);
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.match(imported.stdout, /imported session session-cli-test/);
+    const importedStore = JSON.parse(fs.readFileSync(path.join(destination, '.virca', 'agent_sessions.json'), 'utf8'));
+    assert.equal(importedStore[sessionId].messages.length, stored[sessionId].messages.length);
   });
 
   it('doctor passes on healthy temp dir', (t) => {
