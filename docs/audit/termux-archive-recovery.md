@@ -85,3 +85,38 @@ The current repository `main` branch has already removed this broad deletion and
 ## Handling policy
 
 Do not commit authentication files, API keys, provider tokens, session data, local databases, `node_modules`, or the complete packaged ZIP into the repository. This report records only non-secret inventory and code observations.
+
+
+## Initial runtime-boundary review (static inspection only)
+
+A first pass over the 0.3.6 JavaScript snapshot identified the following high-priority review targets. These are code-level observations, not confirmed exploitable vulnerabilities; route authentication, caller trust, platform behavior, and runtime tests still need to be evaluated.
+
+### 1. Storage helpers do not consistently use the safe-file confinement layer
+
+In `packages/core/src/storage.js`, `storageRead`, `storageEdit`, `storageMkdir`, `storageRemove`, `storageRename`, and `storageCopy` resolve user paths with `path.resolve` and perform direct filesystem operations. In contrast, `storageWrite` delegates to `safeWriteFile`. The direct helpers do not visibly enforce the project-root confinement used by `safe-file.js`; absolute paths and parent traversal therefore require immediate caller/permission review. The exported `storageBash` also invokes `spawnSync(command, { shell: true })` directly.
+
+Recommended fix direction: route every storage path through a shared confined-path resolver, apply permission checks consistently to read/write/edit/delete/move/copy, and replace shell-string execution with an argument-array API where feasible. Add tests for absolute paths, `..`, symlink escapes, and paths with spaces before changing runtime behavior.
+
+### 2. Background jobs execute shell strings
+
+In `packages/core/src/jobs.js`, `startJob` classifies command risk and then uses `spawn(command, { shell: true })`. Risky commands require an already-approved approval record, but the exposed CLI and web call sites shown in this snapshot call `startJob` without passing an approvals store. Non-risky commands still execute through a shell. The risk classifier is pattern-based, so its coverage and bypass resistance need testing.
+
+Recommended fix direction: define a structured command contract (executable plus argument array), enforce permissions and approvals at the actual execution boundary, and retain a separate explicitly trusted shell mode only if necessary. Add tests for metacharacters, quoting, environment inheritance, timeout, cancellation, and approval state.
+
+### 3. Shell permission handling needs a fail-closed review
+
+In `packages/core/src/safe-shell.js`, `runShellCommand` checks permission rules. A `deny` decision throws, but an `ask` decision is only described in a comment as being handled by approvals; the code continues to command-risk classification. For a command classified as non-risky, execution proceeds without checking an approval record. This appears inconsistent with a fail-closed permission model and should be fixed only after confirming intended policy semantics and all call sites.
+
+Recommended fix direction: make `ask` fail closed unless a matching, current approval is explicitly supplied and consumed. Add tests covering `allow`, `deny`, `ask`, plan mode, and both risky and non-risky commands.
+
+### 4. Preview command execution is derived from project scripts
+
+In `packages/core/src/preview.js`, preview detection reads package scripts and starts the selected `npm run <script>` using `shell: true`. The web route invokes preview startup without a separate approval argument. This may be intentional for a user-requested local preview, but it is still execution of project-controlled code and needs an explicit trust/approval contract, process lifecycle tests, and port validation.
+
+### Scope and next validation
+
+- Findings above are from static inspection of the packaged 0.3.6 JavaScript only.
+- No live server was started and no untrusted command was executed.
+- No exploitability claim is made.
+- Before patching, trace every exported helper to its tool/API caller and inspect authentication/authorization middleware.
+- Build regression tests against the intended policy, then implement each fix in a separate reviewable PR.
