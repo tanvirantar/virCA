@@ -442,6 +442,37 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects unsafe collection path segments before applying snapshot records', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-path-validation-'));
+    const snapshotPath = join(dir, 'unsafe-collection.json');
+    const invalidNames = [
+      '.',
+      '..',
+      'nested/name',
+      `nested${String.fromCharCode(92)}name`,
+      `bad${String.fromCharCode(0)}name`,
+    ];
+    try {
+      for (const invalidName of invalidNames) {
+        writeFileSync(snapshotPath, JSON.stringify({
+          formatVersion: 1,
+          items: { added: { value: 1 } },
+          [invalidName]: { record: { value: 2 } },
+        }), 'utf8');
+        const target = createMemoryStore();
+        target.put('items', 'existing', { value: 9 });
+        assert.throws(
+          () => importSnapshot({ store: target, path: snapshotPath }),
+          (err: unknown) => err instanceof VirError && err.code === 'INVALID_SNAPSHOT',
+        );
+        assert.deepEqual(target.get('items', 'existing'), { value: 9 });
+        assert.equal(target.get('items', 'added'), undefined);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rolls back partial snapshot writes when storage fails', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-rollback-'));
     const snapshotPath = join(dir, 'snapshot.json');
