@@ -33,6 +33,14 @@ virCA session import ./project-review.json
 
 Imports preserve the session ID, lifecycle state, timestamps, revision, and messages. An existing session with the same ID is never overwritten; choose a different ID before importing if there is a conflict.
 
+Permanently delete a saved session only with an explicit confirmation flag:
+
+```sh
+virCA session delete project-review --confirm
+```
+
+Without `--confirm`, the CLI refuses to delete it.
+
 The CLI generates a session ID automatically when `--session` is omitted. Use `--session` when you want to continue a specific conversation. With the memory persistence driver, session data is process-local and does not survive a process restart.
 
 ## Legacy Web sessions
