@@ -87,11 +87,21 @@ export function createFileStore(options: { dir: string }): RecordStore {
   const data = new Map<string, Map<string, unknown>>();
 
   function filePath(collection: string): string {
-    return path.join(dir, `${collection}.json`);
+    const name = nonBlank(collection, 'collection');
+    if (name === '.' || name === '..' || name.includes('/') || name.includes('\\\\') || name.includes('\\0')) {
+      fail('INVALID_COLLECTION', 'validation', 'Collection name must be a single safe path segment');
+    }
+    const root = path.resolve(dir);
+    const target = path.resolve(root, `${name}.json`);
+    const relative = path.relative(root, target);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      fail('INVALID_COLLECTION', 'validation', 'Collection path escapes the persistence directory');
+    }
+    return target;
   }
 
   function persistCollection(collection: string, records: Map<string, unknown>): void {
-    const obj: Record<string, unknown> = {};
+    const obj: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [key, value] of records) obj[key] = value;
     const destination = filePath(collection);
     const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
