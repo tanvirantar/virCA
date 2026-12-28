@@ -48,6 +48,26 @@ The CLI generates a session ID automatically when `--session` is omitted. Use `-
 Existing Web UI sessions stored under `.virCA/sessions/` remain readable by the CLI list/export commands for compatibility. New CLI/RPC agent sessions use the configured persistence store.
 
 
+## Read-only multi-model candidate collection
+
+The models department exposes `createAgentLoopDurableCandidateWorker` to collect independent candidate outputs from an explicit list of at least two active model IDs. Each candidate runs in Plan Mode and receives only tools explicitly marked read-only. Candidate runs are concurrent and share the orchestration cancellation signal. The adapter marks every candidate `inconclusive` by default; its confidence value is only a ranking hint and is not verification evidence. A separate synthesizer may resolve a top-rank tie, and the orchestration still requires an independent verifier before accepting the final handoff.
+
+Example:
+
+```ts
+const candidateWorker = createAgentLoopDurableCandidateWorker({
+  provider,
+  registry,
+  modelIds: ['model-a', 'model-b'],
+  tools,
+});
+await runDurableOrchestration(store, parentTaskId, undefined, {
+  candidateWorker,
+  synthesizer,
+  verifier,
+});
+```
+
 ## Durable task lifecycle
 
 The persistence package also exposes `createTaskStore({ store })` for durable agent-task state. Tasks move through explicit `queued`, `running`, `completed`, `failed`, `interrupted`, and `cancelled` states. Each transition records an event, increments a revision, and checks the expected revision when supplied. Running attempts are counted against a configurable per-task maximum; completed tasks require a result and failed tasks require an error.
