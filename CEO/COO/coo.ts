@@ -40,7 +40,7 @@ export interface COOAssignmentLike {
 export interface ConsolidatedPackageResult {
   readonly key: string;
   readonly departmentId: string;
-  readonly status: 'completed' | 'failed' | 'blocked' | 'awaiting_approval' | 'denied' | 'completed_with_warnings';
+  readonly status: 'completed' | 'failed' | 'blocked' | 'awaiting_approval' | 'denied' | 'recovery_required' | 'completed_with_warnings';
   readonly report: unknown;
   readonly verification?: { readonly status: string; readonly failedChecks: readonly string[] };
   readonly rollback?: { readonly attempted: boolean; readonly available: boolean; readonly restored: readonly string[]; readonly failed: readonly string[] };
