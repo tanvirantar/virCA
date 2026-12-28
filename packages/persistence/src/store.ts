@@ -88,7 +88,7 @@ export function createFileStore(options: { dir: string }): RecordStore {
 
   function filePath(collection: string): string {
     const name = nonBlank(collection, 'collection');
-    if (name === '.' || name === '..' || name.includes('/') || name.includes('\\\\') || name.includes('\\0')) {
+    if (name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0')) {
       fail('INVALID_COLLECTION', 'validation', 'Collection name must be a single safe path segment');
     }
     const root = path.resolve(dir);
