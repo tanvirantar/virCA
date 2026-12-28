@@ -14,7 +14,7 @@ import { attachRpcPermissionBridge } from './rpc-permissions.js';
 const VERSION = '0.3.6';
 
 function usage(): string {
-  return 'Usage: virCA <init|run|status|doctor|approvals|approve|deny|verify|rollback|inspect|map|undo|redo|auto-commit|commands|mcp|preview|screenshot|asset|job|resume|git|install|providers|version|help> [args]';
+  return 'Usage: virCA <init|run|status|doctor|approvals|approve|deny|verify|rollback|inspect|map|undo|redo|auto-commit|session|commands|mcp|preview|screenshot|asset|job|resume|git|install|providers|version|help> [args]';
 }
 
 async function createAgentSessionStore(dir: string, config: any) {
