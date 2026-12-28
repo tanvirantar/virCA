@@ -61,3 +61,8 @@ This generic `agent_tasks` store is distinct from the existing `@virca/taskstore
 ## Parent-child task coordination
 
 The durable task store supports hierarchical work records through `parentTaskId`. A child can only be created beneath an existing non-terminal parent; parent references are established at creation and cannot be reassigned through the lifecycle API. Use `children(parentId)` for direct children and `tree(taskId)` for a recursive snapshot of the hierarchy. A parent cannot transition to completed while any direct child remains queued, running, or interrupted. Failed and cancelled children are terminal, but the coordinator remains responsible for interpreting their outcomes before reporting the parent result. This store records coordination state; it does not itself schedule or replay worker side effects.
+
+
+## Durable multi-agent orchestration
+
+`@virca/models-department` can persist a validated orchestration plan using the persistence task store. One parent task represents the overall objective; each subtask is a child with its dependency IDs, role, and required capabilities in metadata. `readyDurableSubtasks` reconstructs the runnable queue from child state, so callers do not need the original in-memory plan after restart. Workers still own actual execution and must transition child records through running/completed/failed/interrupted/cancelled. Parent completion is explicit and is rejected by the task store while any child remains non-terminal. A failed or cancelled child is terminal, but the coordinator must decide whether the overall result is acceptable.
