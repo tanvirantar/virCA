@@ -59,7 +59,14 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
   const records: SnapshotRecord[] = [];
   for (const [collection, value] of Object.entries(snapshot)) {
     if (collection === 'formatVersion') continue;
-    if (!collection.trim() || collection.includes('/') || collection.includes('\\\\')) {
+    if (
+      !collection.trim() ||
+      collection === '.' ||
+      collection === '..' ||
+      collection.includes('/') ||
+      collection.includes(String.fromCharCode(92)) ||
+      collection.includes(String.fromCharCode(0))
+    ) {
       fail(`Snapshot collection name is invalid: ${collection}`);
     }
     if (Array.isArray(value)) {
