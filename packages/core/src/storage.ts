@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveConfinedPath, resolveProjectRoot, safeWriteFile, safeEditFile, safeDeleteFile, safeMkdir } from './safe-file.js';
+import { runShellCommand } from './safe-shell.js';
 
 export interface StorageToolsOptions { root?: string; }
 
@@ -145,8 +146,8 @@ export const find = storageFind;
 
 export function storageBash(command: string, cwd?: string, timeoutMs: number = 30000, root: string = process.cwd()): { stdout: string; stderr: string; status: number } {
   const safeCwd = cwd ? resolveDirectory(root, cwd) : resolveProjectRoot(root);
-  const r = spawnSync(command, { shell: true, cwd: safeCwd, encoding: 'utf8', timeout: timeoutMs });
-  return { stdout: r.stdout || '', stderr: r.stderr || '', status: r.status ?? (r.error ? 1 : 0) };
+  const result = runShellCommand({ command, cwd: safeCwd, timeoutMs, root });
+  return { stdout: result.stdout, stderr: result.stderr, status: result.exitCode };
 }
 
 export const bashStorage = storageBash;
