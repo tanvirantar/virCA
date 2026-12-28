@@ -262,6 +262,42 @@ describe('@virca/department - runtime', () => {
     assert.equal(events[1].action, 'department.finish');
   });
 
+  it('round-robins assignments across active Unit branches', async () => {
+    const { org, dept, dh } = buildOrg();
+    const unit2 = org.register({ tier: 'UNIT', name: 'Unit 2', parentId: dh.id, departmentId: dept.id });
+    const ul2 = org.register({ tier: 'UL', name: 'UL 2', parentId: unit2.id, departmentId: dept.id });
+    const team2 = org.register({ tier: 'TEAM', name: 'Team 2', parentId: ul2.id, departmentId: dept.id });
+    org.register({ tier: 'TL', name: 'TL 2', parentId: team2.id, departmentId: dept.id });
+    const catalog = createCapabilityCatalog({ store: createMemoryStore() });
+    catalog.register({ capability: 'process', departmentId: 'Engineering', ownerRole: 'eng', deliverable: 'out' });
+    const worker = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
+    const workerRegistry = {
+      find: (capability: string) => capability === 'process' ? [worker] : [],
+      get: () => worker,
+      register: () => worker,
+      list: () => [worker],
+    } as any;
+    const engine = { run: async () => ({ status: 'success', output: { ok: true }, durationMs: 1 }) };
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    const runtime = createDepartmentRuntime({ org, catalog, workers: workerRegistry, engine: engine as any, tasks });
+    const makeAssignment = () => ({
+      id: createCanonicalId('asn'),
+      requestId: createCanonicalId('req'),
+      taskId: createCanonicalId('task'),
+      departmentId: dept.id,
+      objective: 'do work',
+      deliverables: ['out'],
+      constraints: [],
+      metadata: { contractVersion: '1.0.0', createdAt: new Date().toISOString(), correlationId: createCanonicalId('cor') },
+    });
+
+    const first = await runtime.execute(makeAssignment(), 'process');
+    const second = await runtime.execute(makeAssignment(), 'process');
+    const firstUnit = (first.departmentReport as any).dhReport.unitReports[0].unitId;
+    const secondUnit = (second.departmentReport as any).dhReport.unitReports[0].unitId;
+    assert.notEqual(firstUnit, secondUnit);
+  });
+
   it('balances concurrent work across the least-loaded active workers', async () => {
     const { org, dept } = buildOrg();
     const catalog = createCapabilityCatalog({ store: createMemoryStore() });
