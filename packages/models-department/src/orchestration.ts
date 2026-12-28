@@ -638,8 +638,8 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
   if (!options || !options.provider || typeof options.provider.invoke !== 'function' || !options.registry) {
     fail('agent-loop worker requires a provider runtime and model registry');
   }
-  if (options.maxToolCalls !== undefined && (!Number.isFinite(options.maxToolCalls) || options.maxToolCalls < 0)) {
-    fail('worker maxToolCalls must be a finite non-negative number');
+  if (options.maxToolCalls !== undefined && (!Number.isSafeInteger(options.maxToolCalls) || options.maxToolCalls < 0)) {
+    fail('worker maxToolCalls must be a non-negative safe integer');
   }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     fail('worker timeoutMs must be a positive finite number');
