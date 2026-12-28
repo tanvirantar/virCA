@@ -286,6 +286,48 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   }
   loadLastSession();
 
+  // Web and CLI now share the same durable session collection. Legacy JSON
+  // session files remain readable by the existing UI endpoints and are imported
+  // lazily the first time a legacy session is used by the agent loop.
+  let durableWebSessionStore: any = null;
+  async function ensureDurableWebSession() {
+    if (!durableWebSessionStore) {
+      const persistence = await import('@virca/persistence');
+      durableWebSessionStore = persistence.createSessionStore({
+        store: persistence.createFileStore({ dir: path.join(dir, '.virCA') }),
+      });
+    }
+    if (!activeSessionId) {
+      activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
+      activeSessionCreated = Date.now();
+    }
+    let session = durableWebSessionStore.get(activeSessionId);
+    if (!session) {
+      const firstUser = messages.find((m: any) => m?.role === 'user' && String(m?.text ?? '').trim());
+      session = durableWebSessionStore.create({
+        id: activeSessionId,
+        title: String(firstUser?.text ?? 'Session').trim().replace(/\\s+/g, ' ').slice(0, 80),
+      });
+      for (const message of messages) {
+        const role = String(message?.role ?? 'user');
+        const content = String(message?.text ?? message?.content ?? '');
+        if (!content.trim()) continue;
+        session = durableWebSessionStore.append(activeSessionId, {
+          role,
+          content,
+          metadata: {
+            ...(message?.id ? { legacyMessageId: String(message.id) } : {}),
+            ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+          },
+          expectedRevision: session.revision,
+        });
+      }
+    } else if (session.status === 'interrupted') {
+      session = durableWebSessionStore.resume(activeSessionId);
+    }
+    return durableWebSessionStore;
+  }
+
   // Log ring buffer (last 500 lines)
   const MAX_LOG = 500;
   const logRing: any[] = [];
@@ -1538,8 +1580,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const provider = (runtime as any).providers?.['web'] ?? (runtime as any).providers?.['default'];
             const _cls = (coreLoop as any).classifyPrompt ? (coreLoop as any).classifyPrompt(prompt) : { kind: 'proceed' };
             const priorMsgs = (_cls.kind === 'proceed' && messages.length > 1) ? messages.slice(0, -1).map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.text ?? m.content ?? '') })).filter((m: any) => m.content.trim()) : [];
+            const webSessionStore = await ensureDurableWebSession();
             const agentResult = await (coreLoop as any).runAgentLoop({
               provider,
+              sessionStore: webSessionStore,
+              sessionId: activeSessionId,
               root: dir,
               prompt,
               messages: priorMsgs,
