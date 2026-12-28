@@ -124,16 +124,11 @@ export function isReadOnlyCommand(command: string): boolean {
 }
 
 export function runShellCommand(options: RunShellCommandOptions): ShellCommandResult {
-  try {
-    const root = process.env.VIRCA_ROOT || process.cwd();
-    const rules = loadPermissionRules(root);
-    const decision = checkPermission(rules, { tool: 'bash', command: options.command });
-    if (decision.effect === 'deny') {
-      throw new VirError('Permission denied: ' + (decision.reason || 'bash') + ' (' + options.command + ')', { code: 'PERMISSION_DENIED', category: 'authorization', retryable: false });
-    }
-    // 'ask' is handled by the existing approvals system when present; otherwise allow.
-  } catch (e: any) {
-    if (e && e.code === 'PERMISSION_DENIED' || e?.code === 'PERMISSION_REQUIRED') throw e;
+  const root = process.env.VIRCA_ROOT || process.cwd();
+  const rules = loadPermissionRules(root);
+  const decision = checkPermission(rules, { tool: 'bash', command: options.command });
+  if (decision.effect === 'deny') {
+    throw new VirError('Permission denied: ' + (decision.reason || 'bash') + ' (' + options.command + ')', { code: 'PERMISSION_DENIED', category: 'authorization', retryable: false });
   }
   if (isPlanMode() && !isReadOnlyCommand(options.command)) {
     throw new VirError('Plan mode: command not allowed (read-only only)', {
@@ -152,7 +147,7 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
     });
   }
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  const risk = classifyCommandRisk(command);
+  const classifiedRisk = classifyCommandRisk(command);\n  const risk = decision.effect === 'ask'\n    ? { risky: true, reasons: [...classifiedRisk.reasons, 'permission approval required'] }\n    : classifiedRisk;
   const timeoutMs = options.timeoutMs ?? 120000;
 
   if (!risk.risky) {
