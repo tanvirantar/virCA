@@ -20,7 +20,10 @@ before(async () => {
 });
 
 after(async () => {
-  if (serverInfo) serverInfo.close();
+  if (serverInfo) {
+    serverInfo.closeAllConnections?.();
+    serverInfo.close();
+  }
 });
 
 describe('web auth', () => {
@@ -104,7 +107,9 @@ describe('web run with fake provider', () => {
     const tr = await fetch(`${b}/api/tasks?token=${t}`);
     const tj: any = await tr.json();
     assert.ok(Array.isArray(tj.tasks));
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -151,7 +156,9 @@ describe('web setup test connection and models', () => {
     const st = await fetch(`${b}/api/state?token=${t}`);
     const sj: any = await st.json();
     assert.equal(sj.apiKey, undefined);
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -186,6 +193,7 @@ describe('web approvals', () => {
     const id2 = cj2.approval.id;
     const dr = await fetch(`${b}/api/deny/${id2}?token=${t}`, { method: 'POST', headers: { 'X-Virca-Token': t } });
     assert.equal(dr.status, 200);
+    info.closeAllConnections?.();
     info.close();
   });
 });
@@ -201,6 +209,7 @@ describe('web auth extra', () => {
     const b = `http://127.0.0.1:${info.port}`;
     const r = await fetch(`${b}/api/settings`);
     assert.equal(r.status, 401);
+    info.closeAllConnections?.();
     info.close();
   });
 });
@@ -242,7 +251,9 @@ describe('web run streaming', () => {
     });
     const text = await r.text();
     assert.match(text, /result/);
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -303,7 +314,10 @@ describe('web multi-provider', () => {
     const list3: any = await (await fetch(`${b}/api/providers?token=${t}`)).json();
     assert.ok(!list3.providers.find((x: any) => x.id === pid1));
 
+    info.closeAllConnections?.();
+
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -342,7 +356,9 @@ describe('web run phone path', () => {
     assert.doesNotMatch(text, /Request req_[A-Za-z0-9]+ failed\./);
     assert.ok(fs.existsSync(path.join(work, 'hello.txt')));
     assert.equal(fs.readFileSync(path.join(work, 'hello.txt'), 'utf8'), 'hello');
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 
@@ -378,7 +394,9 @@ describe('web run phone path', () => {
     const text = await r.text();
     assert.doesNotMatch(text, /Request req_[A-Za-z0-9]+ failed\./);
     assert.match(text, /I could not/);
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -424,7 +442,9 @@ describe('web run messy provider path', () => {
     assert.equal(fs.readFileSync(path.join(ctx.work, 'hello.txt'), 'utf8'), 'hello');
     assert.doesNotMatch(text, /could not/i);
     assert.match(text, /Done|Completed|created/i);
+    ctx.info.closeAllConnections?.();
     ctx.info.close();
+    ctx.fake.closeAllConnections?.();
     ctx.fake.close();
   });
 
@@ -438,7 +458,9 @@ describe('web run messy provider path', () => {
     assert.ok(fs.existsSync(path.join(ctx.work, 'hello.txt')));
     assert.equal(fs.readFileSync(path.join(ctx.work, 'hello.txt'), 'utf8'), 'hello');
     assert.doesNotMatch(text, /could not/i);
+    ctx.info.closeAllConnections?.();
     ctx.info.close();
+    ctx.fake.closeAllConnections?.();
     ctx.fake.close();
   });
 
@@ -448,7 +470,9 @@ describe('web run messy provider path', () => {
     const text = await r.text();
     assert.match(text, /could not create the file/i);
     assert.ok(!fs.existsSync(path.join(ctx.work, '..', 'secret.txt')));
+    ctx.info.closeAllConnections?.();
     ctx.info.close();
+    ctx.fake.closeAllConnections?.();
     ctx.fake.close();
   });
 });
@@ -469,7 +493,7 @@ describe('web direct answer and build routing', () => {
         const j = JSON.parse(payload);
         if (currentEvent === 'step') steps.push(j);
         if (currentEvent === 'result') result = j;
-      } catch {}
+      } catch { /* Ignore malformed SSE event payloads. */ }
     }
     return { steps, result };
   }
@@ -511,7 +535,9 @@ describe('web direct answer and build routing', () => {
     assert.ok(!fs.existsSync(path.join(work, 'hello.txt')));
     const ids = steps.filter((s: any) => s.status === 'done').map((s: any) => s.id);
     assert.deepEqual(ids, ['thinking']);
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 
@@ -557,7 +583,9 @@ describe('web direct answer and build routing', () => {
     assert.ok(ids.includes('ceo'));
     assert.ok(ids.includes('coo'));
     assert.ok(ids.includes('eng'));
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -579,6 +607,7 @@ describe('web sessions persist', () => {
     });
     assert.equal(r.status, 200);
     await fetch(`${b}/api/session/current?token=${t}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Virca-Token': t }, body: JSON.stringify({ id: 's_persist' }) });
+    info.closeAllConnections?.();
     info.close();
     // reopen server with same work dir
     const info2 = await web.createWebServer({ port: 0, dir: work });
@@ -589,6 +618,7 @@ describe('web sessions persist', () => {
     assert.ok(cj.session);
     assert.equal(cj.session.id, 's_persist');
     assert.equal(cj.session.messages.length, 1);
+    info2.closeAllConnections?.();
     info2.close();
   });
 });

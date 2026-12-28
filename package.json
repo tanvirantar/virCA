@@ -13,21 +13,23 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
-    "build": "npm run generate:features && tsc -p packages/core && tsc -p packages/contracts && tsc -p packages/config && tsc -p packages/audit && tsc -p packages/persistence && tsc -p packages/registry && tsc -p packages/policy && tsc -p packages/evidence && tsc -p packages/models-department && tsc -p packages/research-department && tsc -p packages/data-department && tsc -p packages/integration-department && tsc -p packages/creative-department && tsc -p packages/quality-department && tsc -p packages/security-department && tsc -p packages/infrastructure-department && tsc -p packages/experience-department && tsc -p packages/engineering-department && tsc -p packages/providers && tsc -p packages/worker && tsc -p packages/taskstore && tsc -p packages/scheduler && tsc -p packages/dh && tsc -p packages/unit && tsc -p packages/ul && tsc -p packages/team && tsc -p packages/tl && tsc -p packages/org && tsc -p packages/department && tsc -p packages/coo && tsc -p packages/runtime && tsc -p packages/flow && tsc -p packages/cli && tsc && tsc -p tsconfig.ceo.json",
+    "build": "npm run generate:features && tsc -p packages/core && tsc -p packages/contracts && tsc -p packages/config && tsc -p packages/audit && tsc -p packages/persistence && tsc -p packages/registry && tsc -p packages/policy && tsc -p packages/evidence && tsc -p packages/models-department && tsc -p packages/research-department && tsc -p packages/data-department && tsc -p packages/integration-department && tsc -p packages/creative-department && tsc -p packages/quality-department && tsc -p packages/security-department && tsc -p packages/infrastructure-department && tsc -p packages/experience-department && tsc -p packages/engineering-department && tsc -p packages/providers && tsc -p packages/worker && tsc -p packages/taskstore && tsc -p packages/scheduler && tsc -p packages/dh && tsc -p packages/unit && tsc -p packages/ul && tsc -p packages/team && tsc -p packages/tl && tsc -p packages/org && tsc -p packages/department && tsc -p packages/coo && tsc -p packages/runtime && tsc -p packages/flow && tsc -p packages/oauth && tsc -p packages/cli && tsc && tsc -p tsconfig.ceo.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "generate:features": "node scripts/generate-features.mjs",
     "pretest": "npm run build",
-    "test": "node --test 'dist/**/*.test.js'",
+    "test": "npm run test:standard",
     "test:coverage": "node --test --experimental-test-coverage 'dist/**/*.test.js'",
     "debug": "node --inspect",
     "profile:cpu": "node --cpu-prof",
     "profile:heap": "node --heap-prof",
     "release": "node scripts/release.mjs",
     "smoke:install": "node scripts/smoke-install.mjs",
-    "generate:features": "node scripts/generate-features.mjs"
+    "test:standard": "node --test --test-concurrency=4 'dist/packages/**/*.test.js' 'dist/tests/CEO/**/*.test.js' 'dist/test/environment.test.js' 'dist/test/security.test.js'",
+    "test:full": "node --test 'dist/**/*.test.js'"
   },
   "dependencies": {
     "pino": "^10.4.0"

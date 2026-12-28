@@ -66,7 +66,9 @@ describe('tui sync with web server', () => {
     const mr2 = await fetch(`${b}/api/messages?token=${t}`);
     const mj2: any = await mr2.json();
     assert.ok(Array.isArray(mj2.messages));
+    info.closeAllConnections?.();
     info.close();
+    fake.closeAllConnections?.();
     fake.close();
   });
 });
@@ -90,6 +92,7 @@ describe('tui approvals sync', () => {
     const ar = await fetch(`${b}/api/approvals?token=${t}`);
     const aj: any = await ar.json();
     assert.ok((aj.approvals || []).length > 0);
+    info.closeAllConnections?.();
     info.close();
   });
 });
@@ -106,6 +109,7 @@ describe('tui no second server', () => {
     const conn = await tui.discoverOrStart(work);
     assert.equal(conn.started, false);
     assert.equal(conn.token, info.token);
+    info.closeAllConnections?.();
     info.close();
   });
 });

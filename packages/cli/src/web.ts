@@ -161,7 +161,7 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   return [...new Set(ids)];
 }
 
-export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;runtime:any}> {
+export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;closeAllConnections:()=>void;runtime:any}> {
   const token = crypto.randomBytes(16).toString('hex');
   const dir = path.resolve(opts.dir ?? process.cwd());
   let port = opts.port ?? 3210;
@@ -982,8 +982,22 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
         const prov = await createProviderInstance(p);
-        try { await prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'c' }); json(res, 200, { ok: true }); }
-        catch (e: any) { json(res, 200, { ok: false, error: e?.message ?? String(e) }); }
+        const timeoutMs = Math.max(1, Number(process.env.VIRCA_PROVIDER_TEST_TIMEOUT_MS) || 30_000);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'c' }),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error(`Provider test timed out after ${timeoutMs}ms`)), timeoutMs);
+              timeout.unref?.();
+            }),
+          ]);
+          json(res, 200, { ok: true });
+        } catch (e: any) {
+          json(res, 200, { ok: false, error: e?.message ?? String(e) });
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
         return;
       }
       if (pathname === '/api/health' && req.method === 'GET') {
@@ -1976,7 +1990,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
   try { fs.writeFileSync(regPath, JSON.stringify({ dir, port, token, pid: process.pid }, null, 2)); } catch {}
   const close = () => { try { fs.unlinkSync(regPath); } catch {} ; server.close(); };
-  return { server, token, port, close, runtime };
+  const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
+  return { server, token, port, close, closeAllConnections, runtime };
 }
 
 const HTML = `<!doctype html>

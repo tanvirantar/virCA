@@ -131,7 +131,7 @@ export function validateCredentialRef(ref: CredentialRef): boolean {
 
 export function containsRawSecret(value: string): boolean {
   // heuristic: long token-like strings
-  return /sk-[a-zA-Z0-9]{20,}/.test(value) || /AIza[0-9A-Za-z-_]{30,}/.test(value);
+  return /sk-[a-zA-Z0-9_-]{10,}/.test(value) || /AIza[0-9A-Za-z-_]{30,}/.test(value);
 }
 
 export function checkTrustBoundary(providerId: string, trustedProviders: readonly string[]): boolean {
