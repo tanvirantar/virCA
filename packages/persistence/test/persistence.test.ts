@@ -125,8 +125,8 @@ describe('@virca/persistence - RecordStore', () => {
     const root = mkdtempSync(join(tmpdir(), 'virca-persist-failure-'));
     const blocker = join(root, 'not-a-directory');
     try {
-      writeFileSync(blocker, 'file blocks directory creation', 'utf8');
       const store = createFileStore({ dir: blocker });
+      writeFileSync(blocker, 'file blocks directory creation', 'utf8');
       assert.throws(() => store.put('items', 'a', { n: 1 }), (err: unknown) => {
         assert(err instanceof VirError);
         assert.equal((err as VirError).code, 'STORE_WRITE_FAILED');
@@ -135,6 +135,20 @@ describe('@virca/persistence - RecordStore', () => {
       });
       assert.equal(store.get('items', 'a'), undefined);
       assert.equal(store.list('items').length, 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed when the configured store directory cannot be read', () => {
+    const root = mkdtempSync(join(tmpdir(), 'virca-store-read-'));
+    const blocker = join(root, 'not-a-directory');
+    try {
+      writeFileSync(blocker, 'not a directory', 'utf8');
+      assert.throws(
+        () => createFileStore({ dir: blocker }),
+        (err: unknown) => err instanceof VirError && err.code === 'STORE_READ_FAILED',
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
