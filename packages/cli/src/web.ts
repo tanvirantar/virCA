@@ -5,6 +5,7 @@ import { UI_COLORS, UI_BORDERS } from '@virca/experience-department';
 import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
+import { configPath, readConfig } from './io.js';
 
 const VERSION = '0.3.6';
 
@@ -343,6 +344,28 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     }
 
     try {
+      // agent execution settings
+      if (pathname === '/api/settings/agent' && req.method === 'GET') {
+        const config = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
+        json(res, 200, { maxToolCalls: config.agent?.maxToolCalls ?? 40 });
+        return;
+      }
+      if (pathname === '/api/settings/agent' && req.method === 'POST') {
+        const body = await readBody(req);
+        const maxToolCalls = body?.maxToolCalls;
+        if (typeof maxToolCalls !== 'number' || !Number.isInteger(maxToolCalls) || maxToolCalls < 0) {
+          json(res, 400, { error: 'maxToolCalls must be a non-negative integer' });
+          return;
+        }
+        const configModule = await import('@virca/config');
+        const current = readConfig(dir) ?? configModule.DEFAULT_CONFIG;
+        const validated = configModule.loadConfig({ file: { ...current, agent: { maxToolCalls } } });
+        const target = configPath(dir);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, JSON.stringify(validated, null, 2) + '\n', 'utf8');
+        json(res, 200, { ok: true, maxToolCalls: validated.agent.maxToolCalls });
+        return;
+      }
       // state
       if (pathname === '/api/state' && req.method === 'GET') {
         const auth = loadAuth();
@@ -1522,6 +1545,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               messages: priorMsgs,
               maxSteps: 20,
               timeoutMs: REQUEST_TIMEOUT_MS,
+              maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
               signal: abortController.signal,
               disabledSkills: loadAuth()?.disabledSkills ?? [],
               planMode: mode === 'plan',
@@ -2448,6 +2472,19 @@ h2,h3,h4{margin:8px 0;}
           <button onclick="themeToggle()">Toggle theme</button>
         </div>
         <div class="card">
+          <h4>Agent execution</h4>
+          <label for="agentToolLimitMode">Tool execution limit</label>
+          <select id="agentToolLimitMode" onchange="toggleAgentToolCustom()">
+            <option value="default">Default — 40 tools</option>
+            <option value="custom">Custom limit</option>
+            <option value="unlimited">Unlimited</option>
+          </select>
+          <input id="agentToolLimitCustom" type="number" min="1" step="1" inputmode="numeric" placeholder="Enter a positive number" style="display:none;margin-top:8px;">
+          <div class="empty">Unlimited removes only the tool-count cap. Timeout, permission approval and cancellation protections remain active.</div>
+          <button onclick="saveAgentToolLimit()">Save tool limit</button>
+          <div id="agentToolLimitStatus" class="empty" aria-live="polite"></div>
+        </div>
+        <div class="card">
           <h4>Chat</h4>
           <label><input type="checkbox" id="advancedToggle" onchange="toggleAdvanced()"> Advanced mode</label>
           <div class="empty">Shows department steps, raw progress and token counts.</div>
@@ -2659,6 +2696,7 @@ function showScreen(name){
   const comp=document.getElementById('composer'); if(comp) comp.style.display = (name==='chat') ? '' : 'none';
   const cp=document.getElementById('cmdPicker'); if(cp) cp.style.display = (name==='chat') ? cp.style.display : 'none';
   if(name==='sessions') renderSessions();
+  if(name==='settings') loadAgentToolLimit();
 }
 const VIRCA_THEMES=['light','dark','sepia','ocean'];
 function themeToggle(){
@@ -2673,6 +2711,26 @@ function applyTheme(t){
   if(!VIRCA_THEMES.includes(t)) t='light';
   localStorage.setItem('virca-theme',t);
   document.body.dataset.theme=t;
+}
+function toggleAgentToolCustom(){ const mode=document.getElementById('agentToolLimitMode')?.value; const field=document.getElementById('agentToolLimitCustom'); if(field) field.style.display=mode==='custom'?'block':'none'; }
+async function loadAgentToolLimit(){
+  const r=await api('/api/settings/agent?token='+TOKEN);
+  if(r.error){ const s=document.getElementById('agentToolLimitStatus'); if(s) s.textContent='Could not load settings: '+r.error; return; }
+  const value=Number(r.maxToolCalls ?? 40);
+  const mode=value===0?'unlimited':value===40?'default':'custom';
+  const select=document.getElementById('agentToolLimitMode'); if(select) select.value=mode;
+  const field=document.getElementById('agentToolLimitCustom'); if(field) field.value=mode==='custom'?String(value):'';
+  toggleAgentToolCustom();
+  const status=document.getElementById('agentToolLimitStatus'); if(status) status.textContent='Current limit: '+(value===0?'Unlimited':value+' tools per run');
+}
+async function saveAgentToolLimit(){
+  const mode=document.getElementById('agentToolLimitMode')?.value||'default';
+  const raw=document.getElementById('agentToolLimitCustom')?.value;
+  const value=mode==='unlimited'?0:mode==='custom'?Number(raw):40;
+  const status=document.getElementById('agentToolLimitStatus');
+  if(!Number.isInteger(value)||value<0||(mode==='custom'&&value===0)){ if(status) status.textContent='Enter a whole number greater than zero for a custom limit.'; return; }
+  const r=await api('/api/settings/agent?token='+TOKEN,{method:'POST',body:JSON.stringify({maxToolCalls:value})});
+  if(status) status.textContent=r.error?'Save failed: '+r.error:'Saved. New limit: '+(value===0?'Unlimited':value+' tools per run');
 }
 function toggleSection(name){ const el=document.getElementById('section-'+name); if(!el) return; const open = el.style.display==='none'; document.querySelectorAll('.drawer .section').forEach(s=>{ s.style.display='none'; }); if(open) el.style.display='block'; }
 function openDrawer(){ document.getElementById('drawer').classList.add('open'); document.getElementById('backdrop').classList.add('open'); }
