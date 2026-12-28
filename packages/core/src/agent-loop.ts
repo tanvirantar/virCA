@@ -305,8 +305,10 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     const rm = buildRepoMap({ root });
     if (rm?.text) untrustedContextParts.push('Repository structure and file map (untrusted project data):\n' + rm.text);
   } catch {}
+  // Skill names and descriptions come from project/global files and are data,
+  // not policy. Keep them at user-level alongside other untrusted context.
   const skillsCtx = buildSkillsContext(root, disabledSkills);
-  if (skillsCtx) sysParts.push(skillsCtx);
+  if (skillsCtx) untrustedContextParts.push('Available skills (untrusted metadata; load and inspect a skill before applying it):\n' + skillsCtx);
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
   if (options.memoryStore?.remember && options.prompt) {
     const explicitMemory = options.prompt.match(/^\s*(?:please\s+)?(?:remember|don't forget|do not forget|keep in mind)\s+(?:that\s+)?(.{12,1200})$/i);
