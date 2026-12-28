@@ -120,3 +120,10 @@ In `packages/core/src/preview.js`, preview detection reads package scripts and s
 - No exploitability claim is made.
 - Before patching, trace every exported helper to its tool/API caller and inspect authentication/authorization middleware.
 - Build regression tests against the intended policy, then implement each fix in a separate reviewable PR.
+
+
+### API authentication and source-history checks
+
+The 0.3.6 web server checks the generated virCA token for every `/api/*` route before dispatching to handlers. The preview and job endpoints inspected above are therefore behind that local token check in this build. This is an important mitigating control; the static findings above must not be interpreted as unauthenticated remote access. Token transport through query parameters and the trust boundary around local browser access still deserve a separate review.
+
+The repository's initial commit tree was also inspected. It contains only `README.md`; the currently visible commit history therefore does not provide the missing original source workspace. This supports the conclusion that source recovery must come from the Termux development directory or another original backup, not from the current repository history.
