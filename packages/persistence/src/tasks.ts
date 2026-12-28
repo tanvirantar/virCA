@@ -198,6 +198,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         ...current,
         status: input.status,
         attempts: current.attempts + (input.status === 'running' ? 1 : 0),
+        ...(input.status === 'queued' ? { finishedAt: undefined } : {}),
         ...(input.status === 'running' ? { startedAt: timestamp, finishedAt: undefined, error: undefined } : {}),
         ...(input.status === 'completed' ? { result: structuredClone(input.result), finishedAt: timestamp, error: undefined } : {}),
         ...(input.status === 'failed' ? { error: structuredClone(input.error), finishedAt: timestamp } : {}),
