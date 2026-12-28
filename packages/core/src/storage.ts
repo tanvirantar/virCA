@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { safeWriteFile } from './safe-file.js';
+import { resolveConfinedPath, resolveProjectRoot, safeWriteFile, safeEditFile, safeDeleteFile, safeMkdir } from './safe-file.js';
 
 export interface StorageToolsOptions { root?: string; }
 
@@ -11,13 +11,19 @@ export function storageRoot(opts?: StorageToolsOptions | string): string {
 }
 
 function resolve(root: string, p: string): string {
-  if (!p || p === '.' || p === './') return root;
-  if (path.isAbsolute(p)) return p;
-  return path.resolve(root, p);
+  if (!p || p === '.' || p === './') {
+    throw new Error('A file path is required; project root is only valid for directory listing/search');
+  }
+  return resolveConfinedPath(root, p);
+}
+
+function resolveDirectory(root: string, p: string): string {
+  if (!p || p === '.' || p === './') return resolveProjectRoot(root);
+  return resolveConfinedPath(root, p);
 }
 
 export function storageLs(root: string, dir: string = '.'): { name: string; type: string; path: string }[] {
-  const base = resolve(root, dir);
+  const base = resolveDirectory(root, dir);
   const entries = fs.readdirSync(base, { withFileTypes: true });
   return entries.map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file', path: path.join(dir === '.' ? '' : dir, e.name) }));
 }
@@ -43,7 +49,7 @@ export function storageEdit(root: string, filePath: string, oldText: string, new
   const target = resolve(root, filePath);
   const current = fs.readFileSync(target, 'utf8');
   if (!current.includes(oldText)) return false;
-  fs.writeFileSync(target, current.replace(oldText, newText), 'utf8');
+  safeEditFile(root, filePath, current.replace(oldText, newText), { encoding: 'utf8', allowOverwrite: true, force: true, approved: true });
   return true;
 }
 
@@ -51,9 +57,7 @@ export const editFileStorage = storageEdit;
 export const editStorage = storageEdit;
 
 export function storageMkdir(root: string, dirPath: string): string {
-  const target = resolve(root, dirPath);
-  fs.mkdirSync(target, { recursive: true });
-  return target;
+  return safeMkdir(root, dirPath, { recursive: true });
 }
 
 export const mkdirStorage = storageMkdir;
@@ -61,9 +65,7 @@ export const createDir = storageMkdir;
 
 export function storageRemove(root: string, targetPath: string, recursive: boolean = true): void {
   const target = resolve(root, targetPath);
-  const st = fs.statSync(target);
-  if (st.isDirectory()) fs.rmSync(target, { recursive, force: true });
-  else fs.unlinkSync(target);
+  safeDeleteFile(root, targetPath, { recursive, force: false });
 }
 
 export const rmStorage = storageRemove;
@@ -99,7 +101,7 @@ export const copyStorage = storageCopy;
 export const copy = storageCopy;
 
 export function storageGrep(root: string, pattern: string, dir: string = '.'): { file: string; line: number; text: string }[] {
-  const base = resolve(root, dir);
+  const base = resolveDirectory(root, dir);
   const results: { file: string; line: number; text: string }[] = [];
   const regex = new RegExp(pattern);
   function walk(d: string) {
@@ -123,7 +125,7 @@ export function storageGrep(root: string, pattern: string, dir: string = '.'): {
 export const grepStorage = storageGrep;
 
 export function storageFind(root: string, namePattern: string, dir: string = '.'): string[] {
-  const base = resolve(root, dir);
+  const base = resolveDirectory(root, dir);
   const regex = new RegExp(namePattern);
   const results: string[] = [];
   function walk(d: string) {
@@ -141,7 +143,7 @@ export const findStorage = storageFind;
 export const find = storageFind;
 
 export function storageBash(command: string, cwd?: string, timeoutMs: number = 30000): { stdout: string; stderr: string; status: number } {
-  const r = spawnSync(command, { shell: true, cwd: cwd ? path.resolve(cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync(command, { shell: true, cwd: cwd ? resolveDirectory(process.cwd(), cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
   return { stdout: r.stdout || '', stderr: r.stderr || '', status: r.status ?? (r.error ? 1 : 0) };
 }
 
