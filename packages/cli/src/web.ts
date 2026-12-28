@@ -345,6 +345,43 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     return durableWebSessionStore;
   }
 
+  // Reconcile UI-visible turns (including Web-layer error replies) with the
+  // durable agent transcript. Agent-loop messages already present are counted
+  // so repeated identical prompts/replies are not accidentally collapsed.
+  async function syncVisibleMessagesToDurableSession() {
+    if (!activeSessionId) return;
+    const store = await ensureDurableWebSession(false);
+    let session = store.get(activeSessionId);
+    if (!session || session.status === 'completed') return;
+    const key = (role: string, content: string) => role + '\\u0000' + content;
+    const counts = new Map<string, number>();
+    for (const message of session.messages) {
+      const k = key(message.role, message.content);
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    for (const message of messages) {
+      const role = String(message?.role ?? 'user');
+      const content = String(message?.text ?? message?.content ?? '');
+      if (!content.trim()) continue;
+      const k = key(role, content);
+      const count = counts.get(k) ?? 0;
+      if (count > 0) {
+        counts.set(k, count - 1);
+        continue;
+      }
+      session = store.append(activeSessionId, {
+        role,
+        content,
+        metadata: {
+          ...(message?.id ? { legacyMessageId: String(message.id) } : {}),
+          ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
+          ...(message?.source ? { source: String(message.source) } : {}),
+        },
+        expectedRevision: session.revision,
+      });
+    }
+  }
+
   // Log ring buffer (last 500 lines)
   const MAX_LOG = 500;
   const logRing: any[] = [];
@@ -1844,6 +1881,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           sse(res, 'error', { message: friendly, details: 'logs' });
           try { persistActiveSession(); } catch {}
         } finally {
+          try { await syncVisibleMessagesToDurableSession(); }
+          catch (error: any) { pushLog('error', 'durable session transcript sync failed: ' + String(error?.message ?? error)); }
           try { persistActiveSession(); } catch {}
           try { process.chdir(prevCwd); } catch {}
         }
