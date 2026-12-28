@@ -90,6 +90,22 @@ describe('conversation quality routing', () => {
     assert.match(summary, /Earlier user requests \(historical context/);
   });
 
+  it('records explicit assistant decisions without promoting casual tool suggestions', () => {
+    const history = [
+      { role: 'user', content: 'How should I inspect the project?' },
+      { role: 'assistant', content: 'You can use the repository map to inspect dependencies.' },
+      { role: 'user', content: 'What about the implementation strategy?' },
+      { role: 'assistant', content: 'Decision: we will use a staged migration with compatibility checks.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Additional discussion ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /staged migration with compatibility checks/);
+    assert.doesNotMatch(summary, /You can use the repository map/);
+  });
+
   it('retains unfinished-work signals in the compacted conversation summary', () => {
     const history = [
       { role: 'user', content: 'Implement the session recovery flow.' },
