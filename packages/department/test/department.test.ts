@@ -291,8 +291,10 @@ describe('@virca/department - runtime', () => {
       metadata: { contractVersion: '1.0.0', createdAt: new Date().toISOString(), correlationId: createCanonicalId('cor') },
     });
 
-    const first = await runtime.execute(makeAssignment(), 'process');
-    const second = await runtime.execute(makeAssignment(), 'process');
+    const [first, second] = await Promise.all([
+      runtime.execute(makeAssignment(), 'process'),
+      runtime.execute(makeAssignment(), 'process'),
+    ]);
     const firstUnit = (first.departmentReport as any).dhReport.unitReports[0].unitId;
     const secondUnit = (second.departmentReport as any).dhReport.unitReports[0].unitId;
     assert.notEqual(firstUnit, secondUnit);
