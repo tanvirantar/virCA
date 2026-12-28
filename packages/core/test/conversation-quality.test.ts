@@ -87,4 +87,29 @@ describe('conversation quality routing', () => {
     assert.equal(history.length, originalLength);
   });
 
+  it('routes Bangla and Banglish follow-ups to the model unchanged', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-conversation-bangla-'));
+    const prompts = ['আগের সিদ্ধান্তটা কেন নিলে?', 'eta ager kajer sathe continue koro'];
+    const received: string[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        const userTurn = request.messages.findLast((message: any) => message.role === 'user');
+        received.push(String(userTurn?.content ?? ''));
+        return { modelId: request.modelId, text: 'বুঝেছি, আগের প্রসঙ্গ ধরে এগোচ্ছি।' };
+      },
+    };
+
+    for (const prompt of prompts) {
+      await runAgentLoop({
+        provider,
+        root,
+        prompt,
+        maxSteps: 1,
+        timeoutMs: 5000,
+      });
+    }
+
+    assert.deepEqual(received, prompts);
+  });
+
 });
