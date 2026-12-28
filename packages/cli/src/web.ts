@@ -305,7 +305,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     let session = durableWebSessionStore.get(activeSessionId);
     // A completed session is immutable. Start a fresh conversation instead of
     // trying to append to it or silently reopening its history.
-    if (session?.status === 'completed') {
+    if (session?.status === 'completed' && initializeActive) {
       activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
       activeSessionCreated = Date.now();
       messages.splice(0, messages.length);
