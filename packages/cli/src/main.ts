@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { createRuntime } from '@virca/runtime';
@@ -14,6 +15,14 @@ const VERSION = '0.3.6';
 
 function usage(): string {
   return 'Usage: virCA <init|run|status|doctor|approvals|approve|deny|verify|rollback|inspect|map|undo|redo|auto-commit|commands|mcp|preview|screenshot|asset|job|resume|git|install|providers|version|help> [args]';
+}
+
+async function createAgentSessionStore(dir: string, config: any) {
+  const persistence: any = await import('@virca/persistence');
+  const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
+  fs.mkdirSync(storeDir, { recursive: true });
+  const store = persistence.createFileStore({ dir: storeDir });
+  return persistence.createSessionStore({ store });
 }
 
 function failUsage(msg: string): never {
@@ -205,7 +214,11 @@ async function cmdRun(argv: string[]) {
     const rl = rlMod.createInterface({ input: process.stdin, crlfDelay: Infinity });
     const emit = (obj: any) => process.stdout.write(JSON.stringify(obj) + '\n');
     const receivePermissionResponse = attachRpcPermissionBridge(coreMod, emit);
-    emit({ type: 'session_start', ts: Date.now() });
+    const sessionStore = await createAgentSessionStore(dir, config);
+    const sessionId = typeof flags.session === 'string' && flags.session.trim()
+      ? flags.session.trim()
+      : `session_${randomUUID()}`;
+    emit({ type: 'session_start', sessionId, ts: Date.now() });
     let cancelController: AbortController | null = null;
     rl.on('line', async (line: string) => {
       let msg: any = null;
@@ -235,6 +248,8 @@ async function cmdRun(argv: string[]) {
           maxSteps: 20,
           timeoutMs: 120000,
           maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
+          sessionStore,
+          sessionId,
           planMode: !!flags.plan,
           disabledSkills: [],
           signal: cancelController.signal,
@@ -255,6 +270,10 @@ async function cmdRun(argv: string[]) {
   }
   const runStart = Date.now();
   const coreMod = await import('@virca/core');
+  const sessionStore = await createAgentSessionStore(dir, config);
+  const sessionId = typeof flags.session === 'string' && flags.session.trim()
+    ? flags.session.trim()
+    : `session_${randomUUID()}`;
   // Non-interactive CLI runs have no human approval channel; ask decisions fail closed.
   coreMod.setPermissionNotifier(null);
   let res: any;
@@ -271,6 +290,8 @@ async function cmdRun(argv: string[]) {
       maxSteps: 20,
       timeoutMs: 120000,
       maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
+      sessionStore,
+      sessionId,
       planMode: !!flags.plan,
       disabledSkills: [],
       onToolCall: (name: string, args: any) => { if (jsonMode) process.stdout.write(JSON.stringify({ type: 'tool_call', name, arguments: args, ts: Date.now() }) + '\n'); },
@@ -305,6 +326,7 @@ async function cmdRun(argv: string[]) {
       ok,
       status: res.status,
       requestId: res.requestId,
+      sessionId,
       finalText: String(res.summary ?? ''),
       filesChanged: changedFiles,
       toolCalls: (((globalThis as any).__agentResult?.toolCalls) ?? []).map((t: any) => ({ name: t.name, status: t.result && t.result.error ? 'error' : 'ok' })),
@@ -321,6 +343,7 @@ async function cmdRun(argv: string[]) {
       status: res.status,
       requestId: res.requestId,
       correlationId: res.requestId,
+      sessionId,
       taskIds: [],
       finalText: String(res.summary ?? ''),
       filesChanged: changedFiles,
