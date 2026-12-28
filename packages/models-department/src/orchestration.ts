@@ -1,4 +1,5 @@
 import { VirError, runAgentLoop } from '@virca/core';
+import type { AgentTool } from '@virca/core';
 import type { ModelRegistry } from './registry.js';
 import type { ModelRecord } from './types.js';
 import type { RecordEvidenceInput } from '@virca/evidence';
@@ -584,6 +585,7 @@ export interface AgentLoopDurableWorkerOptions {
   readonly registry: ModelRegistry;
   readonly root?: string;
   readonly systemPrompt?: string;
+  readonly tools?: readonly AgentTool[];
   readonly maxToolCalls?: number;
   readonly timeoutMs?: number;
   readonly roleAssignments?: Readonly<Record<string, RoleAssignment>>;
@@ -638,6 +640,7 @@ export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOpti
       provider: options.provider, modelId, prompt, signal,
       ...(options.root !== undefined ? { root: options.root } : {}),
       ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.tools !== undefined ? { tools: [...options.tools] } : {}),
       ...(options.maxToolCalls !== undefined ? { maxToolCalls: options.maxToolCalls } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     });
