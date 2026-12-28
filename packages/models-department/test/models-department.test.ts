@@ -570,6 +570,68 @@ describe('@virca/models-department', () => {
     assert.equal(result.completed.length, 2);
   });
 
+  it('integrates candidate reconciliation, tied synthesis and mandatory independent verification', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-pipeline', subtasks: [{ id: 'resolve', title: 'Resolve competing findings' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    let synthesized = false;
+    let verifiedOutput: any;
+    const result = await runDurableOrchestration(durable, created.parent.id, async () => {
+      throw new Error('single-worker path must not be used when candidateWorker is configured');
+    }, {
+      candidateWorker: async ({ task }) => ({
+        candidates: [
+          { modelId: 'candidate-a', output: { answer: 'A' }, verification: 'passed', confidence: 0.9 },
+          { modelId: 'candidate-b', output: { answer: 'B' }, verification: 'passed', confidence: 0.9 },
+        ],
+        evidenceRefs: ['candidate-evidence'],
+      }),
+      synthesizer: async ({ subtaskId, candidates }) => {
+        synthesized = true;
+        assert.equal(subtaskId, 'resolve');
+        assert.equal(candidates.length, 2);
+        return {
+          subtaskId, modelId: 'independent-synthesizer',
+          output: { answer: 'combined' }, sourceModelIds: ['candidate-a', 'candidate-b'],
+          confidence: 0.88, verification: 'inconclusive', evidenceRefs: ['synthesis-evidence'],
+        };
+      },
+      requireVerification: true,
+      verifier: async ({ handoff }) => {
+        verifiedOutput = handoff.output;
+        return { status: 'passed', verifierId: 'independent-verifier', summary: 'Synthesized output independently verified' };
+      },
+    });
+    assert.equal(synthesized, true);
+    assert.equal(result.reason, 'completed');
+    assert.equal(result.parent.status, 'completed');
+    assert.deepEqual((result.completed[0]!.result as any).evidenceRefs, ['candidate-evidence', 'synthesis-evidence']);
+    assert.deepEqual(verifiedOutput.synthesis.sourceModelIds, ['candidate-a', 'candidate-b']);
+    assert.equal((result.completed[0]!.result as any).verification.verifierId, 'independent-verifier');
+  });
+
+  it('does not synthesize when reconciliation has a unique top candidate', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-no-tie', subtasks: [{ id: 'select' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    let synthesized = false;
+    const result = await runDurableOrchestration(durable, created.parent.id, async () => {
+      throw new Error('single-worker path must not be used');
+    }, {
+      candidateWorker: async () => ({ candidates: [
+        { modelId: 'candidate-a', output: 'best', verification: 'passed', confidence: 0.95 },
+        { modelId: 'candidate-b', output: 'other', verification: 'passed', confidence: 0.7 },
+      ] }),
+      synthesizer: async () => { synthesized = true; throw new Error('must not synthesize'); },
+      verifier: async () => ({ status: 'passed', verifierId: 'reviewer', summary: 'Selected candidate verified' }),
+    });
+    assert.equal(synthesized, false);
+    assert.equal(result.reason, 'completed');
+    assert.equal((result.completed[0]!.result as any).output.modelId, 'candidate-a');
+  });
+
   it('records worker failure and cancels undispatched dependents without retrying', async () => {
     const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
