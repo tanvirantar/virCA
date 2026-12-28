@@ -377,6 +377,21 @@ describe('@virca/persistence - Tasks', () => {
     assert.equal(started.attempts, 2);
   });
 
+
+  it('requires explicit authorization to retry failed tasks and records the review', () => {
+    const store = createTaskStore({ store: createMemoryStore(), now: () => 250 });
+    const task = store.create({ id: 'reviewed-failure', title: 'Retry only after review' });
+    store.transition(task.id, { status: 'running' });
+    const failed = store.transition(task.id, { status: 'failed', error: { message: 'temporary worker failure', retryable: true } });
+    assert.throws(() => store.transition(task.id, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
+    assert.throws(() => store.authorizeRetry(task.id, failed.revision - 1),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_CONFLICT');
+    const queued = store.authorizeRetry(task.id, failed.revision);
+    assert.equal(queued.status, 'queued');
+    assert.equal(queued.events.at(-1)?.reason, 'retry explicitly authorized after failure review');
+  });
+
   it('does not silently authorize a retry when the attempt limit is exhausted', () => {
     const store = createTaskStore({ store: createMemoryStore(), now: () => 200 });
     const task = store.create({ id: 'exhausted-task', title: 'Exhausted', maxAttempts: 1 });
