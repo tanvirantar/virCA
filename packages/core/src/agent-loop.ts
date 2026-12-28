@@ -1,4 +1,5 @@
 import { generateId } from './id.js';
+import { manageContext } from './context.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
 import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
@@ -83,6 +84,10 @@ export interface RunAgentLoopOptions {
   memoryStore?: AgentMemoryRecall;
   memoryScopeId?: string;
   memoryLimit?: number;
+  /** Approximate model-context budget in tokens; defaults to 8000. */
+  contextBudgetTokens?: number;
+  /** Number of recent non-system messages to retain before compaction. */
+  contextKeepLast?: number;
 }
 
 export interface RunAgentLoopResult {
@@ -388,7 +393,12 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
     let resp: any;
     try {
-      resp = await provider.invoke({ modelId, prompt: '', messages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
+      const requestMessages = manageContext(messages, {
+        budgetTokens: options.contextBudgetTokens ?? 8000,
+        keepLast: options.contextKeepLast ?? 10,
+        maxToolOutputChars: 4000,
+      });
+      resp = await provider.invoke({ modelId, prompt: '', messages: requestMessages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
     } catch (e: any) {
       if (timedOut) { reason = 'timeout'; break; }
       if (signal.aborted || e?.name === 'AbortError') { cancelled = true; reason = 'cancelled'; break; }
