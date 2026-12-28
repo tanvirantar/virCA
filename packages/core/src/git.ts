@@ -35,8 +35,8 @@ function runGit(root: string, command: string, options: any = {}): GitResult {
 
 export function isGitRepo(root: unknown): boolean {
   const safeRoot = resolveProjectRoot(root);
-  const r = runShellCommand({ command: 'git rev-parse --is-inside-work-tree', cwd: safeRoot, root: safeRoot, timeoutMs: 30000 });
-  return r.exitCode === 0 && r.stdout.trim() === 'true';
+  const r = runGit(safeRoot, 'git status --porcelain=v1 -b');
+  return r.exitCode === 0;
 }
 
 export function gitStatus(root: unknown, options: any = {}): GitResult & { branch?: string; clean?: boolean } {
