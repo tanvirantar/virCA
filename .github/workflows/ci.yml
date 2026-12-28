@@ -39,15 +39,15 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
-      # Lint newly added TypeScript files; existing legacy files have tracked lint debt.
-      - name: Lint newly added TypeScript files
+      # Lint added or modified TypeScript files; untouched legacy files remain outside this PR's lint scope.
+      - name: Lint changed TypeScript files
         shell: bash
         run: |
-          mapfile -t files < <(git diff --diff-filter=A --name-only "origin/${GITHUB_BASE_REF}...HEAD" -- '*.ts' '*.tsx' '*.mts' '*.cts')
+          mapfile -t files < <(git diff --diff-filter=ACMR --name-only "origin/${GITHUB_BASE_REF}...HEAD" -- '*.ts' '*.tsx' '*.mts' '*.cts')
           if ((${#files[@]})); then
             npx eslint "${files[@]}"
           else
-            echo 'No new TypeScript files added; lint step not applicable.'
+            echo 'No TypeScript files changed; lint step not applicable.'
           fi
 
       - name: Build and test
