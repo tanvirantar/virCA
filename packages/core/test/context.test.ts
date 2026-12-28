@@ -50,4 +50,10 @@ describe('context manager', () => {
     assert.ok(result.some((message) => String(message.content).includes('LATEST REQUEST MUST SURVIVE')));
     assert.ok(result.length <= 8);
   });
+  it('rejects invalid context budgets and retention limits', () => {
+    assert.throws(() => manageContext([{ role: 'user', content: 'hi' }], { budgetTokens: Number.NaN }), /budgetTokens/);
+    assert.throws(() => compactHistory([{ role: 'user', content: 'hi' }], { keepLast: 0 }), /keepLast/);
+    assert.throws(() => trimToolOutputs([{ role: 'tool', content: 'x' }], { maxToolOutputChars: Number.POSITIVE_INFINITY }), /maxToolOutputChars/);
+  });
+
 });
