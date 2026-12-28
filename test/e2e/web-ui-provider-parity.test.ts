@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { execSync } from 'node:child_process';
 
 describe('web ui provider parity (jsdom)', () => {
   let tmp = '';
@@ -27,27 +28,25 @@ describe('web ui provider parity (jsdom)', () => {
     process.env.HOME = tmp;
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'uiparitywork-'));
     try {
-      const { execSync } = require('node:child_process');
       execSync('git init', { cwd: work });
       execSync('git config user.email t@t.com', { cwd: work });
       execSync('git config user.name t', { cwd: work });
       fs.writeFileSync(path.join(work, 'a.txt'), 'hi');
       execSync('git add a.txt && git commit -m init', { cwd: work, shell: true });
-    } catch {}
+    } catch { /* Git metadata setup is best-effort for this UI test. */ }
     const authPath = path.join(tmp, '.virCA', 'auth.json');
     fs.mkdirSync(path.dirname(authPath), { recursive: true });
     fs.writeFileSync(authPath, JSON.stringify({
       providers: [{ id: 'p_fake', name: 'fake', kind: 'fake', preset: 'fake', baseUrl: '', apiKey: '', model: 'm', models: ['m'], disabledModels: [] }],
       activeProviderId: 'p_fake', backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null,
     }));
-    const imp = new Function('p', 'return import(p)');
-    const web = await imp('../../../packages/cli/dist/web.js');
+    const web = await import(path.resolve(process.cwd(), 'packages/cli/dist/web.js'));
     server = await web.createWebServer({ port: 0, dir: work });
     base = `http://127.0.0.1:${server.port}`;
     token = server.token;
     const res = await fetch(`${base}/?token=${token}`);
     const html = await res.text();
-    const jd: any = await new Function('p', 'return import(p)')('jsdom');
+    const jd: any = await import('jsdom');
     dom = new jd.JSDOM(html, {
       url: `${base}/?token=${token}`,
       resources: 'usable',
@@ -58,7 +57,7 @@ describe('web ui provider parity (jsdom)', () => {
         window.__consoleErrors = [];
         window.addEventListener('error', (e: any) => window.__consoleErrors.push(e.message));
         window.addEventListener('unhandledrejection', (e: any) => window.__consoleErrors.push(String(e.reason)));
-        window.EventSource = class { listeners: Record<string, Function[]> = {}; constructor() { setTimeout(() => { (this.listeners['assistant'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ text: 'Done' }) })); (this.listeners['result'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ status: 'completed', tasks: [], artifacts: [], diffs: [], provider: 'fake', model: 'm', comboId: null }) })); }, 50); } addEventListener(ev: string, fn: Function) { (this.listeners[ev] ||= []).push(fn); } close() {} };
+        window.EventSource = class { listeners: Record<string, ((event: any) => void)[]> = {}; constructor() { setTimeout(() => { (this.listeners['assistant'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ text: 'Done' }) })); (this.listeners['result'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ status: 'completed', tasks: [], artifacts: [], diffs: [], provider: 'fake', model: 'm', comboId: null }) })); }, 50); } addEventListener(ev: string, fn: (event: any) => void) { (this.listeners[ev] ||= []).push(fn); } close() {} };
       },
     });
     await new Promise((r) => setTimeout(r, 1000));
@@ -162,7 +161,7 @@ describe('web ui provider parity (jsdom)', () => {
     const btns = Array.from(body.querySelectorAll('button')) as any[];
     for (const b of btns) {
       if (b.disabled) continue;
-      try { b.click(); } catch (e) { assert.fail('button threw: ' + b.textContent); }
+      try { b.click(); } catch { assert.fail('button threw: ' + b.textContent); }
     }
     assert.ok(true);
   });
