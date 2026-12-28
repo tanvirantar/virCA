@@ -56,4 +56,20 @@ describe('context manager', () => {
     assert.throws(() => trimToolOutputs([{ role: 'tool', content: 'x' }], { maxToolOutputChars: Number.POSITIVE_INFINITY }), /maxToolOutputChars/);
   });
 
+  it('preserves the original goal and recent constraints when older turns are summarized', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'Original goal: build a secure desktop application.' },
+      ...Array.from({ length: 18 }, (_, index) => ({ role: 'user', content: 'Constraint update ' + index })),
+      ...Array.from({ length: 4 }, (_, index) => ({ role: 'assistant', content: 'acknowledged ' + index })),
+      { role: 'user', content: 'Latest instruction: keep offline mode.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 3 });
+    const summary = result.find((message) => String(message.content).includes('Earlier conversation summary'));
+    assert.ok(summary);
+    assert.match(summary!.content!, /Original goal: build a secure desktop application/);
+    assert.match(summary!.content!, /Constraint update 17/);
+    assert.doesNotMatch(summary!.content!, /Constraint update 0\n/);
+    assert.ok(result.some((message) => String(message.content).includes('Latest instruction: keep offline mode.')));
+  });
+
 });
