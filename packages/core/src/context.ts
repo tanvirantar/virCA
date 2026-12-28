@@ -59,9 +59,9 @@ function summarizeMessages(messages: ContextMessage[]): string {
   for (const message of messages) {
     const content = messageText(message).trim();
     if (!content) continue;
-    if (/\\b(error|failed|failure|exception|blocked)\\b/i.test(content)) errors.push(content.slice(0, 220));
-    if (/\\b(decided|decision|chose|selected|will use|use)\\b/i.test(content)) decisions.push(content.slice(0, 220));
-    const paths = content.match(/(?:^|[\\s`"'])(?:[A-Za-z0-9_.-]+\\/)+[A-Za-z0-9_.-]+(?:\\.[A-Za-z0-9_.-]+)?/g) ?? [];
+    if (/\b(error|failed|failure|exception|blocked)\b/i.test(content)) errors.push(content.slice(0, 220));
+    if (/\b(decided|decision|chose|selected|will use|use)\b/i.test(content)) decisions.push(content.slice(0, 220));
+    const paths = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
     for (const candidate of paths) files.add(candidate.trim());
     if (message.role === 'user') {
       const line = content.slice(0, 700);
