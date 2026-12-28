@@ -758,4 +758,21 @@ describe('@virca/models-department', () => {
     assert.equal(decideRecovery({ failureKind: 'validation', attempts: 0, alternativesAvailable: false } as any).action, 'replan');
     assert.equal(decideRecovery({ failureKind: 'unknown', attempts: 0, alternativesAvailable: false } as any).action, 'abort');
   });
+
+  it('keeps every equally ranked top candidate for independent synthesis', () => {
+    const result = reconcile({
+      subtaskId: 'three-way-tie',
+      candidates: [
+        { modelId: 'candidate-a', output: 'A', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-b', output: 'B', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-c', output: 'C', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-d', output: 'D', verification: 'passed', confidence: 0.8 },
+      ],
+    });
+    assert.equal(result.synthesisRequired, true);
+    assert.deepEqual(result.synthesisCandidates?.map((candidate) => candidate.modelId), [
+      'candidate-a', 'candidate-b', 'candidate-c',
+    ]);
+  });
+
 });
