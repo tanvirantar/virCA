@@ -102,7 +102,7 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
     selectUL() {
       let best: ChildLoad | undefined;
       for (const child of uls.values()) {
-        if (child.load < child.capacity && (!best || child.load < best.load)) best = child;
+        if (child.status !== 'failed' && child.status !== 'blocked' && child.load < child.capacity && (!best || child.load < best.load)) best = child;
       }
       return best?.id;
     },
@@ -125,11 +125,14 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
     },
     reassignWork(workId, fromULId, toULId) {
       if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
+      if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
       const from = getUL(fromULId);
       const to = getUL(toULId);
       if (fromULId === toULId) fail('source and destination UL must differ', 'UNIT_INVALID_REASSIGNMENT');
+      if (from.load < 1) fail(`UL ${fromULId} has no in-flight work to reassign`, 'UNIT_INVALID_REASSIGNMENT');
+      if (to.status === 'failed' || to.status === 'blocked') fail(`UL ${toULId} is unavailable`, 'UNIT_CHILD_UNAVAILABLE');
       if (to.load >= to.capacity) fail(`UL ${toULId} is at capacity`, 'UNIT_CAPACITY_EXCEEDED');
-      if (from.load > 0) from.load -= 1;
+      from.load -= 1;
       if (from.load === 0) from.status = 'idle';
       to.load += 1;
       to.status = 'in_progress';
