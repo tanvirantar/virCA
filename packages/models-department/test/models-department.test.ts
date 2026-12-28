@@ -793,4 +793,27 @@ describe('@virca/models-department', () => {
     assert.match(result.failed[0]?.error?.message ?? '', /every candidate model/);
   });
 
+
+  it('rejects a synthesizer that matches a non-winning candidate model', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-synthesizer-independence', subtasks: [{ id: 'resolve' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
+      candidateWorker: async () => ({ candidates: [
+        { modelId: 'candidate-a', output: 'A', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-b', output: 'B', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-c', output: 'C', verification: 'passed', confidence: 0.7 },
+      ] }),
+      synthesizer: async ({ subtaskId }) => ({
+        subtaskId, modelId: 'candidate-c', output: 'combined',
+        sourceModelIds: ['candidate-a', 'candidate-b'], confidence: 0.8,
+        verification: 'inconclusive', evidenceRefs: [],
+      }),
+      verifier: async () => ({ status: 'passed', verifierId: 'independent-verifier', summary: 'Verified' }),
+    });
+    assert.equal(result.reason, 'failed');
+    assert.match(result.failed[0]?.error?.message ?? '', /invalid identity, provenance/);
+  });
+
 });
