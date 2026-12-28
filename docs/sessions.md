@@ -53,3 +53,6 @@ Existing Web UI sessions stored under `.virCA/sessions/` remain readable by the 
 The persistence package also exposes `createTaskStore({ store })` for durable agent-task state. Tasks move through explicit `queued`, `running`, `completed`, `failed`, `interrupted`, and `cancelled` states. Each transition records an event, increments a revision, and checks the expected revision when supplied. Running attempts are counted against a configurable per-task maximum; completed tasks require a result and failed tasks require an error.
 
 Tasks can be associated with a parent task and session, and queried by status or relationship. The recoverable view includes queued, running, and interrupted tasks so a runtime can reconcile work after restart. The store records lifecycle state; it does not itself restart a task or replay side effects. A recovery coordinator must inspect the last durable state and decide whether retry is safe.
+
+
+This generic `agent_tasks` store is distinct from the existing `@virca/taskstore` department-execution records: the persistence API tracks cross-interface agent task lifecycle and parent/session relationships, while the department task store retains assignment, capability, progress, verification, and rollback-specific fields.
