@@ -572,6 +572,162 @@ export function completeDurableSubtask(
   });
 }
 
+
+export interface DurableWorkerContext {
+  readonly parentTaskId: string;
+  readonly task: import('@virca/persistence').TaskRecord;
+  readonly signal?: AbortSignal;
+}
+
+export type DurableWorker = (context: DurableWorkerContext) => Promise<HandoffPayload> | HandoffPayload;
+
+export interface RunDurableOrchestrationOptions {
+  readonly signal?: AbortSignal;
+  readonly maxSubtasks?: number;
+}
+
+export interface RunDurableOrchestrationResult {
+  readonly parent: import('@virca/persistence').TaskRecord;
+  readonly completed: readonly import('@virca/persistence').TaskRecord[];
+  readonly failed: readonly import('@virca/persistence').TaskRecord[];
+  readonly interrupted: readonly import('@virca/persistence').TaskRecord[];
+  readonly cancelled: readonly import('@virca/persistence').TaskRecord[];
+  readonly reason: 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'limit';
+}
+
+/**
+ * Execute ready subtasks sequentially through an injected worker. Every claim,
+ * result, and failure is persisted before another task is dispatched.
+ */
+export async function runDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  worker: DurableWorker,
+  options: RunDurableOrchestrationOptions = {},
+): Promise<RunDurableOrchestrationResult> {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim() || typeof worker !== 'function') {
+    fail('task store, parent id and worker callback are required');
+  }
+  const maxSubtasks = options.maxSubtasks ?? 1000;
+  if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
+  let parent = store.get(parentTaskId);
+  if (!parent) fail('orchestration parent not found');
+  if (parent.status === 'queued') parent = startDurableOrchestration(store, parentTaskId);
+  if (parent.status !== 'running') fail('orchestration parent must be queued or running');
+
+  const completed: import('@virca/persistence').TaskRecord[] = [];
+  const failed: import('@virca/persistence').TaskRecord[] = [];
+  const interrupted: import('@virca/persistence').TaskRecord[] = [];
+  const cancelled: import('@virca/persistence').TaskRecord[] = [];
+  let dispatched = 0;
+  let reason: RunDurableOrchestrationResult['reason'] = 'completed';
+
+  while (dispatched < maxSubtasks) {
+    if (options.signal?.aborted) {
+      reason = 'cancelled';
+      break;
+    }
+    const claimed = claimReadyDurableSubtasks(store, parentTaskId, 1);
+    if (claimed.length === 0) break;
+    const task = claimed[0]!;
+    dispatched++;
+    try {
+      const handoff = await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
+      if (options.signal?.aborted) {
+        const latest = store.get(task.id);
+        if (latest?.status === 'running') interrupted.push(store.transition(task.id, {
+          status: 'interrupted', expectedRevision: latest.revision,
+          reason: 'orchestration cancelled after worker returned; result was not accepted',
+        }));
+        reason = 'cancelled';
+        break;
+      }
+      completed.push(completeDurableSubtask(store, parentTaskId, task.id, handoff));
+    } catch (error) {
+      const latest = store.get(task.id);
+      const message = error instanceof Error ? error.message : String(error);
+      if (latest?.status === 'running') {
+        if (options.signal?.aborted) {
+          interrupted.push(store.transition(task.id, {
+            status: 'interrupted', expectedRevision: latest.revision,
+            reason: 'worker interrupted by orchestration cancellation',
+          }));
+          reason = 'cancelled';
+        } else {
+          failed.push(store.transition(task.id, {
+            status: 'failed', expectedRevision: latest.revision,
+            error: { message, retryable: false },
+            reason: 'worker execution or handoff failed',
+          }));
+          reason = 'failed';
+        }
+      } else {
+        reason = options.signal?.aborted ? 'cancelled' : 'failed';
+      }
+      break;
+    }
+  }
+
+  if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) {
+    reason = 'limit';
+  }
+
+  if (reason === 'cancelled') {
+    for (const task of store.children(parentTaskId)) {
+      if (task.status === 'queued') cancelled.push(store.transition(task.id, {
+        status: 'cancelled', expectedRevision: task.revision,
+        reason: 'cancelled before dispatch by orchestration coordinator',
+      }));
+    }
+    parent = store.get(parentTaskId)!;
+    if (parent.status === 'running') parent = store.transition(parentTaskId, {
+      status: 'interrupted', expectedRevision: parent.revision,
+      reason: 'orchestration cancelled; review interrupted worker outcomes before resuming',
+    });
+  } else if (reason === 'failed') {
+    for (const task of store.children(parentTaskId)) {
+      if (task.status === 'queued') cancelled.push(store.transition(task.id, {
+        status: 'cancelled', expectedRevision: task.revision,
+        reason: 'cancelled after another worker failed',
+      }));
+    }
+    parent = store.get(parentTaskId)!;
+    if (parent.status === 'running') parent = store.transition(parentTaskId, {
+      status: 'failed', expectedRevision: parent.revision,
+      error: { message: 'One or more orchestration workers failed; inspect child task records before retrying', retryable: true },
+      reason: 'orchestration stopped after worker failure',
+    });
+  } else if (reason === 'limit') {
+    parent = store.get(parentTaskId)!;
+  } else {
+    const status = inspectDurableOrchestration(store, parentTaskId);
+    if (status.failed.length || status.cancelled.length || status.interrupted.length) {
+      reason = 'failed';
+      parent = store.get(parentTaskId)!;
+      if (parent.status === 'running') parent = store.transition(parentTaskId, {
+        status: 'failed', expectedRevision: parent.revision,
+        error: { message: 'Orchestration contains failed, cancelled, or interrupted subtasks', retryable: true },
+        reason: 'orchestration has unresolved terminal child outcomes',
+      });
+    } else if (status.canComplete && status.completed.length === store.children(parentTaskId).length) {
+      parent = completeDurableOrchestration(store, parentTaskId, {
+        completedSubtasks: status.completed.length,
+        results: status.completed.map((task) => ({ taskId: task.id, result: task.result })),
+      });
+    }
+  }
+
+  const finalStatus = inspectDurableOrchestration(store, parentTaskId);
+  return freezeCopy({
+    parent: store.get(parentTaskId)!,
+    completed: finalStatus.completed,
+    failed: finalStatus.failed,
+    interrupted: finalStatus.interrupted,
+    cancelled: finalStatus.cancelled,
+    reason,
+  }) as RunDurableOrchestrationResult;
+}
+
 /** Explicitly complete the parent after all children reach terminal states. */
 export function completeDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
