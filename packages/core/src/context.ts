@@ -8,8 +8,10 @@ export interface ContextMessage {
 
 function positiveInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
-  if (!Number.isFinite(value) || value <= 0) throw new RangeError(name + ' must be a finite positive number');
-  return Math.floor(value);
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value <= 0) {
+    throw new RangeError(name + ' must be a finite positive integer');
+  }
+  return value;
 }
 
 export interface ContextOptions {
