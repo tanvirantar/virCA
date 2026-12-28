@@ -141,13 +141,15 @@ export function manageContext(messages: ContextMessage[], options: ContextOption
   const systems = current.filter((message) => message.role === 'system');
   const nonSystem = current.filter((message) => message.role !== 'system');
   const newest = nonSystem[nonSystem.length - 1];
-  const fixed = systems.slice(0, 2);
+  const fixed = systems;
   const available = Math.max(32, budget - tokenCount(fixed) - (newest ? estimateTokens(messageText(newest)) + 4 : 0));
   const older = nonSystem.slice(0, -1);
   const summary = older.length ? summarizeMessages(older) : '';
   const result = [...fixed];
   if (summary) result.push(fitNewestMessage({ role: 'user', content: summary }, Math.floor(available * 0.55)));
-  if (newest) result.push(fitNewestMessage(newest, Math.max(32, budget - tokenCount(result) - 4)));
+  // Never truncate the newest user/assistant/tool message: it may contain the
+  // exact active request, a correction, or a tool result needed to continue.
+  if (newest) result.push(cloneMessage(newest));
   return result;
 }
 
