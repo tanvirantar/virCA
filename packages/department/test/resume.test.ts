@@ -88,6 +88,32 @@ describe('@virca/department - resume', () => {
     assert.ok(res.status === 'completed' || res.status === 'completed_with_warnings');
   });
 
+  it('requires an explicit retry decision after startup interruption recovery', async () => {
+    const { org, dept } = buildOrg();
+    const catalog = createCapabilityCatalog({ store: createMemoryStore() });
+    catalog.register({ capability: 'process', departmentId: 'Engineering', ownerRole: 'eng', deliverable: 'out' });
+    const w = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
+    const workerReg = { find: (cap: string) => cap === 'process' ? [w] : [], get: (_id: string) => w, register: () => w, list: () => [w] } as any;
+    let calls = 0;
+    const workerInstance: any = { id: w.id, name: 'w1', capability: 'process', validateInput() {}, async execute() { calls++; return { ok: true }; } };
+    const engine = createWorkerEngine({ registry: new Map([[w.id, workerInstance]]) });
+    const tasks = createTaskStore({ store: createMemoryStore(), clock: () => 1000 });
+    const runtime = createDepartmentRuntime({ org, catalog, workers: workerReg, engine, tasks });
+    const task = tasks.create({ assignmentId: createCanonicalId('asn'), department: dept.id, capability: 'process', correlationId: createCanonicalId('cor') });
+    tasks.setState(task.id, 'ready');
+    tasks.setState(task.id, 'running');
+    tasks.recoverOnStartup();
+
+    const gated = await runtime.resume(task.id);
+    assert.equal(gated.status, 'recovery_required');
+    assert.equal(calls, 0);
+
+    tasks.authorizeRecoveryRetry(task.id);
+    const resumed = await runtime.resume(task.id);
+    assert.equal(resumed.status, 'completed');
+    assert.equal(calls, 1);
+  });
+
   it('stops at a pending approval', async () => {
     const { org, dept } = buildOrg();
     const memStore = createMemoryStore();
