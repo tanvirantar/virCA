@@ -272,12 +272,16 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   function loadLastSession() {
     try {
       const raw = JSON.parse(fs.readFileSync(lastSessionFile, 'utf8'));
-      activeSessionId = raw?.id || null;
+      // The pointer is persisted data; validate it before using it in a path.
+      activeSessionId = typeof raw?.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(raw.id)
+        ? raw.id
+        : null;
     } catch { activeSessionId = null; }
     if (activeSessionId) {
       try {
         const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, activeSessionId + '.json'), 'utf8'));
-        messages.splice(0, messages.length, ...(Array.isArray(s.messages) ? s.messages : []));
+        if (!s || s.id !== activeSessionId || !Array.isArray(s.messages)) throw new Error('Invalid legacy session snapshot');
+        messages.splice(0, messages.length, ...s.messages);
         sessionTokens = s.tokens || sessionTokens;
         sessionMemory = s.memory || sessionMemory;
         activeSessionCreated = s.created || activeSessionCreated;
@@ -387,20 +391,18 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   // read-only session endpoints never select, resume, or create an active turn.
   async function restoreDurableWebSessionAtStartup() {
     const store = await ensureDurableWebSession(false);
-    if (!activeSessionId) {
-      const candidates = store.recoverable();
-      const latest = candidates[0];
-      if (!latest) return;
-      activeSessionId = latest.id;
-    }
-    let session = store.get(activeSessionId);
-    if (!session) {
-      activeSessionId = null;
-      return;
-    }
-    if (session.status === 'completed') {
-      activeSessionId = null;
-      return;
+    let session = activeSessionId ? store.get(activeSessionId) : undefined;
+    // A stale legacy pointer or a pointer to an immutable completed session
+    // must not hide another recoverable conversation.
+    if (!session || session.status === 'completed') {
+      const latest = store.recoverable()[0];
+      if (latest) {
+        activeSessionId = latest.id;
+        session = latest;
+      } else {
+        activeSessionId = null;
+        return;
+      }
     }
     if (session.status === 'interrupted') session = store.resume(session.id);
     activeSessionCreated = session.createdAt;
