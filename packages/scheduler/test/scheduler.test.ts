@@ -217,6 +217,28 @@ describe('@virca/scheduler - scheduler', () => {
     assert.equal(snapshot.nodes.find((node) => node.id === 'second')?.state, 'cancelled');
   });
 
+  it('does not mark a late successful runner completed after cancellation', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'slow' });
+    const controller = new AbortController();
+    const scheduler = createScheduler({
+      graph,
+      concurrency: 1,
+      signal: controller.signal,
+      // Deliberately ignores the signal and resolves successfully after abort.
+      runner: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return 'late-success';
+      },
+    });
+    const pending = scheduler.run();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    const snapshot = await pending;
+    assert.equal(snapshot.state, 'cancelled');
+    assert.equal(snapshot.nodes.find((node) => node.id === 'slow')?.state, 'cancelled');
+  });
+
   it('final snapshot complete and frozen', async () => {
     const g = makeGraph();
     const runner = async (nodeId: string) => nodeId;
