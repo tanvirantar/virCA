@@ -650,6 +650,28 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         break;
       }
 
+      // Steering may arrive while an approval prompt is open. Re-check it
+      // after approval and before starting the protected side effect.
+      const postApprovalSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+      if (Array.isArray(postApprovalSteering) && postApprovalSteering.length > 0) {
+        for (const steering of postApprovalSteering) {
+          const content = 'Steering: ' + String(steering);
+          messages.push({ role: 'user', content });
+          transcript.push({ role: 'user', content });
+        }
+        for (const skipped of calls.slice(callIndex)) {
+          const skippedResult = { skipped: true, reason: 'user steering arrived before execution' };
+          const content = JSON.stringify(skippedResult);
+          messages.push({ role: 'tool', tool_call_id: skipped.id, content });
+          persistNewMessages();
+          transcript.push({ role: 'tool', tool_call_id: skipped.id, content });
+          toolCalls.push({ id: skipped.id, name: skipped.name, arguments: {}, result: skippedResult });
+          if (options.onToolResult) options.onToolResult(skipped.name, skippedResult);
+        }
+        steeringInterruptedToolBatch = true;
+        break;
+      }
+
       // run
       if (toolExecutionBudget.remaining !== Number.POSITIVE_INFINITY) toolExecutionBudget.remaining -= 1;
       let result: any;
