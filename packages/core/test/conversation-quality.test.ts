@@ -93,7 +93,7 @@ describe('conversation quality routing', () => {
     const received: string[] = [];
     const provider = {
       invoke: async (request: any) => {
-        const userTurn = request.messages.findLast((message: any) => message.role === 'user');
+        const userTurn = [...request.messages].reverse().find((message: any) => message.role === 'user');
         received.push(String(userTurn?.content ?? ''));
         return { modelId: request.modelId, text: 'বুঝেছি, আগের প্রসঙ্গ ধরে এগোচ্ছি।' };
       },
