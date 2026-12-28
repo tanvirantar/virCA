@@ -317,7 +317,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       const firstUser = messages.find((m: any) => m?.role === 'user' && String(m?.text ?? '').trim());
       session = durableWebSessionStore.create({
         id: activeSessionId,
-        title: String(firstUser?.text ?? 'Session').trim().replace(/\\s+/g, ' ').slice(0, 80),
+        title: String(firstUser?.text ?? 'Session').trim().replace(/\s+/g, ' ').slice(0, 80),
       });
       try {
         for (const message of messages) {
@@ -2001,7 +2001,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/session/current' && req.method === 'GET') {
         if (!activeSessionId) { json(res, 200, { session: null }); return; }
         try {
-          const sessionStore = await ensureDurableWebSession();
+          const sessionStore = await ensureDurableWebSession(false);
           const s = sessionStore.get(activeSessionId);
           json(res, 200, { session: s ? {
             id: s.id, title: s.title || 'Session', status: s.status,
