@@ -117,7 +117,8 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
       parameters: mt.inputSchema || { type: 'object', properties: {} },
       handler: async (a) => callMcpTool(root, mt.name, a),
-      needsPermission: false,
+      // MCP tools may perform external side effects; require the same approval gate as other actions.
+      needsPermission: true,
     });
   }
 
