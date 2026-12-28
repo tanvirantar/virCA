@@ -148,6 +148,19 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     return selected.id;
   }
 
+  function assertHierarchyAvailable(departmentId: string): void {
+    let parentId = departmentId;
+    for (const tier of ['DH', 'UNIT', 'UL', 'TEAM', 'TL']) {
+      const child = org.children(parentId)
+        .filter((node) => node.tier === tier && node.status === 'active')
+        .sort((a, b) => a.id.localeCompare(b.id))[0];
+      if (!child) {
+        fail(`Missing active ${tier} immediately below ${parentId}`);
+      }
+      parentId = child.id;
+    }
+  }
+
   function resolveChainIds(departmentId: string): {
     dhId: string;
     unitId: string;
@@ -245,6 +258,10 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     if (capRec.departmentId !== deptNode.name) {
       throw new VirError(`Capability not owned by department: ${capability}`, { code: 'CAPABILITY_NOT_OWNED', category: 'validation', retryable: false });
     }
+
+    // Validate the complete canonical hierarchy before creating or mutating a task.
+    // This prevents malformed org trees from leaving orphaned running tasks.
+    assertHierarchyAvailable(departmentId);
 
     // 2. pick active worker
     const candidates = workers.find(capability);
