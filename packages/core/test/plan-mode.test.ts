@@ -94,6 +94,32 @@ describe('plan mode', () => {
     }
   });
 
+  it('does not let legacy synthesized file writes bypass permission approval', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-legacy-'));
+    process.env.VIRCA_ROOT = root;
+    setPermissionNotifier(null);
+    const provider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: JSON.stringify({ files: [{ path: 'blocked.txt', content: 'must not be written' }], summary: 'write requested' }),
+      }),
+    };
+
+    try {
+      const result = await runAgentLoop({
+        provider,
+        root,
+        messages: [{ role: 'user', content: 'Create blocked.txt.' }],
+        maxSteps: 1,
+      });
+      assert.equal(fs.existsSync(path.join(root, 'blocked.txt')), false);
+      assert.equal(result.toolCalls[0]?.result?.denied, true);
+    } finally {
+      setPermissionNotifier(null);
+      delete process.env.VIRCA_ROOT;
+    }
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
