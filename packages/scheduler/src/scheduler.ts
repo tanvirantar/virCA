@@ -34,6 +34,7 @@ export interface CreateSchedulerOptions {
   retryPolicy?: RetryPolicy;
   audit?: { record: (input: any) => any };
   clock?: () => number;
+  signal?: AbortSignal;
 }
 
 interface InternalNode {
@@ -92,6 +93,9 @@ export function createScheduler(options: CreateSchedulerOptions): {
   const active = new Map<string, Promise<void>>();
   const readyQueue: string[] = [];
   let resumeResolver: (() => void) | null = null;
+  const onParentAbort = () => cancel();
+  if (options.signal?.aborted) cancelled = true;
+  else options.signal?.addEventListener('abort', onParentAbort, { once: true });
 
   function auditEvent(action: string, nodeId?: string, details?: Record<string, unknown>): void {
     if (!audit) return;
@@ -280,6 +284,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
       overallState = 'completed';
     }
     auditEvent('scheduler.finished', undefined, { state: overallState });
+    options.signal?.removeEventListener('abort', onParentAbort);
     return snapshot();
   }
 
