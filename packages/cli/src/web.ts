@@ -1578,8 +1578,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           try {
             const coreLoop = await import('@virca/core');
             const provider = (runtime as any).providers?.['web'] ?? (runtime as any).providers?.['default'];
-            const _cls = (coreLoop as any).classifyPrompt ? (coreLoop as any).classifyPrompt(prompt) : { kind: 'proceed' };
-            const priorMsgs = (_cls.kind === 'proceed' && messages.length > 1) ? messages.slice(0, -1).map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.text ?? m.content ?? '') })).filter((m: any) => m.content.trim()) : [];
             const webSessionStore = await ensureDurableWebSession();
             const agentResult = await (coreLoop as any).runAgentLoop({
               provider,
@@ -1587,7 +1585,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               sessionId: activeSessionId,
               root: dir,
               prompt,
-              messages: priorMsgs,
               maxSteps: 20,
               timeoutMs: REQUEST_TIMEOUT_MS,
               maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
