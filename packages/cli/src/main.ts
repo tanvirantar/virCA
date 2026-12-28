@@ -90,6 +90,8 @@ function parseArgs(argv: string[]) {
       flags.dryRun = true; i += 1;
     } else if (a === '--dry') {
       flags.dry = true; i += 1;
+    } else if (a === '--confirm') {
+      flags.confirm = true; i += 1;
     } else if (a === '--plan') {
       flags.plan = true; i += 1;
     } else if (a === '--limit') {
@@ -683,6 +685,21 @@ async function cmdSession(argv: string[]) {
         }
       } catch { /* ignore malformed legacy session files */ }
     }
+    process.exit(0);
+  }
+
+  if (sub === 'delete') {
+    const id = positional[1];
+    if (!id) failUsage('Missing session id');
+    if (!flags.confirm) {
+      process.stderr.write('Session deletion is permanent. Re-run with --confirm to proceed.\\n');
+      process.exit(64);
+    }
+    if (!sessionStore.delete(id)) {
+      process.stderr.write('session not found\\n');
+      process.exit(1);
+    }
+    process.stdout.write(`deleted session ${id}\\n`);
     process.exit(0);
   }
 
