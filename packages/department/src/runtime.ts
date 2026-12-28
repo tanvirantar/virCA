@@ -157,7 +157,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
         constraints: [],
         metadata: { contractVersion: '1.0.0', createdAt: new Date().toISOString(), correlationId: existing.correlationId },
       };
-      return execute(reconstructed, existing.capability, tid);
+      return execute(reconstructed, existing.capability, tid, parentSignal);
     }
 
     // parse args
@@ -461,36 +461,42 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     // build report chain
     const chainIds = resolveChainIds(departmentId);
 
-    // exercise real hierarchy levels for this task (non-blocking integration)
-    try {
-      const dh = createDH({ id: chainIds.dhId, name: 'DH', departmentId, defaultCapacity: 4 });
-      const unit = createUnit({ id: chainIds.unitId, name: 'Unit', dhId: chainIds.dhId, defaultCapacity: 4 });
-      const ul = createUL({ id: chainIds.ulId, name: 'UL', unitId: chainIds.unitId, dhId: chainIds.dhId, defaultCapacity: 4 });
-      const team = createTeam({ id: chainIds.teamId, name: 'Team', ulId: chainIds.ulId, defaultCapacity: 4 });
-      const tl = createTL({ id: chainIds.tlId, name: 'TL', teamId: chainIds.teamId, ulId: chainIds.ulId, defaultCapacity: 4 });
-      dh.registerUnit(chainIds.unitId, 4);
-      unit.registerTeam(chainIds.teamId, 4);
-      ul.registerTeam(chainIds.teamId, 4);
-      team.registerTL(chainIds.tlId, 4);
-      tl.registerWorker(workerId, 1);
-      dh.delegateWork(task.id);
-      unit.delegateWork(task.id);
-      ul.delegateWork(task.id);
-      team.delegateWork(task.id);
-      tl.delegateWork(task.id);
-      if (failed) {
-        tl.onWorkerFailure(workerId, task.id,  (normalizedErr as any)?.message ?? "failed");
-        team.onTLFailure(chainIds.tlId, task.id,  (normalizedErr as any)?.message ?? "failed");
-        ul.onTeamFailure(chainIds.teamId, task.id,  (normalizedErr as any)?.message ?? "failed");
-        unit.onTeamFailure(chainIds.teamId, task.id,  (normalizedErr as any)?.message ?? "failed");
-        dh.onUnitFailure(chainIds.unitId, task.id,  (normalizedErr as any)?.message ?? "failed");
-      } else {
-        // mark completion up the chain
-        const u = unit.findTeam(chainIds.teamId); if (u) u.status = 'completed';
-      }
-    } catch (err) {
-      console.error('hierarchy exercise failed:', err);
+    // Exercise the complete Department → DH → Unit → UL → Team → TL → Worker chain.
+    const dh = createDH({ id: chainIds.dhId, name: 'DH', departmentId, defaultCapacity: 4 });
+    const unit = createUnit({ id: chainIds.unitId, name: 'Unit', dhId: chainIds.dhId, defaultCapacity: 4 });
+    const ul = createUL({ id: chainIds.ulId, name: 'UL', unitId: chainIds.unitId, dhId: chainIds.dhId, defaultCapacity: 4 });
+    const team = createTeam({ id: chainIds.teamId, name: 'Team', ulId: chainIds.ulId, defaultCapacity: 4 });
+    const tl = createTL({ id: chainIds.tlId, name: 'TL', teamId: chainIds.teamId, ulId: chainIds.ulId, defaultCapacity: 4 });
+
+    dh.registerUnit(chainIds.unitId, 4);
+    unit.registerUL(chainIds.ulId, 4);
+    ul.registerTeam(chainIds.teamId, 4);
+    team.registerTL(chainIds.tlId, 4);
+    tl.registerWorker(workerId, 1);
+
+    // Delegate strictly one tier at a time; no leader may be skipped.
+    dh.delegateWork(task.id);
+    unit.delegateWork(task.id);
+    ul.delegateWork(task.id);
+    team.delegateWork(task.id);
+    tl.delegateWork(task.id);
+
+    if (failed) {
+      const failureReason = String(normalizedErr?.message ?? 'worker failed');
+      tl.onWorkerFailure(workerId, task.id, failureReason);
+      team.onTLFailure(chainIds.tlId, task.id, failureReason);
+      ul.onTeamFailure(chainIds.teamId, task.id, failureReason);
+      unit.onULFailure(chainIds.ulId, task.id, failureReason);
+      dh.onUnitFailure(chainIds.unitId, task.id, failureReason);
+    } else {
+      // Roll successful completion upward through every immediate parent.
+      tl.setStatus(workerId, 'completed');
+      team.setStatus(chainIds.tlId, 'completed');
+      ul.setStatus(chainIds.teamId, 'completed');
+      unit.setStatus(chainIds.ulId, 'completed');
+      dh.setStatus(chainIds.unitId, 'completed');
     }
+
     const metadata = {
       contractVersion: '1.0.0',
       createdAt: new Date(clock()).toISOString(),
