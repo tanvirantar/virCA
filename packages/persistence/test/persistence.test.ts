@@ -177,6 +177,14 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     );
   });
 
+  it('deletes a session explicitly and reports missing ids', () => {
+    const sessions = createSessionStore({ store: createMemoryStore() });
+    sessions.create({ id: 'session-delete' });
+    assert.equal(sessions.delete('session-delete'), true);
+    assert.equal(sessions.get('session-delete'), undefined);
+    assert.equal(sessions.delete('session-delete'), false);
+  });
+
   it('rejects malformed session imports without writing records', () => {
     const sessions = createSessionStore({ store: createMemoryStore() });
     assert.throws(
