@@ -172,6 +172,23 @@ describe('@virca/worker - dispatch', () => {
     );
   });
 
+  it('dispatch forwards parent cancellation', async () => {
+    const controller = new AbortController();
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({
+      execute: async (ctx) => new Promise((_, reject) => {
+        ctx.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+      }),
+    }));
+    const eng = createWorkerEngine({ registry: reg });
+    const actor = { kind: 'worker', id: 'wk', capabilities: ['worker:dispatch'] };
+    const pending = dispatch(eng, 'w1', 1, actor, 'c', 1000, controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    const result = await pending;
+    assert.equal(result.status, 'cancelled');
+  });
+
   it('worker with worker:dispatch can dispatch', async () => {
     const reg = new Map<string, any>();
     reg.set('w1', makeWorker());
