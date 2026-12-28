@@ -73,4 +73,23 @@ describe('context manager', () => {
     assert.ok(result.some((message) => String(message.content).includes('Latest instruction: keep offline mode.')));
   });
 
+
+  it('preserves the active request and complete tool transaction under a tight budget', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'Original task: inspect the active file and explain the result.' },
+      ...Array.from({ length: 18 }, (_, index) => ({ role: 'assistant', content: 'Earlier unrelated history ' + index + ' ' + 'x'.repeat(120) })),
+      { role: 'user', content: 'Current request: inspect config and report the exact setting.' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'active-call', name: 'read_file', arguments: '{}' }] },
+      { role: 'tool', tool_call_id: 'active-call', content: 'CONFIG-RESULT-' + 'y'.repeat(700) },
+      { role: 'assistant', content: 'The setting is configured.' },
+    ];
+    const result = manageContext(messages, { budgetTokens: 128, keepLast: 2, maxToolOutputChars: 256 });
+    assert.ok(result.some((message) => String(message.content).includes('Current request: inspect config')));
+    const callIndex = result.findIndex((message) => message.tool_calls?.some((call: any) => call.id === 'active-call'));
+    const toolIndex = result.findIndex((message) => message.role === 'tool' && message.tool_call_id === 'active-call');
+    assert.ok(callIndex >= 0);
+    assert.ok(toolIndex > callIndex);
+    assert.ok(result.some((message) => message.role === 'assistant' && message.content === 'The setting is configured.'));
+  });
+
 });
