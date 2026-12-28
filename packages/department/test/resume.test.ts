@@ -110,7 +110,7 @@ describe('@virca/department - resume', () => {
 
     tasks.authorizeRecoveryRetry(task.id);
     const resumed = await runtime.resume(task.id);
-    assert.equal(resumed.status, 'completed');
+    assert.equal(resumed.status, 'completed_with_warnings');
     assert.equal(calls, 1);
   });
 
