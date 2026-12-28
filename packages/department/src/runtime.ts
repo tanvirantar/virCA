@@ -219,8 +219,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     if (!candidates || candidates.length === 0) {
       throw new VirError(`No active worker for capability: ${capability}`, { code: 'NO_WORKER', category: 'validation', retryable: false });
     }
-    const workerRec = selectAvailableWorker(capability, candidates);
-    const workerId = workerRec.id;
+    let workerId = candidates[0]!.id;
 
     const correlationId = (typeof assignment.metadata?.correlationId === 'string' ? assignment.metadata.correlationId : generateId('cor'));
 
@@ -396,6 +395,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       workerResult = { status: 'failure', error: selectionError };
     } else {
       try {
+        workerId = selectAvailableWorker(capability, candidates).id;
         workerInFlight.set(workerId, (workerInFlight.get(workerId) ?? 0) + 1);
         try {
           const r = await engine.run({
