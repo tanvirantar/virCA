@@ -44,6 +44,13 @@ export interface AgentSessionPersistence {
 
 export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; remember?(input: { content:string; kind?:string; scope?:string; scopeId?:string; importance?:number; confidence?:number; source?:string }): { memory:unknown; created:boolean }; }
 
+export interface AgentToolExecutionBudget {
+  /** Zero limit represents an explicitly unlimited budget. */
+  limit: number;
+  /** Remaining executions; Infinity is used for an unlimited budget. */
+  remaining: number;
+}
+
 export interface RunAgentLoopOptions {
   provider: any;
   thinking?: string;
@@ -56,7 +63,10 @@ export interface RunAgentLoopOptions {
   tools?: AgentTool[];
   handlers?: Record<string, (args: any, ctx: AgentLoopContext) => Promise<any> | any>;
   maxSteps?: number;
+  /** Maximum tool handler executions. Defaults to 40; set to 0 for unlimited. */
   maxToolCalls?: number;
+  /** @internal Shared by a parent run and its delegated subagents. */
+  toolExecutionBudget?: AgentToolExecutionBudget;
   timeoutMs?: number;
   signal?: AbortSignal;
   disabledSkills?: string[];
@@ -126,7 +136,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
         const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\\n\\n');
-        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal });
+        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal, toolExecutionBudget: (ctx as any).toolExecutionBudget });
         return { agent: def.name, report: r.finalText, steps: r.steps, cancelled: r.cancelled, reason: r.reason };
       },
       needsPermission: false,
@@ -179,7 +189,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
   }
   const maxSteps = options.maxSteps ?? 20;
-  const maxToolCalls = Math.max(0, Math.floor(options.maxToolCalls ?? 40));
+  const configuredToolLimit = options.maxToolCalls ?? 40;
+  if (!Number.isFinite(configuredToolLimit) || configuredToolLimit < 0) throw new Error('maxToolCalls must be a finite non-negative number; use 0 for unlimited');
+  const maxToolCalls = Math.floor(configuredToolLimit);
+  const toolExecutionBudget = options.toolExecutionBudget ?? {
+    limit: maxToolCalls,
+    remaining: maxToolCalls === 0 ? Number.POSITIVE_INFINITY : maxToolCalls,
+  };
   const timeoutMs = options.timeoutMs ?? 120000;
   const runController = new AbortController();
   const externalSignal = options.signal;
@@ -274,10 +290,10 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   const ctx: AgentLoopContext = { root, transcript } as AgentLoopContext;
   if (signal) (ctx as any).signal = signal;
+  (ctx as any).toolExecutionBudget = toolExecutionBudget;
 
   const deadline = Date.now() + timeoutMs;
   let steps = 0;
-  let toolExecutions = 0;
   let cancelled = false;
   let reason = 'completed';
   const finalTextHolder = { text: '' };
@@ -358,9 +374,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
-      if (toolExecutions >= maxToolCalls) {
+      if (toolExecutionBudget.remaining <= 0) {
         reason = 'tool_call_limit';
-        const r = { limited: true, reason: 'maximum tool calls per run reached' };
+        const r = { limited: true, reason: 'maximum tool calls per shared agent run reached' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: {}, result: r });
@@ -432,7 +448,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
 
       // run
-      toolExecutions += 1;
+      if (toolExecutionBudget.remaining !== Number.POSITIVE_INFINITY) toolExecutionBudget.remaining -= 1;
       let result: any;
       try {
         result = await tool.handler(args, ctx);
