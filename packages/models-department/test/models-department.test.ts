@@ -260,6 +260,35 @@ describe('@virca/models-department', () => {
 
 
 
+
+  it('interrupts in-flight work and resumes only after explicit parent and child review', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'coordinator-resume', subtasks: [
+      { id: 'stage-one' }, { id: 'stage-two', dependsOn: ['stage-one'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const controller = new AbortController();
+    const first = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
+      controller.abort();
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'late result', evidenceRefs: [] };
+    }, { signal: controller.signal });
+    assert.equal(first.reason, 'cancelled');
+    assert.equal(first.parent.status, 'interrupted');
+    const firstId = created.subtaskTaskIds['stage-one']!;
+    assert.equal(durable.get(firstId)?.status, 'interrupted');
+    assert.equal(durable.get(created.subtaskTaskIds['stage-two']!)?.status, 'queued');
+
+    durable.authorizeRetry(created.parent.id);
+    authorizeDurableSubtaskRetry(durable, created.parent.id, firstId);
+    const resumed = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => ({
+      subtaskId: String(task.metadata?.subtaskId), output: 'reviewed retry result', evidenceRefs: [],
+    }));
+    assert.equal(resumed.reason, 'completed');
+    assert.equal(resumed.parent.status, 'completed');
+    assert.equal(resumed.completed.length, 2);
+  });
+
   it('runs durable workers, persists outputs, and completes the parent automatically', async () => {
     const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
