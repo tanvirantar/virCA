@@ -93,7 +93,7 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
-function loadRepositoryInstructions(root: string): string {
+export function loadRepositoryInstructions(root: string): string {
   const candidates = [
     'AGENTS.md',
     'CLAUDE.md',
