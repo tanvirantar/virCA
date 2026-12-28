@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { classifyCommandRisk } from './safe-shell.js';
 import { resolveProjectRoot } from './safe-file.js';
+import { loadPermissionRules, checkPermission } from './permissions.js';
 
 export interface JobRecord {
   id: string;
@@ -87,7 +88,9 @@ export function startJob(root: unknown, command: string, options: StartJobOption
   const safeRoot = resolveProjectRoot(root);
   if (typeof command !== 'string' || command.trim() === '') throw new Error('command is required');
   const risk = classifyCommandRisk(command);
-  if (risk.risky) {
+  const decision = checkPermission(loadPermissionRules(safeRoot), { tool: 'bash', command });
+  if (decision.effect === 'deny') throw new Error('permission denied for background command: ' + (decision.reason || command));
+  if (risk.risky || decision.effect === 'ask') {
     const approvals = options.approvals;
     if (!approvals) throw new Error('approval required for risky command');
     // require an already-approved approval; do not auto-request here
@@ -190,9 +193,9 @@ export const jobToolDefinitions = [
   { name: 'job_logs', description: 'Read background job logs.', parameters: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'number' } }, required: ['id'] } },
 ];
 
-export function createJobToolHandlers(root: unknown) {
+export function createJobToolHandlers(root: unknown, approvals?: any) {
   return {
-    run_in_background: async (args: any) => startJob(root, String(args.command)),
+    run_in_background: async (args: any) => startJob(root, String(args.command), { approvals }),
     job_status: async (args: any) => getJob(root, String(args.id)),
     job_logs: async (args: any) => jobLogs(root, String(args.id), Number(args.lines ?? 200)),
   };

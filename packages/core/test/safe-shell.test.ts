@@ -28,9 +28,13 @@ class MockApprovals {
 describe('safe shell command execution', () => {
   it('safe command runs in project root', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-'));
+    const permissionsDir = path.join(root, '.virca');
+    fs.mkdirSync(permissionsDir, { recursive: true });
+    fs.writeFileSync(path.join(permissionsDir, 'permissions.json'), JSON.stringify({ rules: [{ effect: 'allow', tool: 'bash' }] }));
     const result = runShellCommand({
       command: 'node -e "process.stdout.write(process.cwd())"',
       cwd: root,
+      root,
     });
     assert.equal(result.exitCode, 0);
     assert.equal(result.cwd, path.resolve(root));

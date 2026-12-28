@@ -177,9 +177,9 @@ function assertNotPlanMode(action: string) {
   }
 }
 
-function enforceFilePermission(action: string, filePath: string) {
+function enforceFilePermission(action: string, filePath: string, projectRoot?: unknown) {
   try {
-    const root = process.env.VIRCA_ROOT || process.cwd();
+    const root = resolveProjectRoot(projectRoot ?? process.env.VIRCA_ROOT ?? process.cwd());
     const rules = loadPermissionRules(root);
     const toolName = action === 'write' ? 'write' : action === 'edit' ? 'edit' : 'delete';
     const decision = checkPermission(rules, { tool: toolName, path: String(filePath ?? '') });
@@ -202,7 +202,7 @@ export function safeWriteFile(
   options?: SafeFileWriteOptions,
 ): string {
   assertNotPlanMode('write');
-  enforceFilePermission('write', String(filePath));
+  enforceFilePermission('write', String(filePath), root);
   return writeFileSyncSafe(root, filePath, content, options);
 }
 
@@ -222,7 +222,7 @@ export function safeEditFile(
   options?: SafeFileWriteOptions,
 ): string {
   assertNotPlanMode('edit');
-  enforceFilePermission('edit', String(filePath));
+  enforceFilePermission('edit', String(filePath), root);
   return writeFileSyncSafe(root, filePath, content, options);
 }
 
@@ -232,7 +232,7 @@ export function safeDeleteFile(
   options: SafeFileDeleteOptions = {},
 ): void {
   assertNotPlanMode('delete');
-  enforceFilePermission('delete', String(filePath));
+  enforceFilePermission('delete', String(filePath), root);
   const target = resolveConfinedPath(root, filePath);
   if (!fs.existsSync(target)) {
     if (options.force) return;

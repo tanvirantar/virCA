@@ -7,9 +7,19 @@ import { execSync } from 'node:child_process';
 import { gitStatus, gitDiff, gitLog, gitCommit, gitCreateBranch, gitSwitchBranch, isGitRepo } from '../src/index.js';
 
 describe('git', () => {
+function allowProjectBash(root: string): void {
+  const dir = path.join(root, '.virca');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'permissions.json'), JSON.stringify({ rules: [{ effect: 'allow', tool: 'bash' }] }));
+}
+
   function makeRepo() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-git-'));
+    allowProjectBash(root);
     execSync('git init', { cwd: root });
+    // Keep the test-only permission fixture out of git status so clean-repo
+    // assertions measure repository changes rather than local test setup.
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '\n.virca/\n');
     execSync('git config user.email "t@t.com"', { cwd: root });
     execSync('git config user.name "t"', { cwd: root });
     fs.writeFileSync(path.join(root, 'a.txt'), 'hello\n');
@@ -38,14 +48,16 @@ describe('git', () => {
     assert.match(l.stdout, /initial/);
   });
 
-  it('commit with no changes reports honestly', () => {
+  it('commit with no changes reports honestly without requesting approval', () => {
     const root = makeRepo();
     const res: any = gitCommit(root, 'empty');
     assert.notEqual(res.exitCode, 0);
+    assert.match(res.stderr, /nothing to commit/i);
   });
 
   it('non-repo path reports honestly', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-nogit-'));
+    allowProjectBash(root);
     const st: any = gitStatus(root);
     assert.equal(st.isRepo, false);
   });

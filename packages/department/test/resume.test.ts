@@ -22,6 +22,12 @@ function buildOrg() {
   return { org, dept };
 }
 
+function allowProjectBash(root: string): void {
+  const dir = path.join(root, '.virca');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'permissions.json'), JSON.stringify({ rules: [{ effect: 'allow', tool: 'bash' }] }));
+}
+
 describe('@virca/department - resume', () => {
   it('resumes a failed task, writes a file, and runs verification', async () => {
     const { org, dept } = buildOrg();
@@ -31,6 +37,7 @@ describe('@virca/department - resume', () => {
     const w = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
     const workerReg = { find: (cap: string) => cap === 'process' ? [w] : [], get: (_id: string) => w, register: () => w, list: () => [w] } as any;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-resume-'));
+    allowProjectBash(root);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
     let calls = 0;
     const workerInstance: any = { id: w.id, name: 'w1', capability: 'process', validateInput() {}, async execute() { calls++; fs.writeFileSync(path.join(root, 'out.txt'), 'done'); return { ok: true, cwd: root }; } };
@@ -59,6 +66,7 @@ describe('@virca/department - resume', () => {
     const w = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
     const workerReg = { find: (cap: string) => cap === 'process' ? [w] : [], get: (_id: string) => w, register: () => w, list: () => [w] } as any;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-resume-skip-'));
+    allowProjectBash(root);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
     let calls = 0;
     const workerInstance: any = { id: w.id, name: 'w1', capability: 'process', validateInput() {}, async execute() { calls++; return { ok: true, cwd: root }; } };

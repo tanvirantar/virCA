@@ -12,6 +12,12 @@ import { createDepartmentRuntime } from '../src/index.js';
 import { createCanonicalId } from '@virca/contracts';
 
 describe('@virca/department - verification gate', () => {
+function allowProjectBash(root: string): void {
+  const dir = path.join(root, '.virca');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'permissions.json'), JSON.stringify({ rules: [{ effect: 'allow', tool: 'bash' }] }));
+}
+
   it('blocks completion when a check fails', async () => {
     const store = createMemoryStore();
     const org = createOrgRegistry({ store });
@@ -25,6 +31,7 @@ describe('@virca/department - verification gate', () => {
     const w = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
     const workerReg = { find: (cap: string) => cap === 'process' ? [w] : [], get: (_id: string) => w, register: () => w, list: () => [w] } as any;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-gate-'));
+    allowProjectBash(root);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
     const workerInstance: any = { id: w.id, name: 'w1', capability: 'process', validateInput() {}, async execute() { return { ok: true, cwd: root }; } };
     const registryMap = new Map<string, any>();

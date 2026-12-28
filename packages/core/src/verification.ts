@@ -117,7 +117,7 @@ export function runVerificationCommand(root: unknown, spec: VerificationCommandS
     };
   }
   try {
-    const res = runShellCommand({ command: spec.command, cwd: safeRoot, timeoutMs: options?.timeoutMs ?? 120000 });
+    const res = runShellCommand({ command: spec.command, cwd: safeRoot, root: safeRoot, timeoutMs: options?.timeoutMs ?? 120000 });
     const endedAt = new Date().toISOString();
     const status = res.exitCode === 0 ? 'passed' : 'failed';
     return {
