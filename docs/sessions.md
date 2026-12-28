@@ -75,3 +75,10 @@ The durable task store supports hierarchical work records through `parentTaskId`
 Durable orchestration status can be reconstructed with `inspectDurableOrchestration`; inspection is read-only and reports ready, dependency-blocked, running, failed, interrupted, completed, and cancelled child tasks. Queued work is considered ready only while its parent orchestration is running.
 
 A failed or interrupted child is never silently dispatched again. After reviewing its recorded outcome, the coordinator may call `authorizeDurableSubtaskRetry`. The helper requires the parent to remain running, verifies that the child belongs to that parent, checks the expected revision when supplied, and confirms all declared prerequisites are still completed. It only requeues the child; a separate scheduler must dispatch it. The persistence task store also rejects direct failed/interrupted-to-queued transitions unless they carry the explicit retry-authorization reason, and records that review in the lifecycle event history.
+
+
+## Durable worker scheduling and handoff
+
+The orchestration package provides two scheduler primitives. `claimReadyDurableSubtasks(store, parentId, limit)` moves dependency-ready queued children to running using their observed revision, returning the durable claims for dispatch. It does not execute worker code. If another scheduler changes a task first, the revision-checked transition fails and the caller must reload state rather than dispatch a stale claim.
+
+When a worker finishes, `completeDurableSubtask(store, parentId, childId, handoff)` validates that the parent is running, the child belongs to it and is running, and the handoff subtask ID matches the persisted child identity. It stores output and evidence references together in the task result while transitioning the child to completed. Dependents become ready only after this durable completion. The worker runtime remains responsible for actual execution, cancellation, and translating failures into failed or interrupted task states.
