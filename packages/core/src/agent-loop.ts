@@ -201,26 +201,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const root = options.root ?? process.cwd();
   const disabledSkills = options.disabledSkills ?? [];
 
-  // Clarification / greeting gate (rule-based, cheap, no model call).
-  // Strip a leading repo-map prefix (web path augments the prompt) before classifying.
-  let classifyInput = String(options.prompt ?? '').trim();
-  const rmMarker = '[Repo map]';
-  if (classifyInput.startsWith(rmMarker)) {
-    const idx = classifyInput.lastIndexOf('\n\n');
-    if (idx !== -1) classifyInput = classifyInput.slice(idx + 2).trim();
-  }
-  const promptText = classifyInput;
+  // Every non-empty turn goes through the conversational model. A keyword-only
+  // classifier cannot see prior turns, so it must not intercept greetings,
+  // short follow-ups ("why?", "that one", "continue"), corrections, or Bangla/
+  // Banglish messages before the model can use the conversation context.
   const depth = options.depth ?? 0;
-  if (depth === 0 && promptText && !(options.images && options.images.length) && !(options.messages && options.messages.length) &&
-      !(options.sessionStore && options.sessionId)) {
-    const cls = classifyPrompt(promptText);
-    if (cls.kind === 'greeting') {
-      return { finalText: cls.text, toolCalls: [], steps: 0, cancelled: false, reason: 'completed' };
-    }
-    if (cls.kind === 'clarify') {
-      return { finalText: cls.text, toolCalls: [], steps: 0, cancelled: false, reason: 'completed' };
-    }
-  }
   const maxSteps = options.maxSteps ?? 20;
   const configuredToolLimit = options.maxToolCalls ?? 40;
   if (!Number.isFinite(configuredToolLimit) || configuredToolLimit < 0) throw new Error('maxToolCalls must be a finite non-negative number; use 0 for unlimited');
@@ -256,6 +241,17 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   // system prompt
   const sysParts: string[] = [];
+  sysParts.push([
+    'Conversation quality and interaction contract:',
+    '- Treat this as a continuous conversation, not a stateless command parser. Resolve short follow-ups, pronouns, corrections, and references from the supplied conversation history before asking for clarification.',
+    '- Preserve every explicit user constraint, requested format, scope, language, and completion condition. Do not silently drop requirements when a request has multiple parts.',
+    '- Ask a focused clarification only when a missing detail materially blocks a safe or correct next step. If a reasonable reversible assumption is available, state it briefly and proceed.',
+    '- Mirror the user\'s language and register naturally, including Bangla, Banglish, and code-switching; preserve code identifiers and technical terms exactly.',
+    '- Be concise by default, but provide enough explanation to make the answer useful. Avoid canned replies, repetitive summaries, unnecessary confirmations, and generic filler.',
+    '- Be honest about uncertainty, assumptions, tool outcomes, and verification. Never claim an action, test, or change succeeded unless its result is available.',
+    '- Use tools when they materially help; keep routine tool mechanics unobtrusive, but explain consequential actions and summarize meaningful results.',
+    '- When corrected, incorporate the correction immediately without arguing or repeating the previous mistake.'
+  ].join('\\n'));
   if (options.systemPrompt) sysParts.push(options.systemPrompt);
   const repositoryInstructions = loadRepositoryInstructions(root);
   if (repositoryInstructions) sysParts.push(repositoryInstructions);
@@ -330,8 +326,14 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
   }
   const messages: any[] = options.messages ? [...options.messages] : [...restoredSessionMessages];
-  if (systemPrompt && !messages.some((m) => m.role === 'system')) {
-    messages.unshift({ role: 'system', content: systemPrompt });
+  if (systemPrompt) {
+    const systemIndex = messages.findIndex((message) => message?.role === 'system');
+    if (systemIndex < 0) {
+      messages.unshift({ role: 'system', content: systemPrompt });
+    } else {
+      const existing = String(messages[systemIndex]?.content ?? '');
+      messages[systemIndex] = { ...messages[systemIndex], content: [existing, systemPrompt].filter(Boolean).join('\\n\\n') };
+    }
   }
   let persistedMessageCount = messages.length;
   if (options.prompt) messages.push({ role: 'user', content: options.prompt });
@@ -609,7 +611,7 @@ export function classifyPrompt(prompt: string): { kind: 'greeting' | 'clarify' |
   const ambiguous = /\bor\b/i.test(p) && hasAction && words.length <= 8;
 
   if (isGreeting || isIdentityQuestion) {
-    return { kind: 'greeting', text: "I am virCA (VIR Code Agent), version 0.3.6. virCA means VIR Code Agent: vir comes from the last three letters of Tanvir, C means Coding, A means Agent. It is a virtual company of AI departments that works as a standalone code agent in the terminal and the browser UI. I can read, write, and edit files; search code; run shell commands; use git; manage skills, MCP servers, providers, and combos; plan or build with permissions (allow/ask/deny); and undo or redo with automatic commits. Limits: I need a configured provider and API key, build runs need network, reloading the page does not re-attach a running stream, combos support drag reorder and per-step enable, and MCP supports stdio only." };
+    return { kind: 'greeting', text: 'I am virCA, an AI coding agent designed for natural conversation and practical project work. I can help answer questions, explore and change code, use approved tools, and coordinate longer tasks. My exact capabilities depend on the configured providers, tools, and environment.' };
   }
   if (words.length === 0) {
     return { kind: 'clarify', text: 'Could you clarify what you would like me to do? For example, which file or folder and what change you want.' };
