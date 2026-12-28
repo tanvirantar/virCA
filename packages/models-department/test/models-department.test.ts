@@ -37,6 +37,7 @@ import {
   validateHandoff,
   runDurableOrchestration,
   createAgentLoopDurableWorker,
+  createAgentLoopDurableCandidateWorker,
   createAgentLoopDurableVerifier,
   createAgentLoopDurableSynthesizer,
 } from '../src/index.js';
@@ -896,6 +897,46 @@ describe('@virca/models-department', () => {
       subtaskId: 'strict-evidence', output: 'result', evidenceRefs: [],
       verification: { status: 'passed', verifierId: 'reviewer', summary: 'ok', evidenceRefs: [null] },
     }), /verification evidenceRefs must be an array of non-blank strings/);
+  });
+
+
+  it('collects independent read-only candidates and marks every result inconclusive', async () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-one', 'provider-one', ['tools'], false));
+    registry.register(baseModel('candidate-two', 'provider-two', ['tools'], false));
+    const invoked: string[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        invoked.push(request.modelId);
+        assert.deepEqual(request.tools ?? [], []);
+        return { modelId: request.modelId, text: 'Finding from ' + request.modelId };
+      },
+    };
+    const collect = createAgentLoopDurableCandidateWorker({
+      provider, registry, modelIds: ['candidate-one', 'candidate-two'],
+    });
+    const batch = await collect({
+      parentTaskId: 'candidate-parent',
+      task: { id: 'candidate-task', title: 'Compare findings', input: '', metadata: { subtaskId: 'compare' } } as any,
+    });
+    assert.deepEqual(invoked.sort(), ['candidate-one', 'candidate-two']);
+    assert.equal(batch.candidates.length, 2);
+    assert.ok(batch.candidates.every((candidate) => candidate.verification === 'inconclusive'));
+    assert.ok(batch.candidates.every((candidate) => candidate.confidence === 0.5));
+    assert.deepEqual(batch.candidates.map((candidate) => candidate.output).sort(), [
+      'Finding from candidate-one', 'Finding from candidate-two',
+    ]);
+  });
+
+  it('rejects duplicate or unavailable candidate model assignments', () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-one', 'provider-one', ['tools'], false));
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider: { invoke: async () => ({ text: 'ok' }) }, registry, modelIds: ['candidate-one', ' candidate-one '],
+    }), /at least two distinct/);
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider: { invoke: async () => ({ text: 'ok' }) }, registry, modelIds: ['candidate-one', 'missing'],
+    }), /unavailable or inactive/);
   });
 
 });
