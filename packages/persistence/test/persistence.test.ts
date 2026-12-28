@@ -162,7 +162,36 @@ describe('@virca/persistence - Repository', () => {
   });
 });
 
-describe('@virca/persistence - Sessions', () => {\n  it('persists messages and recovers an interrupted session after store restart', () => {\n    const dir = mkdtempSync(join(tmpdir(), 'virca-sessions-'));\n    try {\n      const first = createSessionStore({ store: createFileStore({ dir }), now: () => 100 });\n      first.create({ id: 'session-1', title: 'Repo task' });\n      first.append('session-1', { role: 'user', content: 'Fix the build' });\n      first.append('session-1', { role: 'assistant', content: 'I will inspect the failing package.' });\n      first.interrupt('session-1');\n      const restarted = createSessionStore({ store: createFileStore({ dir }), now: () => 200 });\n      const recovered = restarted.recoverable();\n      assert.equal(recovered.length, 1);\n      assert.equal(recovered[0]!.status, 'interrupted');\n      assert.equal(recovered[0]!.messages.length, 2);\n      assert.equal(recovered[0]!.messages[0]!.content, 'Fix the build');\n      assert.equal(restarted.resume('session-1').status, 'active');\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  });\n\n  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('does not allow appending or resuming a completed session', () => {\n    const sessions = createSessionStore({ store: createMemoryStore() });\n    sessions.create({ id: 'session-3' });\n    sessions.complete('session-3');\n    assert.throws(() => sessions.append('session-3', { role: 'user', content: 'late' }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n    assert.throws(() => sessions.resume('session-3'), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n  });\n});\ndescribe('@virca/persistence - Migrations', () => {
+describe('@virca/persistence - Sessions', () => {\n  it('persists messages and recovers an interrupted session after store restart', () => {\n    const dir = mkdtempSync(join(tmpdir(), 'virca-sessions-'));\n    try {\n      const first = createSessionStore({ store: createFileStore({ dir }), now: () => 100 });\n      first.create({ id: 'session-1', title: 'Repo task' });\n      first.append('session-1', { role: 'user', content: 'Fix the build' });\n      first.append('session-1', { role: 'assistant', content: 'I will inspect the failing package.' });\n      first.interrupt('session-1');\n      const restarted = createSessionStore({ store: createFileStore({ dir }), now: () => 200 });\n      const recovered = restarted.recoverable();\n      assert.equal(recovered.length, 1);\n      assert.equal(recovered[0]!.status, 'interrupted');\n      assert.equal(recovered[0]!.messages.length, 2);\n      assert.equal(recovered[0]!.messages[0]!.content, 'Fix the build');\n      assert.equal(restarted.resume('session-1').status, 'active');\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  });\n\n  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('rejects duplicate message ids and invalid message metadata', () => {
+    const store = createMemoryStore();
+    const sessions = createSessionStore({ store, now: () => 10, idFactory: () => 'message-fixed' });
+    sessions.create({ id: 'session-integrity' });
+    sessions.append('session-integrity', { id: 'message-fixed', role: 'user', content: 'first' });
+    assert.throws(
+      () => sessions.append('session-integrity', { id: 'message-fixed', role: 'assistant', content: 'duplicate' }),
+      (err: unknown) => err instanceof VirError && err.code === 'MESSAGE_CONFLICT',
+    );
+    assert.throws(
+      () => sessions.append('session-integrity', { role: 'user', content: 'bad metadata', metadata: [] as unknown as Record<string, unknown> }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_MESSAGE',
+    );
+    assert.equal(sessions.get('session-integrity')!.messages.length, 1);
+  });
+
+  it('rejects malformed persisted session records', () => {
+    const store = createMemoryStore();
+    store.put('agent_sessions', 'broken', {
+      id: 'broken', status: 'active', messages: [
+        { id: 'same', role: 'user', content: 'one', createdAt: 10 },
+        { id: 'same', role: 'assistant', content: 'two', createdAt: 10 },
+      ],
+      createdAt: 10, updatedAt: 10, revision: 2,
+    });
+    const sessions = createSessionStore({ store });
+    assert.throws(() => sessions.get('broken'), (err: unknown) => err instanceof VirError && err.code === 'INVALID_SESSION');
+  });
+
+  it('does not allow appending or resuming a completed session', () => {\n    const sessions = createSessionStore({ store: createMemoryStore() });\n    sessions.create({ id: 'session-3' });\n    sessions.complete('session-3');\n    assert.throws(() => sessions.append('session-3', { role: 'user', content: 'late' }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n    assert.throws(() => sessions.resume('session-3'), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n  });\n});\ndescribe('@virca/persistence - Migrations', () => {
   it('applied in order', () => {
     const store = createMemoryStore();
     store.put('items', 'a', { n: 1 });
