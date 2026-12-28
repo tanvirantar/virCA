@@ -46,7 +46,7 @@ export interface DepartmentRuntimeOptions {
 export interface DepartmentExecutionResult {
   taskId: string;
   departmentReport: ReturnType<typeof validateDepartmentToCOOReport>;
-  status: 'completed' | 'failed' | 'awaiting_approval' | 'denied' | 'completed_with_warnings';
+  status: 'completed' | 'failed' | 'awaiting_approval' | 'denied' | 'completed_with_warnings' | 'recovery_required';
   approvalId?: string;
   approvals?: readonly { approvalId: string; action: string; resource: string; departmentName: string; summary: string }[];
   verification?: { status: string; failedChecks: string[] };
@@ -228,6 +228,16 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
         return Object.freeze({ taskId: task.id, departmentReport: null, status: 'completed' as const, verification: { status: task.verificationStatus ?? 'passed', failedChecks: [] } }) as any;
       }
       const pendingApprovals = Array.isArray(task.pendingApprovals) ? task.pendingApprovals : [];
+      const recovery = task.resumeState && typeof task.resumeState === 'object'
+        ? (task.resumeState as Record<string, any>).recovery
+        : undefined;
+      if (task.state === 'blocked' && recovery?.status === 'interrupted' && recovery?.decision !== 'retry') {
+        return Object.freeze({
+          taskId: task.id,
+          departmentReport: null,
+          status: 'recovery_required' as const,
+        });
+      }
       if (task.state === 'blocked' && pendingApprovals.length > 0) {
         return Object.freeze({ taskId: task.id, departmentReport: null, status: 'awaiting_approval' as const, approvals: pendingApprovals }) as any;
       }
