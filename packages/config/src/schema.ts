@@ -34,6 +34,10 @@ export interface ProvidersConfig {
 export interface AgentConfig {
   /** Maximum tool calls per agent run; 0 explicitly disables this count limit. */
   readonly maxToolCalls: number;
+  /** Approximate prompt-context budget; system instructions and active turn are retained even if they exceed it. */
+  readonly contextBudgetTokens: number;
+  /** Recent non-system messages retained verbatim before compaction. */
+  readonly contextKeepLast: number;
 }
 
 export interface OrgConfig {
