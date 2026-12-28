@@ -338,14 +338,17 @@ export function reconcile(input: { subtaskId: string; candidates: readonly Recon
   });
 
   const top = sorted[0]!;
-  const second = sorted[1];
-  const tie = !!second &&
-    VERIFICATION_RANK[second.verification] === VERIFICATION_RANK[top.verification] &&
-    second.confidence === top.confidence;
+  const tiedTop = sorted.filter((candidate) =>
+    VERIFICATION_RANK[candidate.verification] === VERIFICATION_RANK[top.verification] &&
+    candidate.confidence === top.confidence,
+  );
+  const tie = tiedTop.length > 1;
 
   let result: ReconcileResult;
   if (tie) {
-    const synthCandidates = Object.freeze([freezeCopy(top), freezeCopy(second!)]) as readonly ReconcileCandidate[];
+    // Preserve every equally ranked top candidate; dropping a third or later
+    // candidate would silently bias synthesis toward only the first two.
+    const synthCandidates = Object.freeze(tiedTop.map((candidate) => freezeCopy(candidate))) as readonly ReconcileCandidate[];
     result = {
       subtaskId: subtaskId.trim(),
       synthesisRequired: true,
