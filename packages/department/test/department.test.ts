@@ -262,6 +262,50 @@ describe('@virca/department - runtime', () => {
     assert.equal(events[1].action, 'department.finish');
   });
 
+  it('balances concurrent work across the least-loaded active workers', async () => {
+    const { org, dept } = buildOrg();
+    const catalog = createCapabilityCatalog({ store: createMemoryStore() });
+    catalog.register({ capability: 'process', departmentId: 'Engineering', ownerRole: 'eng', deliverable: 'out' });
+    const workers = [
+      { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' },
+      { id: createCanonicalId('wrk'), name: 'w2', capability: 'process', version: '1' },
+    ];
+    const workerRegistry = {
+      find: (capability: string) => capability === 'process' ? workers : [],
+      get: (id: string) => workers.find((worker) => worker.id === id),
+      register: () => workers[0],
+      list: () => workers,
+    } as any;
+    const dispatched: string[] = [];
+    const engine = {
+      run: async ({ workerId }: { workerId: string }) => {
+        dispatched.push(workerId);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return { status: 'success', output: { ok: true }, durationMs: 1 };
+      },
+    };
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    const runtime = createDepartmentRuntime({ org, catalog, workers: workerRegistry, engine: engine as any, tasks });
+    const makeAssignment = () => ({
+      id: createCanonicalId('asn'),
+      requestId: createCanonicalId('req'),
+      taskId: createCanonicalId('task'),
+      departmentId: dept.id,
+      objective: 'do work',
+      deliverables: ['out'],
+      constraints: [],
+      metadata: { contractVersion: '1.0.0', createdAt: new Date().toISOString(), correlationId: createCanonicalId('cor') },
+    });
+
+    await Promise.all([
+      runtime.execute(makeAssignment(), 'process'),
+      runtime.execute(makeAssignment(), 'process'),
+    ]);
+
+    assert.equal(dispatched.length, 2);
+    assert.deepEqual(new Set(dispatched), new Set(workers.map((worker) => worker.id)));
+  });
+
   it('escalate records frozen entry with department path and rejects blank reason or unknown task', () => {
     const { org, dept } = buildOrg();
     const memStore = createMemoryStore();
