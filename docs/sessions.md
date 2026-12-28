@@ -50,7 +50,7 @@ Existing Web UI sessions stored under `.virCA/sessions/` remain readable by the 
 
 ## Read-only multi-model candidate collection
 
-The models department exposes `createAgentLoopDurableCandidateWorker` to collect independent candidate outputs from an explicit list of at least two active model IDs. Each candidate runs in Plan Mode and receives only tools explicitly marked read-only. Candidate runs are concurrent and share the orchestration cancellation signal. The adapter marks every candidate `inconclusive` by default; its confidence value is only a ranking hint and is not verification evidence. A separate synthesizer may resolve a top-rank tie, and the orchestration still requires an independent verifier before accepting the final handoff.
+The models department exposes `createAgentLoopDurableCandidateWorker` to collect independent candidate outputs from an explicit list of at least two active model IDs. Each candidate runs in Plan Mode and receives only tools explicitly marked read-only. Candidate runs are concurrent and share the orchestration cancellation signal. If any candidate fails, the adapter aborts sibling runs and waits for their cancellation before returning the batch failure. An optional per-candidate `maxToolCalls` limit bounds tool-handler executions (the core default is 40). The adapter marks every candidate `inconclusive` by default; its confidence value is only a ranking hint and is not verification evidence. A separate synthesizer may resolve a top-rank tie, and the orchestration still requires an independent verifier before accepting the final handoff.
 
 Example:
 
