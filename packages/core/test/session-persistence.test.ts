@@ -77,6 +77,25 @@ describe('agent session persistence', () => {
     assert.ok(seenMessages.some((m) => m.role === 'assistant' && m.content === 'The project is an agent system.'));
   });
 
+  it('persists greeting turns instead of bypassing session history', async () => {
+    const sessions = createTestSessionStore();
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async () => ({ text: 'Hello! How can I help?' }),
+    };
+    await runAgentLoop({
+      provider,
+      prompt: 'Hi',
+      sessionStore: sessions,
+      sessionId: 'chat-greeting',
+    });
+    assert.deepEqual(
+      sessions.records.get('chat-greeting')!.messages.map((message) => message.role),
+      ['user', 'assistant'],
+    );
+    assert.equal(sessions.records.get('chat-greeting')!.messages[0]!.content, 'Hi');
+  });
+
   it('marks interrupted runs recoverable and resumes them on the next turn', async () => {
     const sessions = createTestSessionStore();
     const failingProvider = {
