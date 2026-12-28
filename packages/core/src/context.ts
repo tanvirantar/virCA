@@ -53,7 +53,7 @@ function fitSummaryMessage(message: ContextMessage, maxTokens: number): ContextM
   if (content.length <= maxChars) return cloneMessage(message);
   return {
     ...message,
-    content: content.slice(0, Math.floor(maxChars * 0.75)) + '\\n...[older context summary shortened]...\\n' + content.slice(-Math.floor(maxChars * 0.25)),
+    content: content.slice(0, Math.floor(maxChars * 0.75)) + '\n...[older context summary shortened]...\n' + content.slice(-Math.floor(maxChars * 0.25)),
   };
 }
 
