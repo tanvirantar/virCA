@@ -390,6 +390,20 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         }
       }
 
+      // Approval may remain pending while the user cancels the run.
+      // Re-check after the asynchronous permission gate so an approval arriving
+      // after cancellation can never start the protected side effect.
+      if (signal?.aborted) {
+        cancelled = true;
+        reason = 'cancelled';
+        const r = { cancelled: true, reason: 'run cancelled while awaiting permission' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: args, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        break;
+      }
+
       // run
       let result: any;
       try {
