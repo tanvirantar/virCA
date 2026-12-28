@@ -286,6 +286,7 @@ export interface ReconcileResult {
   readonly synthesisRequired: boolean;
   readonly synthesisCandidates?: readonly ReconcileCandidate[];
   readonly synthesis?: { readonly candidates: readonly ReconcileCandidate[] };
+  readonly rejectedCandidates: readonly ReconcileCandidate[];
 }
 
 const VERIFICATION_RANK: Record<string, number> = { failed: 0, inconclusive: 1, passed: 2 };
@@ -294,24 +295,32 @@ export function reconcile(input: { subtaskId: string; candidates: readonly Recon
   if (!isPlainObject(input)) fail('reconcile input must be an object');
   const subtaskId = input.subtaskId;
   if (typeof subtaskId !== 'string' || subtaskId.trim().length === 0) fail('subtaskId is required');
-  if (!Array.isArray(input.candidates)) fail('candidates must be an array');
+  if (!Array.isArray(input.candidates) || input.candidates.length === 0) fail('at least one reconciliation candidate is required');
 
-  const candidates = (input.candidates as any[])
-    .filter((c) => isPlainObject(c))
-    .map((c) => ({
-      modelId: String(c.modelId ?? ''),
-      output: c.output,
-      verification: c.verification === 'passed' || c.verification === 'failed' || c.verification === 'inconclusive' ? c.verification : 'inconclusive',
-      confidence: Number.isFinite(Number(c.confidence)) ? Number(c.confidence) : 0,
-    }))
-    .filter((c) => c.verification !== 'failed');
+  const seenModels = new Set<string>();
+  const normalized = (input.candidates as unknown[]).map((raw, index) => {
+    if (!isPlainObject(raw)) fail(`candidate ${index} must be an object`);
+    if (typeof raw.modelId !== 'string' || !raw.modelId.trim()) fail(`candidate ${index} requires a modelId`);
+    const modelId = raw.modelId.trim();
+    if (seenModels.has(modelId)) fail(`duplicate reconciliation candidate model: ${modelId}`);
+    seenModels.add(modelId);
+    if (raw.output === undefined) fail(`candidate ${index} requires an output`);
+    if (raw.verification !== 'passed' && raw.verification !== 'failed' && raw.verification !== 'inconclusive') {
+      fail(`candidate ${index} has an invalid verification status`);
+    }
+    const confidence = Number(raw.confidence);
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      fail(`candidate ${index} confidence must be between 0 and 1`);
+    }
+    return freezeCopy({ modelId, output: raw.output, verification: raw.verification, confidence }) as ReconcileCandidate;
+  });
 
-  if (candidates.length === 0) {
-    fail(`no passing or inconclusive candidates for subtask ${subtaskId}`);
-  }
+  const candidates = normalized.filter((candidate) => candidate.verification !== 'failed');
+  const rejectedCandidates = normalized.filter((candidate) => candidate.verification === 'failed');
+  if (candidates.length === 0) fail(`all reconciliation candidates failed verification for subtask ${subtaskId}`);
 
   const sorted = [...candidates].sort((a, b) => {
-    const vr = (VERIFICATION_RANK[b.verification] ?? 0) - (VERIFICATION_RANK[a.verification] ?? 0);
+    const vr = VERIFICATION_RANK[b.verification] - VERIFICATION_RANK[a.verification];
     if (vr !== 0) return vr;
     if (b.confidence !== a.confidence) return b.confidence - a.confidence;
     return a.modelId.localeCompare(b.modelId);
@@ -320,7 +329,7 @@ export function reconcile(input: { subtaskId: string; candidates: readonly Recon
   const top = sorted[0]!;
   const second = sorted[1];
   const tie = !!second &&
-    (VERIFICATION_RANK[second.verification] ?? 0) === (VERIFICATION_RANK[top.verification] ?? 0) &&
+    VERIFICATION_RANK[second.verification] === VERIFICATION_RANK[top.verification] &&
     second.confidence === top.confidence;
 
   let result: ReconcileResult;
@@ -331,34 +340,29 @@ export function reconcile(input: { subtaskId: string; candidates: readonly Recon
       synthesisRequired: true,
       synthesisCandidates: synthCandidates,
       synthesis: { candidates: synthCandidates },
+      rejectedCandidates: Object.freeze(rejectedCandidates.map(freezeCopy)),
     };
   } else {
     result = {
       subtaskId: subtaskId.trim(),
       selected: freezeCopy(top) as ReconcileCandidate,
       synthesisRequired: false,
+      rejectedCandidates: Object.freeze(rejectedCandidates.map(freezeCopy)),
     };
   }
 
   const frozen = freezeCopy(result) as ReconcileResult;
-
-  // Record check evidence when store available.
   const store = (isPlainObject(storeOrOptions) ? (storeOrOptions.store ?? storeOrOptions) : storeOrOptions) as RecordStore | undefined;
-  const evidenceStore = store && typeof store.list === 'function' ? createEvidenceStore({ store }) : (storeOrOptions?.evidenceStore);
+  const evidenceStore = store && typeof store.list === 'function' ? createEvidenceStore({ store }) : storeOrOptions?.evidenceStore;
   if (evidenceStore) {
-    try {
-      evidenceStore.record({
-        taskId: subtaskId.trim(),
-        kind: 'check',
-        summary: tie ? `reconciliation synthesis required for ${subtaskId}` : `reconciled ${top.modelId} for ${subtaskId}`,
-        reference: JSON.stringify(frozen),
-        producedBy: 'multi-model-orchestration',
-      });
-    } catch {
-      // ignore
-    }
+    evidenceStore.record({
+      taskId: subtaskId.trim(),
+      kind: 'check',
+      summary: tie ? `reconciliation synthesis required for ${subtaskId}` : `reconciled ${top.modelId} for ${subtaskId}`,
+      reference: JSON.stringify(frozen),
+      producedBy: 'multi-model-orchestration',
+    });
   }
-
   return frozen;
 }
 
