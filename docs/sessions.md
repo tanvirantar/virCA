@@ -99,3 +99,10 @@ The adapter returns a validated handoff containing the agent's final text, selec
 
 
 Evidence persistence is opt-in through `evidenceStore` or `evidenceRecordStore` on the adapter. Each tool result is hashed and stored against the durable child task ID; the corresponding evidence IDs travel with the child result. No synthetic test-pass evidence is created when the agent only returns prose, and an empty evidence list means no tool-level evidence was captured.
+
+
+## Independent verification gate
+
+The durable coordinator accepts an optional independent `verifier` callback. When configured, a handoff is not committed as completed until the verifier returns `status: "passed"`; failed or inconclusive results fail the child and parent rather than being treated as success. `requireVerification: true` makes the gate mandatory and rejects coordinator startup if no verifier is supplied. Verification identity and summary are persisted alongside the output and evidence references, and a verifier whose ID matches the producing model is rejected.
+
+`createAgentLoopDurableVerifier({ provider, registry, ... })` supplies a model-backed verifier adapter. It selects or validates the verifier role assignment while excluding the producer model, passes the handoff and optionally loaded evidence to a separate agent-loop run, and exposes only tools explicitly marked `readOnly: true`. Malformed reviewer output becomes inconclusive, never a pass. The verifier can load evidence records through `loadEvidence`; without that callback it can inspect only the references and worker output. Enable the gate with `runDurableOrchestration(..., { verifier, requireVerification: true })` where independent review is a release requirement.
