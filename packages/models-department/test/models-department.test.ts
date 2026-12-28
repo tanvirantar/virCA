@@ -428,6 +428,9 @@ describe('@virca/models-department', () => {
     assert.equal(invokedModel, 'reviewer');
     assert.equal(result.status, 'passed');
     assert.equal(result.verifierId, 'reviewer');
+    assert.equal(result.evidenceRefs?.length, 1);
+    const reviewEvidence = createEvidenceStore({ store: evidenceBackingStore }).list({ taskId: task.id });
+    assert.equal(reviewEvidence.filter((record) => record.kind === 'review').length, 1);
     assert.deepEqual(requestTools.map((tool) => tool.name), ['read_workspace']);
     assert.match(reviewerPrompt, /Inspected expected workspace files/);
   });
