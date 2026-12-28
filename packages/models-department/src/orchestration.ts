@@ -426,3 +426,104 @@ export function recordRecoveryDecision(input: { failureKind: string; attempts: n
   }
   return decision;
 }
+
+
+export interface DurableOrchestration {
+  readonly parent: import('@virca/persistence').TaskRecord;
+  readonly subtaskTaskIds: Readonly<Record<string, string>>;
+}
+
+export interface CreateDurableOrchestrationOptions {
+  readonly plan: OrchestrationPlan;
+  readonly store: import('@virca/persistence').TaskStore;
+  readonly sessionId?: string;
+  readonly maxAttempts?: number;
+}
+
+/**
+ * Persist a decomposition as one parent task and one durable child task per subtask.
+ * Dependency and role metadata are stored with each child so readiness can be
+ * reconstructed without the original in-memory plan.
+ */
+export function createDurableOrchestration(options: CreateDurableOrchestrationOptions): DurableOrchestration {
+  if (!options || !options.plan || !Array.isArray(options.plan.subtasks) || !options.store) {
+    fail('durable orchestration requires a plan and task store');
+  }
+  const { plan, store } = options;
+  const parent = store.create({
+    title: `Orchestration: ${plan.taskId}`,
+    sessionId: options.sessionId,
+    maxAttempts: options.maxAttempts,
+    metadata: { orchestrationTaskId: plan.taskId, kind: 'orchestration' },
+  });
+  const ids: Record<string, string> = Object.create(null);
+  try {
+    for (const subtaskId of plan.order) {
+      const subtask = plan.subtasks.find((candidate) => candidate.id === subtaskId);
+      if (!subtask) fail(`missing subtask in orchestration order: ${subtaskId}`);
+      const child = store.create({
+        title: subtask.title,
+        parentTaskId: parent.id,
+        sessionId: options.sessionId,
+        maxAttempts: options.maxAttempts,
+        metadata: {
+          orchestrationTaskId: plan.taskId,
+          subtaskId: subtask.id,
+          dependsOn: [...subtask.dependsOn],
+          role: subtask.role,
+          requiredCapabilities: [...subtask.requiredCapabilities],
+        },
+      });
+      ids[subtask.id] = child.id;
+    }
+  } catch (error) {
+    // A partial hierarchy must never be presented as a valid orchestration.
+    // Cancel all children created so far and then the parent.
+    for (const childId of Object.values(ids)) {
+      const child = store.get(childId);
+      if (child && child.status === 'queued') {
+        try { store.transition(childId, { status: 'cancelled', reason: 'orchestration creation rolled back' }); } catch { /* preserve original error */ }
+      }
+    }
+    const currentParent = store.get(parent.id);
+    if (currentParent && currentParent.status === 'queued') {
+      try { store.transition(parent.id, { status: 'cancelled', reason: 'orchestration creation rolled back' }); } catch { /* preserve original error */ }
+    }
+    throw error;
+  }
+  return freezeCopy({ parent, subtaskTaskIds: ids }) as DurableOrchestration;
+}
+
+/** Return queued subtasks whose declared dependencies are all completed. */
+export function readyDurableSubtasks(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+): readonly import('@virca/persistence').TaskRecord[] {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) fail('task store and parent task id are required');
+  const children = store.children(parentTaskId);
+  const completed = new Set<string>();
+  for (const child of children) {
+    if (child.status === 'completed' && typeof child.metadata?.subtaskId === 'string') {
+      completed.add(child.metadata.subtaskId);
+    }
+  }
+  return Object.freeze(children.filter((child) => {
+    if (child.status !== 'queued') return false;
+    const dependencies = child.metadata?.dependsOn;
+    if (!Array.isArray(dependencies)) return true;
+    return dependencies.every((dependency) => typeof dependency === 'string' && completed.has(dependency));
+  }).map((child) => freezeCopy(child))) as readonly import('@virca/persistence').TaskRecord[];
+}
+
+/** Explicitly complete the parent after all children reach terminal states. */
+export function completeDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  result: unknown,
+): import('@virca/persistence').TaskRecord {
+  const parent = store.get(parentTaskId);
+  if (!parent) fail(`orchestration parent not found: ${parentTaskId}`);
+  if (parent.status === 'queued') store.transition(parentTaskId, { status: 'running' });
+  const current = store.get(parentTaskId)!;
+  return store.transition(parentTaskId, { status: 'completed', expectedRevision: current.revision, result });
+}
