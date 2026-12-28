@@ -351,6 +351,42 @@ describe('@virca/persistence - Tasks', () => {
     assert.equal(running.attempts, 1);
   });
 
+  it('converts in-flight tasks to interrupted on startup and requires explicit retry authorization', () => {
+    let time = 100;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time++ });
+    const running = store.create({ id: 'crash-task', title: 'Task interrupted by process exit' });
+    store.transition(running.id, { status: 'running' });
+    const completed = store.create({ id: 'finished-task', title: 'Already completed' });
+    store.transition(completed.id, { status: 'running' });
+    store.transition(completed.id, { status: 'completed', result: { ok: true } });
+
+    const recovered = store.recoverOnStartup();
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered[0]!.status, 'interrupted');
+    assert.equal(store.get(running.id)!.status, 'interrupted');
+    assert.equal(store.get(completed.id)!.status, 'completed');
+    assert.equal(store.recoverable().some((task) => task.id === running.id), true);
+    assert.equal(store.recoverable().some((task) => task.id === completed.id), false);
+
+    assert.throws(() => store.transition(running.id, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
+    const queued = store.authorizeRetry(running.id);
+    assert.equal(queued.status, 'queued');
+    assert.equal(queued.events.at(-1)?.reason, 'retry explicitly authorized after interruption review');
+    const started = store.transition(running.id, { status: 'running' });
+    assert.equal(started.attempts, 2);
+  });
+
+  it('does not silently authorize a retry when the attempt limit is exhausted', () => {
+    const store = createTaskStore({ store: createMemoryStore(), now: () => 200 });
+    const task = store.create({ id: 'exhausted-task', title: 'Exhausted', maxAttempts: 1 });
+    store.transition(task.id, { status: 'running' });
+    store.transition(task.id, { status: 'interrupted' });
+    store.authorizeRetry(task.id);
+    assert.throws(() => store.transition(task.id, { status: 'running' }),
+      (err: unknown) => err instanceof VirError && err.code === 'ATTEMPTS_EXHAUSTED');
+  });
+
   it('filters tasks by parent and session without exposing mutable stored state', () => {
     const store = createTaskStore({ store: createMemoryStore(), now: () => 70 });
     const parent = store.create({ id: 'parent', title: 'Parent', sessionId: 's1' });
