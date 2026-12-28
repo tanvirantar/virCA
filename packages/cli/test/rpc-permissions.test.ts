@@ -1,0 +1,38 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { attachRpcPermissionBridge, type RpcPermissionRequest } from '../src/rpc-permissions.js';
+
+describe('RPC permission bridge', () => {
+  it('emits requests and resolves explicit allow/deny responses', () => {
+    let notifier: ((request: RpcPermissionRequest) => void) | null = null;
+    const resolved: Array<{ id: string; answer: 'allow' | 'deny' }> = [];
+    const events: Array<Record<string, unknown>> = [];
+    const core = {
+      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifier = value; },
+      resolvePendingPermission(id: string, answer: 'allow' | 'deny') { resolved.push({ id, answer }); return true; },
+    };
+    const receive = attachRpcPermissionBridge(core, (event) => events.push(event));
+    const request: RpcPermissionRequest = { id: 'perm-1', tool: 'run_command', command: 'npm test', reason: 'approval required', createdAt: 1 };
+
+    assert.ok(notifier);
+    notifier!(request);
+    assert.deepEqual(events, [{ type: 'permission_request', ...request }]);
+    assert.equal(receive({ type: 'permission_response', id: 'perm-1', answer: 'allow' }), true);
+    assert.deepEqual(resolved, [{ id: 'perm-1', answer: 'allow' }]);
+  });
+
+  it('rejects malformed, unsupported, and unrelated messages', () => {
+    const resolved: Array<{ id: string; answer: 'allow' | 'deny' }> = [];
+    const core = {
+      setPermissionNotifier() {},
+      resolvePendingPermission(id: string, answer: 'allow' | 'deny') { resolved.push({ id, answer }); return true; },
+    };
+    const receive = attachRpcPermissionBridge(core, () => undefined);
+
+    assert.equal(receive(null), false);
+    assert.equal(receive({ type: 'prompt', id: 'perm-2', answer: 'allow' }), false);
+    assert.equal(receive({ type: 'permission_response', id: 'perm-2', answer: 'always' }), false);
+    assert.equal(receive({ type: 'permission_response', id: 2, answer: 'allow' }), false);
+    assert.deepEqual(resolved, []);
+  });
+});
