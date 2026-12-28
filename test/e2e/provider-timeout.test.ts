@@ -40,7 +40,7 @@ describe('provider timeout', () => {
   });
   after(() => {
     if (serverInfo) {
-      try { serverInfo.closeAllConnections?.(); } catch {}
+      try { serverInfo.closeAllConnections?.(); } catch { /* Server may already be closed. */ }
       serverInfo.close();
     }
     if (mock) {
