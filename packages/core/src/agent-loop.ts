@@ -179,7 +179,17 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   }
   const maxSteps = options.maxSteps ?? 20;
   const timeoutMs = options.timeoutMs ?? 120000;
-  const signal = options.signal;
+  const runController = new AbortController();
+  const externalSignal = options.signal;
+  let timedOut = false;
+  const abortFromParent = () => runController.abort(externalSignal?.reason);
+  if (externalSignal?.aborted) abortFromParent();
+  else externalSignal?.addEventListener('abort', abortFromParent, { once: true });
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    runController.abort(new Error('agent run timed out'));
+  }, Math.max(0, timeoutMs));
+  const signal = runController.signal;
   const provider = options.provider;
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? generateId('cor');
@@ -274,8 +284,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
   while (steps < maxSteps) {
     persistNewMessages();
-    if (signal?.aborted) { cancelled = true; reason = 'cancelled'; break; }
-    if (Date.now() > deadline) { reason = 'timeout'; break; }
+    if (timedOut || Date.now() > deadline) { reason = 'timeout'; break; }
+    if (signal.aborted) { cancelled = true; reason = 'cancelled'; break; }
     steps++;
     // vision check
     if (options.images && options.images.length > 0) {
@@ -289,10 +299,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     try {
       resp = await provider.invoke({ modelId, prompt: '', messages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
     } catch (e: any) {
-      if (signal?.aborted || e?.name === 'AbortError') { cancelled = true; reason = 'cancelled'; break; }
+      if (timedOut) { reason = 'timeout'; break; }
+      if (signal.aborted || e?.name === 'AbortError') { cancelled = true; reason = 'cancelled'; break; }
       reason = 'error: ' + (e?.message ?? e);
       break;
     }
+    if (timedOut) { reason = 'timeout'; break; }
+    if (signal.aborted) { cancelled = true; reason = 'cancelled'; break; }
     let text = String(resp?.text ?? '');
     let calls = Array.isArray(resp?.toolCalls) ? resp.toolCalls : [];
     // text-protocol fallback
@@ -446,6 +459,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   if (options.sessionStore && options.sessionId && sessionRevision !== undefined && reason !== 'completed') {
     options.sessionStore.interrupt(options.sessionId);
   }
+
+  clearTimeout(timeoutHandle);
+  externalSignal?.removeEventListener('abort', abortFromParent);
 
   return {
     finalText: finalTextHolder.text,
