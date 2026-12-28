@@ -37,6 +37,7 @@ import {
   runDurableOrchestration,
   createAgentLoopDurableWorker,
   createAgentLoopDurableVerifier,
+  createAgentLoopDurableSynthesizer,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -448,6 +449,66 @@ describe('@virca/models-department', () => {
     assert.equal(reviewEvidence.filter((record) => record.kind === 'review').length, 1);
     assert.deepEqual(requestTools.map((tool) => tool.name), ['read_workspace']);
     assert.match(reviewerPrompt, /Inspected expected workspace files/);
+  });
+
+  it('synthesizes tied candidates with a distinct read-only model and never self-certifies', async () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-a', 'provider-a', ['tools'], false));
+    registry.register(baseModel('candidate-b', 'provider-b', ['tools'], false));
+    registry.register(baseModel('synthesizer', 'provider-synth', ['tools'], false));
+    let invokedModel = '';
+    let invokedTools: any[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        invokedModel = request.modelId;
+        invokedTools = request.tools ?? [];
+        return { modelId: request.modelId, text: JSON.stringify({
+          output: { decision: 'combined', reasons: ['reason-a', 'reason-b'] },
+          confidence: 0.82,
+          rationale: 'Both candidates agree on the underlying evidence.',
+        }) };
+      },
+    };
+    const synthesize = createAgentLoopDurableSynthesizer({ provider, registry });
+    const result = await synthesize({
+      subtaskId: 'resolve-conflict',
+      objective: 'Combine the two independently reviewed findings',
+      candidates: [
+        { modelId: 'candidate-a', output: { finding: 'A' }, verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-b', output: { finding: 'B' }, verification: 'passed', confidence: 0.9 },
+      ],
+    });
+    assert.equal(invokedModel, 'synthesizer');
+    assert.deepEqual(invokedTools, []);
+    assert.equal(result.modelId, 'synthesizer');
+    assert.deepEqual(result.sourceModelIds, ['candidate-a', 'candidate-b']);
+    assert.equal(result.verification, 'inconclusive');
+    assert.equal(result.confidence, 0.82);
+    assert.deepEqual(result.output, { decision: 'combined', reasons: ['reason-a', 'reason-b'] });
+  });
+
+  it('rejects synthesis without a tie or with a candidate model assigned as synthesizer', async () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    registry.register(baseModel('candidate-a', 'provider-a', ['tools'], false));
+    registry.register(baseModel('candidate-b', 'provider-b', ['tools'], false));
+    const provider = { invoke: async () => ({ text: '{"output":"x","confidence":0.5,"rationale":"ok"}' }) };
+    const synthesize = createAgentLoopDurableSynthesizer({ provider, registry });
+    await assert.rejects(synthesize({
+      subtaskId: 'no-tie', objective: 'Resolve', candidates: [
+        { modelId: 'candidate-a', output: 'A', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-b', output: 'B', verification: 'passed', confidence: 0.8 },
+      ],
+    }), /only valid when top-ranked candidates are tied/);
+    const assigned = createAgentLoopDurableSynthesizer({
+      provider, registry,
+      roleAssignments: { conflict: { specialist: 'candidate-a', reviewer: 'candidate-b', verifier: 'candidate-b', synthesizer: 'candidate-a' } },
+    });
+    await assert.rejects(assigned({
+      subtaskId: 'conflict', objective: 'Resolve', candidates: [
+        { modelId: 'candidate-a', output: 'A', verification: 'passed', confidence: 0.9 },
+        { modelId: 'candidate-b', output: 'B', verification: 'passed', confidence: 0.9 },
+      ],
+    }), /must be independent/);
   });
 
   it('adapts the core agent loop into a model-selected durable worker', async () => {
