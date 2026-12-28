@@ -353,7 +353,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     const store = await ensureDurableWebSession(false);
     let session = store.get(activeSessionId);
     if (!session || session.status === 'completed') return;
-    const key = (role: string, content: string) => role + '\\u0000' + content;
+    const key = (role: string, content: string) => JSON.stringify([role, content]);
     const counts = new Map<string, number>();
     for (const message of session.messages) {
       const k = key(message.role, message.content);
