@@ -58,6 +58,13 @@ export interface TaskStore {
   recoverable(): readonly TaskRecord[];
   recoverOnStartup(): readonly TaskRecord[];
   authorizeRetry(id: string, expectedRevision?: number): TaskRecord;
+  children(parentTaskId: string): readonly TaskRecord[];
+  tree(id: string): TaskTree;
+}
+
+export interface TaskTree {
+  task: TaskRecord;
+  children: TaskTree[];
 }
 
 export interface TaskStoreOptions {
@@ -153,6 +160,13 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const id = input.id ?? idFactory();
       if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
       if (options.store.get(COLLECTION, id) !== undefined) fail('TASK_CONFLICT', `Task already exists: ${id}`, 'conflict');
+      if (input.parentTaskId !== undefined) {
+        if (input.parentTaskId === id) fail('TASK_HIERARCHY_CYCLE', 'A task cannot be its own parent');
+        const parentValue = options.store.get(COLLECTION, input.parentTaskId);
+        if (parentValue === undefined) fail('TASK_PARENT_NOT_FOUND', `Parent task not found: ${input.parentTaskId}`, 'not_found');
+        const parent = validateTask(parentValue);
+        if (['completed', 'failed', 'cancelled'].includes(parent.status)) fail('TASK_PARENT_TERMINAL', 'Cannot add a child to a terminal parent task', 'conflict');
+      }
       const timestamp = now();
       const maxAttempts = input.maxAttempts ?? 2;
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) fail('INVALID_ATTEMPTS', 'maxAttempts must be an integer from 1 to 100');
@@ -179,6 +193,29 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         .filter((task) => !listOptions.sessionId || task.sessionId === listOptions.sessionId)
         .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
     },
+    children(parentTaskId) {
+      if (!parentTaskId || !parentTaskId.trim()) fail('INVALID_ID', 'Parent task id must be non-blank');
+      if (options.store.get(COLLECTION, parentTaskId) === undefined) fail('TASK_NOT_FOUND', `Task not found: ${parentTaskId}`, 'not_found');
+      return options.store.list(COLLECTION).map(validateTask)
+        .filter((task) => task.parentTaskId === parentTaskId)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    },
+    tree(id) {
+      const build = (taskId: string, ancestors: Set<string>): TaskTree => {
+        if (ancestors.has(taskId)) fail('TASK_HIERARCHY_CYCLE', 'Task hierarchy contains a cycle', 'conflict');
+        const value = options.store.get(COLLECTION, taskId);
+        if (value === undefined) fail('TASK_NOT_FOUND', `Task not found: ${taskId}`, 'not_found');
+        const task = validateTask(value);
+        const next = new Set(ancestors);
+        next.add(taskId);
+        const children = options.store.list(COLLECTION).map(validateTask)
+          .filter((candidate) => candidate.parentTaskId === taskId)
+          .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+          .map((child) => build(child.id, next));
+        return { task, children };
+      };
+      return build(id, new Set());
+    },
     transition(id, input) {
       if (!input || !STATUSES.has(input.status)) fail('INVALID_TRANSITION', 'A valid target status is required');
       const current = read(id);
@@ -192,6 +229,11 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
       }
       if (input.status === 'completed' && input.result === undefined) fail('INVALID_TASK_RESULT', 'Completed tasks require a result');
+      if (input.status === 'completed') {
+        const activeChildren = options.store.list(COLLECTION).map(validateTask)
+          .filter((task) => task.parentTaskId === id && !['completed', 'failed', 'cancelled'].includes(task.status));
+        if (activeChildren.length) fail('TASK_CHILDREN_ACTIVE', 'Cannot complete task while child tasks remain non-terminal', 'conflict');
+      }
       if (input.status === 'failed' && (!input.error || typeof input.error.message !== 'string' || !input.error.message.trim())) {
         fail('INVALID_TASK_ERROR', 'Failed tasks require an error message');
       }
