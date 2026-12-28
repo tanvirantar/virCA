@@ -977,6 +977,22 @@ describe('@virca/models-department', () => {
     assert.equal(siblingAborted, true);
   });
 
+  it('validates candidate fan-out limits before provider calls', () => {
+    const registry = createModelRegistry({ store: createMemoryStore() });
+    for (let i = 1; i <= 5; i++) registry.register(baseModel('candidate-' + i, 'provider-' + i, ['tools'], false));
+    const provider = { invoke: async () => ({ text: 'ok' }) };
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider, registry,
+      modelIds: ['candidate-1', 'candidate-2', 'candidate-3', 'candidate-4', 'candidate-5'],
+    }), /exceeds maxCandidates \(4\)/);
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider, registry, modelIds: ['candidate-1', 'candidate-2'], maxCandidates: 1,
+    }), /maxCandidates must be a safe integer of at least 2/);
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider, registry, modelIds: ['candidate-1', 'candidate-2'], maxCandidates: 1.5,
+    }), /maxCandidates must be a safe integer of at least 2/);
+  });
+
   it('validates candidate tool-call limits', () => {
     const registry = createModelRegistry({ store: createMemoryStore() });
     registry.register(baseModel('candidate-one', 'provider-one', ['tools'], false));
@@ -984,7 +1000,7 @@ describe('@virca/models-department', () => {
     assert.throws(() => createAgentLoopDurableCandidateWorker({
       provider: { invoke: async () => ({ text: 'ok' }) },
       registry, modelIds: ['candidate-one', 'candidate-two'], maxToolCalls: -1,
-    }), /maxToolCalls must be a finite non-negative number/);
+    }), /maxToolCalls must be a non-negative safe integer/);
   });
 
 });
