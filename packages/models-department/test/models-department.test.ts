@@ -29,6 +29,7 @@ import {
   createDurableOrchestration,
   readyDurableSubtasks,
   completeDurableOrchestration,
+  startDurableOrchestration,
 } from '../src/index.js';
 
 function baseModel(id: string, pm = id, caps = ['tools'], sens = true, status: 'active' | 'retired' = 'active') {
@@ -232,6 +233,7 @@ describe('@virca/models-department', () => {
     ] });
     const created = createDurableOrchestration({ plan, store: durable, sessionId: 'session-1' });
     assert.equal(durable.children(created.parent.id).length, 3);
+    assert.equal(startDurableOrchestration(durable, created.parent.id).status, 'running');
     assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['research']);
 
     const researchId = created.subtaskTaskIds.research!;
