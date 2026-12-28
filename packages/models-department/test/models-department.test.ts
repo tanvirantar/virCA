@@ -977,6 +977,23 @@ describe('@virca/models-department', () => {
     assert.equal(siblingAborted, true);
   });
 
+  it('enforces candidate batch limits for injected candidate workers', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'injected-candidate-limit', subtasks: [{ id: 'collect' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const candidates = Array.from({ length: 5 }, (_, index) => ({
+      modelId: 'candidate-' + index, output: 'result-' + index,
+      verification: 'passed' as const, confidence: 0.5,
+    }));
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
+      candidateWorker: async () => ({ candidates }),
+      verifier: async () => ({ status: 'passed', verifierId: 'independent', summary: 'Verified' }),
+    });
+    assert.equal(result.reason, 'failed');
+    assert.match(result.failed[0]?.error?.message ?? '', /candidate count exceeds maxCandidates \(4\)/);
+  });
+
   it('validates candidate fan-out limits before provider calls', () => {
     const registry = createModelRegistry({ store: createMemoryStore() });
     for (let i = 1; i <= 5; i++) registry.register(baseModel('candidate-' + i, 'provider-' + i, ['tools'], false));
