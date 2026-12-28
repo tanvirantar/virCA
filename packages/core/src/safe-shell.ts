@@ -50,6 +50,7 @@ const DANGEROUS_PATTERNS: Array<[RegExp, string]> = [
   [/\bwget\b/i, 'wget'],
   [/\bgit\s+push\b/i, 'git push'],
   [/\bgit\s+reset\b/i, 'git reset'],
+  [/\bgit\s+commit\b/i, 'git commit'],
   [/\bdd\b/i, 'dd'],
   [/\bmkfs/i, 'mkfs'],
   [/\bshutdown\b/i, 'shutdown'],
