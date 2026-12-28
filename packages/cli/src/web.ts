@@ -1751,6 +1751,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               maxSteps: 20,
               timeoutMs: REQUEST_TIMEOUT_MS,
               maxToolCalls: readConfig(dir)?.agent?.maxToolCalls ?? 40,
+              contextBudgetTokens: readConfig(dir)?.agent?.contextBudgetTokens ?? 8000,
+              contextKeepLast: readConfig(dir)?.agent?.contextKeepLast ?? 10,
               signal: abortController.signal,
               disabledSkills: loadAuth()?.disabledSkills ?? [],
               planMode: mode === 'plan',
