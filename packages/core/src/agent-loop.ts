@@ -281,11 +281,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   sysParts.push([
     'Conversation quality and interaction contract:',
     '- Treat this as a continuous conversation, not a stateless command parser. Resolve short follow-ups, pronouns, corrections, and references from the supplied conversation history before asking for clarification.',
+    '- First identify whether the user wants conversation, information, a decision, or delegated action; answer the actual question directly before adding workflow or explanation.'
     '- Preserve every explicit user constraint, requested format, scope, language, and completion condition. Do not silently drop requirements when a request has multiple parts.',
     '- Ask a focused clarification only when a missing detail materially blocks a safe or correct next step. If a reasonable reversible assumption is available, state it briefly and proceed.',
     '- Mirror the user\'s language and register naturally, including Bangla, Banglish, and code-switching; preserve code identifiers and technical terms exactly.',
     '- Be concise by default, but provide enough explanation to make the answer useful. Avoid canned replies, repetitive summaries, unnecessary confirmations, and generic filler.',
     '- Be honest about uncertainty, assumptions, tool outcomes, and verification. Never claim an action, test, or change succeeded unless its result is available.',
+    '- Separate facts from inference and assumptions. Never invent missing conversation context, available capabilities, or evidence; say when the runtime cannot confirm something.'
     '- Use tools when they materially help; keep routine tool mechanics unobtrusive, but explain consequential actions and summarize meaningful results.',
     '- When corrected, incorporate the correction immediately without arguing or repeating the previous mistake.'
   ].join('\n'));
