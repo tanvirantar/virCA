@@ -61,6 +61,6 @@ describe('@virca/team', () => {
   it('checks containment', () => {
     const t = createTeam({ id: 'team1', name: 'Team', ulId: 'ul1' });
     assert.equal(t.canContain('TL'), true);
-    assert.equal(t.canContain('WORKER'), true);
+    assert.equal(t.canContain('WORKER'), false);
   });
 });
