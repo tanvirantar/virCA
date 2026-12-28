@@ -133,14 +133,17 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
   // Round-robin among active peers at each parent/tier boundary.
   // This avoids permanently pinning all work to the first registered branch.
   const hierarchyCursor = new Map<string, number>();
+  const hierarchyInFlight = new Map<string, number>();
   function findChildByTier(parentId: string, tier: string): string | undefined {
     const eligible = org.children(parentId)
       .filter((node) => node.tier === tier && node.status === 'active')
       .sort((a, b) => a.id.localeCompare(b.id));
     if (eligible.length === 0) return undefined;
+    const minimum = Math.min(...eligible.map((node) => hierarchyInFlight.get(node.id) ?? 0));
+    const leastLoaded = eligible.filter((node) => (hierarchyInFlight.get(node.id) ?? 0) === minimum);
     const key = parentId + ':' + tier;
     const cursor = hierarchyCursor.get(key) ?? 0;
-    const selected = eligible[cursor % eligible.length]!;
+    const selected = leastLoaded[cursor % leastLoaded.length]!;
     hierarchyCursor.set(key, cursor + 1);
     return selected.id;
   }
@@ -160,6 +163,20 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     const teamId = findChildByTier(ulId, 'TEAM') ?? generateId('team');
     const tlId = findChildByTier(teamId, 'TL') ?? generateId('res');
     return { dhId, unitId, ulId, teamId, tlId };
+  }
+
+  function reserveHierarchy(chain: ReturnType<typeof resolveChainIds>): void {
+    for (const id of [chain.dhId, chain.unitId, chain.ulId, chain.teamId, chain.tlId]) {
+      hierarchyInFlight.set(id, (hierarchyInFlight.get(id) ?? 0) + 1);
+    }
+  }
+
+  function releaseHierarchy(chain: ReturnType<typeof resolveChainIds>): void {
+    for (const id of [chain.dhId, chain.unitId, chain.ulId, chain.teamId, chain.tlId]) {
+      const remaining = Math.max(0, (hierarchyInFlight.get(id) ?? 1) - 1);
+      if (remaining === 0) hierarchyInFlight.delete(id);
+      else hierarchyInFlight.set(id, remaining);
+    }
   }
 
   async function execute(...args: unknown[]): Promise<DepartmentExecutionResult> {
@@ -355,6 +372,10 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       }
     }
 
+    // Reserve a real active hierarchy path before dispatch so concurrent work can balance across branches.
+    const chainIds = resolveChainIds(departmentId);
+    reserveHierarchy(chainIds);
+
     // model selection
     let selectedModelId: string | undefined;
     let selectionError: unknown;
@@ -425,6 +446,8 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       }
     }
 
+    releaseHierarchy(chainIds);
+
     const completedAt = iso(clock);
     let failed = workerResult.status !== 'success';
 
@@ -489,8 +512,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       // ignore snapshot errors
     }
 
-    // build report chain
-    const chainIds = resolveChainIds(departmentId);
+    // Build reports against the hierarchy path reserved before worker dispatch.
 
     // Exercise the complete Department → DH → Unit → UL → Team → TL → Worker chain.
     const dh = createDH({ id: chainIds.dhId, name: 'DH', departmentId, defaultCapacity: 4 });
