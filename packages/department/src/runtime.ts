@@ -126,7 +126,6 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     ulId: string;
     teamId: string;
     tlId: string;
-    workerId: string;
   } {
     const deptNode = org.get(departmentId);
     if (!deptNode) fail(`Unknown department: ${departmentId}`);
@@ -135,7 +134,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     const ulId = (dhId ? findChildByTier(unitId, 'UL') : undefined) ?? generateId('res');
     const teamId = findChildByTier(ulId, 'TEAM') ?? generateId('team');
     const tlId = findChildByTier(teamId, 'TL') ?? generateId('res');
-    return { dhId, unitId, ulId, teamId, tlId, workerId: '' };
+    return { dhId, unitId, ulId, teamId, tlId };
   }
 
   async function execute(...args: unknown[]): Promise<DepartmentExecutionResult> {
