@@ -1,0 +1,76 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runShellCommand } from '../src/index.js';
+
+class MockApprovals {
+  items: any[] = [];
+  request(input: any) {
+    const a = { id: `appr-${this.items.length + 1}`, ...input, status: 'pending' };
+    this.items.push(a);
+    return a;
+  }
+  get(id: string) {
+    return this.items.find((x) => x.id === id);
+  }
+  list() {
+    return [...this.items];
+  }
+  consume(id: string) {
+    const a = this.get(id);
+    if (a) a.status = 'consumed';
+    return a;
+  }
+}
+
+describe('safe shell command execution', () => {
+  it('safe command runs in project root', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-'));
+    const result = runShellCommand({
+      command: 'node -e "process.stdout.write(process.cwd())"',
+      cwd: root,
+    });
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.cwd, path.resolve(root));
+    assert.ok(result.output.includes(path.resolve(root)));
+  });
+
+  it('denied approval blocks risky command', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-'));
+    const file = path.join(root, 'a.txt');
+    fs.writeFileSync(file, 'x', 'utf8');
+    const command = `chmod 600 ${file}`;
+    const approvals = new MockApprovals();
+    approvals.items.push({
+      id: 'denied-1',
+      action: 'shell.exec',
+      resource: command,
+      requestedBy: { id: 'shell' },
+      status: 'denied',
+    });
+    assert.throws(
+      () => runShellCommand({ command, cwd: root, approvals, requestedBy: { kind: 'system', id: 'shell', capabilities: [] } }),
+      /approval denied/i,
+    );
+  });
+
+  it('approved risky command runs', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-'));
+    const file = path.join(root, 'a.txt');
+    fs.writeFileSync(file, 'x', 'utf8');
+    const command = `chmod 600 ${file}`;
+    const approvals = new MockApprovals();
+    approvals.items.push({
+      id: 'approved-1',
+      action: 'shell.exec',
+      resource: command,
+      requestedBy: { id: 'shell' },
+      status: 'approved',
+    });
+    const result = runShellCommand({ command, cwd: root, approvals, requestedBy: { kind: 'system', id: 'shell', capabilities: [] } });
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.risky, true);
+  });
+});

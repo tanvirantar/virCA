@@ -1,0 +1,29 @@
+{
+  "name": "@virca/coo",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "COO operational planning and coordination",
+  "main": "./dist/packages/coo/src/index.js",
+  "types": "./dist/packages/coo/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/packages/coo/src/index.d.ts",
+      "import": "./dist/packages/coo/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4",
+    "@virca/contracts": "^0.2.4",
+    "@virca/org": "^0.2.4",
+    "@virca/department": "^0.2.4",
+    "@virca/scheduler": "^0.2.4",
+    "@virca/taskstore": "^0.2.4",
+    "@virca/audit": "^0.2.4"
+  }
+}

@@ -1,0 +1,198 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { safeWriteFile } from './safe-file.js';
+export function storageRoot(opts) {
+    if (typeof opts === 'string')
+        return path.resolve(opts);
+    return path.resolve(opts?.root ?? process.cwd());
+}
+function resolve(root, p) {
+    if (!p || p === '.' || p === './')
+        return root;
+    if (path.isAbsolute(p))
+        return p;
+    return path.resolve(root, p);
+}
+export function storageLs(root, dir = '.') {
+    const base = resolve(root, dir);
+    const entries = fs.readdirSync(base, { withFileTypes: true });
+    return entries.map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file', path: path.join(dir === '.' ? '' : dir, e.name) }));
+}
+export const lsStorage = storageLs;
+export function storageRead(root, filePath, encoding = 'utf8') {
+    const target = resolve(root, filePath);
+    return fs.readFileSync(target, encoding);
+}
+export const readFileStorage = storageRead;
+export const readStorage = storageRead;
+export function storageWrite(root, filePath, content) {
+    return safeWriteFile(root, filePath, content, { encoding: 'utf8', allowOverwrite: true, force: true, approved: true });
+}
+export const writeFileStorage = storageWrite;
+export const writeStorage = storageWrite;
+export function storageEdit(root, filePath, oldText, newText) {
+    const target = resolve(root, filePath);
+    const current = fs.readFileSync(target, 'utf8');
+    if (!current.includes(oldText))
+        return false;
+    fs.writeFileSync(target, current.replace(oldText, newText), 'utf8');
+    return true;
+}
+export const editFileStorage = storageEdit;
+export const editStorage = storageEdit;
+export function storageMkdir(root, dirPath) {
+    const target = resolve(root, dirPath);
+    fs.mkdirSync(target, { recursive: true });
+    return target;
+}
+export const mkdirStorage = storageMkdir;
+export const createDir = storageMkdir;
+export function storageRemove(root, targetPath, recursive = true) {
+    const target = resolve(root, targetPath);
+    const st = fs.statSync(target);
+    if (st.isDirectory())
+        fs.rmSync(target, { recursive, force: true });
+    else
+        fs.unlinkSync(target);
+}
+export const rmStorage = storageRemove;
+export const removeStorage = storageRemove;
+export const deleteStorage = storageRemove;
+export function storageRename(root, fromPath, toPath) {
+    const from = resolve(root, fromPath);
+    const to = resolve(root, toPath);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(from, to);
+    return to;
+}
+export const renameStorage = storageRename;
+export const moveStorage = storageRename;
+export const move = storageRename;
+export function storageCopy(root, fromPath, toPath) {
+    const from = resolve(root, fromPath);
+    const to = resolve(root, toPath);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    const st = fs.statSync(from);
+    if (st.isDirectory()) {
+        fs.cpSync(from, to, { recursive: true });
+    }
+    else {
+        fs.copyFileSync(from, to);
+    }
+    return to;
+}
+export const copyStorage = storageCopy;
+export const copy = storageCopy;
+export function storageGrep(root, pattern, dir = '.') {
+    const base = resolve(root, dir);
+    const results = [];
+    const regex = new RegExp(pattern);
+    function walk(d) {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const full = path.join(d, e.name);
+            if (e.isDirectory()) {
+                if (e.name !== 'node_modules' && e.name !== '.git')
+                    walk(full);
+            }
+            else {
+                try {
+                    const content = fs.readFileSync(full, 'utf8');
+                    content.split(/\r?\n/).forEach((line, i) => {
+                        if (regex.test(line))
+                            results.push({ file: path.relative(base, full), line: i + 1, text: line });
+                    });
+                }
+                catch { }
+            }
+        }
+    }
+    walk(base);
+    return results;
+}
+export const grepStorage = storageGrep;
+export function storageFind(root, namePattern, dir = '.') {
+    const base = resolve(root, dir);
+    const regex = new RegExp(namePattern);
+    const results = [];
+    function walk(d) {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const full = path.join(d, e.name);
+            if (regex.test(e.name))
+                results.push(path.relative(base, full));
+            if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git')
+                walk(full);
+        }
+    }
+    walk(base);
+    return results;
+}
+export const findStorage = storageFind;
+export const find = storageFind;
+export function storageBash(command, cwd, timeoutMs = 30000) {
+    const r = spawnSync(command, { shell: true, cwd: cwd ? path.resolve(cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
+    return { stdout: r.stdout || '', stderr: r.stderr || '', status: r.status ?? (r.error ? 1 : 0) };
+}
+export const bashStorage = storageBash;
+export const bash = storageBash;
+export const runBash = storageBash;
+export function storageClipboardSet(text) {
+    spawnSync('termux-clipboard-set', { input: text, encoding: 'utf8' });
+}
+export const clipboardSet = storageClipboardSet;
+export const termuxClipboardSet = storageClipboardSet;
+export function storageClipboardGet() {
+    const r = spawnSync('termux-clipboard-get', { encoding: 'utf8' });
+    return r.stdout || '';
+}
+export const clipboardGet = storageClipboardGet;
+export const termuxClipboardGet = storageClipboardGet;
+export function storageOpen(filePath) {
+    spawnSync('termux-open', [filePath], { encoding: 'utf8' });
+}
+export const openFile = storageOpen;
+export const termuxOpen = storageOpen;
+export function createStorageTools(rootOrOpts) {
+    const root = storageRoot(rootOrOpts);
+    return {
+        root,
+        ls: (dir) => storageLs(root, dir),
+        list: (dir) => storageLs(root, dir),
+        read: (filePath, encoding) => storageRead(root, filePath, encoding),
+        write: (filePath, content) => storageWrite(root, filePath, content),
+        edit: (filePath, oldText, newText) => storageEdit(root, filePath, oldText, newText),
+        mkdir: (dirPath) => storageMkdir(root, dirPath),
+        rm: (targetPath, recursive) => storageRemove(root, targetPath, recursive),
+        remove: (targetPath, recursive) => storageRemove(root, targetPath, recursive),
+        rename: (fromPath, toPath) => storageRename(root, fromPath, toPath),
+        move: (fromPath, toPath) => storageRename(root, fromPath, toPath),
+        copy: (fromPath, toPath) => storageCopy(root, fromPath, toPath),
+        grep: (pattern, dir) => storageGrep(root, pattern, dir),
+        find: (namePattern, dir) => storageFind(root, namePattern, dir),
+        bash: (command, cwd, timeoutMs) => storageBash(command, cwd ?? root, timeoutMs),
+        clipboardSet: storageClipboardSet,
+        clipboardGet: storageClipboardGet,
+        open: storageOpen,
+    };
+}
+export const createTermuxStorageTools = createStorageTools;
+export const createTermuxStorage = createStorageTools;
+export const termuxStorageTools = createStorageTools;
+export function ensureTermuxStorageSymlink() {
+    try {
+        const home = process.env.HOME || '';
+        const storage = path.join(home, 'storage');
+        if (home && !fs.existsSync(storage)) {
+            try {
+                spawnSync('termux-setup-storage', { encoding: 'utf8' });
+            }
+            catch { }
+        }
+    }
+    catch { }
+}
+export function termuxStoragePaths() {
+    const home = process.env.HOME || '';
+    return ['/storage/emulated/0', path.join(home, 'storage'), path.join(home, 'storage', 'shared')].filter(Boolean);
+}
+//# sourceMappingURL=storage.js.map
