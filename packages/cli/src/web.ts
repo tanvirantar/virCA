@@ -382,6 +382,40 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     }
   }
 
+  // Recover the most recent unfinished durable conversation before the
+  // HTTP server begins accepting requests. This is a startup-only operation:
+  // read-only session endpoints never select, resume, or create an active turn.
+  async function restoreDurableWebSessionAtStartup() {
+    const store = await ensureDurableWebSession(false);
+    if (!activeSessionId) {
+      const candidates = store.recoverable();
+      const latest = candidates[0];
+      if (!latest) return;
+      activeSessionId = latest.id;
+    }
+    let session = store.get(activeSessionId);
+    if (!session) {
+      activeSessionId = null;
+      return;
+    }
+    if (session.status === 'completed') {
+      activeSessionId = null;
+      return;
+    }
+    if (session.status === 'interrupted') session = store.resume(session.id);
+    activeSessionCreated = session.createdAt;
+    messages.splice(0, messages.length, ...session.messages.map((message: any) => ({
+      id: message.metadata?.legacyMessageId || message.id,
+      role: message.role,
+      text: message.content,
+      ts: message.metadata?.legacyTimestamp || message.createdAt,
+      ...(message.metadata?.tool_calls ? { toolCalls: message.metadata.tool_calls } : {}),
+    })));
+    try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id: session.id })); }
+    catch { /* durable store remains the source of truth */ }
+  }
+  await restoreDurableWebSessionAtStartup();
+
   // Log ring buffer (last 500 lines)
   const MAX_LOG = 500;
   const logRing: any[] = [];
