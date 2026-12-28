@@ -271,7 +271,7 @@ describe('@virca/models-department', () => {
     const claimed = claimReadyDurableSubtasks(durable, created.parent.id, 1);
     assert.equal(claimed.length, 1);
     assert.equal(claimed[0]!.status, 'running');
-    assert.equal(claimReadyDurableSubtasks(durable, created.parent.id, 5).length, 1);
+    assert.equal(readyDurableSubtasks(durable, created.parent.id).length, 1);
     const alphaId = created.subtaskTaskIds.alpha!;
     assert.throws(() => completeDurableSubtask(durable, created.parent.id, alphaId, {
       subtaskId: 'wrong-task', output: { summary: 'bad' }, evidenceRefs: [],
