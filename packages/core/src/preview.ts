@@ -204,7 +204,8 @@ export async function captureScreenshot(url: string, options?: { root?: unknown;
     playwright = await import('playwright');
   } catch {
     try {
-      playwright = await import('puppeteer');
+      const puppeteerModule = 'puppeteer';
+      playwright = await import(puppeteerModule);
     } catch {
       playwright = null;
     }
