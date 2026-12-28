@@ -27,7 +27,9 @@
     "profile:cpu": "node --cpu-prof",
     "profile:heap": "node --heap-prof",
     "release": "node scripts/release.mjs",
-    "smoke:install": "node scripts/smoke-install.mjs"
+    "smoke:install": "node scripts/smoke-install.mjs",
+    "test:standard": "node --test --test-concurrency=4 'dist/packages/**/*.test.js' 'dist/tests/CEO/**/*.test.js' 'dist/test/environment.test.js' 'dist/test/security.test.js'",
+    "test:full": "node --test 'dist/**/*.test.js'"
   },
   "dependencies": {
     "pino": "^10.4.0"
