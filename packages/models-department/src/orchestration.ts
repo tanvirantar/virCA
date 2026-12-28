@@ -1050,7 +1050,7 @@ export async function runDurableOrchestration(
           const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
           if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' || !synthesized.modelId.trim() ||
               expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
-              decision.synthesisCandidates!.some((candidate) => candidate.modelId === synthesized.modelId) ||
+              disallowedVerifierIds.includes(synthesized.modelId) ||
               synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
               !Array.isArray(synthesized.evidenceRefs) || synthesized.verification !== 'inconclusive') {
             fail('synthesizer returned invalid identity, provenance, confidence, evidence or verification state');
