@@ -982,8 +982,22 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
         const prov = await createProviderInstance(p);
-        try { await prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'c' }); json(res, 200, { ok: true }); }
-        catch (e: any) { json(res, 200, { ok: false, error: e?.message ?? String(e) }); }
+        const timeoutMs = Math.max(1, Number(process.env.VIRCA_PROVIDER_TEST_TIMEOUT_MS) || 30_000);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'c' }),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error(`Provider test timed out after ${timeoutMs}ms`)), timeoutMs);
+              timeout.unref?.();
+            }),
+          ]);
+          json(res, 200, { ok: true });
+        } catch (e: any) {
+          json(res, 200, { ok: false, error: e?.message ?? String(e) });
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
         return;
       }
       if (pathname === '/api/health' && req.method === 'GET') {
