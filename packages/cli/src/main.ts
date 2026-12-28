@@ -8,6 +8,7 @@ import { seedOrganization, seedDemoCapability, CANONICAL_DEPARTMENTS, DEPARTMENT
 import { describeRuntime } from '@virca/runtime';
 import { readConfig, writeConfigIfAbsent } from './io.js';
 import { PROVIDER_CATALOG } from './catalog.js';
+import { attachRpcPermissionBridge } from './rpc-permissions.js';
 
 const VERSION = '0.3.6';
 
@@ -200,16 +201,21 @@ async function cmdRun(argv: string[]) {
   const rpcMode = String(flags.mode ?? '') === 'rpc';
   if (rpcMode) {
     const coreMod = await import('@virca/core');
-    coreMod.setPermissionNotifier((req: any) => { try { coreMod.resolvePendingPermission(req.id, 'allow'); } catch {} });
     const rlMod = await import('node:readline');
     const rl = rlMod.createInterface({ input: process.stdin, crlfDelay: Infinity });
     const emit = (obj: any) => process.stdout.write(JSON.stringify(obj) + '\n');
+    const receivePermissionResponse = attachRpcPermissionBridge(coreMod, emit);
     emit({ type: 'session_start', ts: Date.now() });
     let cancelController: AbortController | null = null;
     rl.on('line', async (line: string) => {
       let msg: any = null;
       try { msg = JSON.parse(line); } catch { msg = { type: 'prompt', text: line.trim() }; }
       if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'permission_response') {
+        const resolved = receivePermissionResponse(msg);
+        emit({ type: 'permission_response_result', id: msg.id, resolved, ts: Date.now() });
+        return;
+      }
       if (msg.type === 'cancel') {
         try { cancelController?.abort(); } catch {}
         emit({ type: 'cancel', ts: Date.now() });
@@ -248,7 +254,8 @@ async function cmdRun(argv: string[]) {
   }
   const runStart = Date.now();
   const coreMod = await import('@virca/core');
-  coreMod.setPermissionNotifier((req: any) => { try { coreMod.resolvePendingPermission(req.id, 'allow'); } catch {} });
+  // Non-interactive CLI runs have no human approval channel; ask decisions fail closed.
+  coreMod.setPermissionNotifier(null);
   let res: any;
   let jsonMode = false;
   try {
