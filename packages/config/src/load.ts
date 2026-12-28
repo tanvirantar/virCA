@@ -21,7 +21,7 @@ const ALLOWED_LIMITS_KEYS = new Set(['maxTaskConcurrency', 'maxQueueDepth', 'def
 const ALLOWED_PROVIDERS_KEYS = new Set(['defaultProviderId', 'provider']);
 const ALLOWED_PROVIDER_BLOCK_KEYS = new Set(['kind', 'baseUrl', 'model', 'apiKeyEnv']);
 const ALLOWED_ORG_KEYS = new Set(['enabledDepartments']);
-const ALLOWED_AGENT_KEYS = new Set(['maxToolCalls']);
+const ALLOWED_AGENT_KEYS = new Set(['maxToolCalls', 'contextBudgetTokens', 'contextKeepLast']);
 
 const PROFILES = new Set(['development', 'test', 'production']);
 const DRIVERS = new Set(['memory', 'file']);
@@ -204,7 +204,9 @@ function validateConfig(candidate: unknown): AppConfig {
   if (!isPlainObject(agentRaw)) fail('Config.agent must be a plain object');
   rejectUnknownKeys(agentRaw, ALLOWED_AGENT_KEYS, 'Config.agent');
   const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
-  const agent: AgentConfig = Object.freeze({ maxToolCalls });
+  const contextBudgetTokens = validatePositiveInt(agentRaw['contextBudgetTokens'], 'Config.agent.contextBudgetTokens');
+  const contextKeepLast = validatePositiveInt(agentRaw['contextKeepLast'], 'Config.agent.contextKeepLast');
+  const agent: AgentConfig = Object.freeze({ maxToolCalls, contextBudgetTokens, contextKeepLast });
 
   let projectRoot: string | undefined;
   if (candidate['projectRoot'] !== undefined) {
