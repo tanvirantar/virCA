@@ -26,7 +26,7 @@ function auditEvent(audit: ProviderRuntimeOptions['audit'], input: Record<string
   try { audit.record(input); } catch { /* audit failures must not break inference */ }
 }
 
-function resolveTarget(models: ModelRegistry, providers: ProviderRuntimeOptions['providers>, modelId: string) {
+function resolveTarget(models: ModelRegistry, providers: ProviderRuntimeOptions['providers'], modelId: string) {
   let model: ModelRecord;
   try {
     model = models.resolve(modelId);
