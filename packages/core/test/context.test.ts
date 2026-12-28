@@ -3,29 +3,51 @@ import assert from 'node:assert/strict';
 import { trimToolOutputs, compactHistory, manageContext } from '../src/index.js';
 
 describe('context manager', () => {
-  it('trims old tool output with marker', () => {
-    const msgs: any[] = [{ role: 'tool', content: 'x'.repeat(1000) }];
-    const out: any = trimToolOutputs(msgs, { maxToolOutputChars: 10 });
-    assert.match(out[0].content, /\[trimmed\]/);
+  it('trims oversized tool output while preserving both beginning and ending evidence', () => {
+    const output = 'BEGIN-' + 'x'.repeat(1000) + '-END';
+    const result = trimToolOutputs([{ role: 'tool', content: output }], { maxToolOutputChars: 300 });
+    assert.ok(result[0]!.content!.startsWith('BEGIN-'));
+    assert.ok(result[0]!.content!.endsWith('-END'));
+    assert.match(result[0]!.content!, /omitted from model context/);
   });
 
-  it('compacts long history while keeping goal and evidence', () => {
-    const msgs: any[] = [
-      { role: 'system', content: 'system' },
-      { role: 'user', content: 'GOAL: do thing' },
-      ...Array.from({ length: 20 }, (_, i) => ({ role: 'assistant', content: `step ${i}` })),
-      { role: 'tool', content: 'evidence: passed' },
+  it('compacts long history into user-level context, never a new system instruction', () => {
+    const messages: any[] = [
+      { role: 'system', content: 'system policy' },
+      { role: 'user', content: 'First goal: preserve this request' },
+      ...Array.from({ length: 20 }, (_, index) => ({ role: 'assistant', content: 'decision ' + index })),
+      { role: 'user', content: 'Latest follow-up: continue the migration' },
     ];
-    const out: any = compactHistory(msgs, { keepLast: 3 });
-    const text = out.map((m: any) => m.content).join('\n');
-    assert.match(text, /GOAL: do thing/);
-    assert.match(text, /Context summary/);
+    const result = compactHistory(messages, { keepLast: 3 });
+    assert.ok(result.some((message) => message.role === 'system' && message.content === 'system policy'));
+    const summary = result.find((message) => String(message.content).includes('Earlier conversation summary'));
+    assert.equal(summary?.role, 'user');
+    assert.match(summary!.content!, /First goal: preserve this request/);
+    assert.match(result[result.length - 1]!.content!, /Latest follow-up/);
   });
 
-  it('stays within budget', () => {
-    const msgs: any[] = [{ role: 'user', content: 'g'.repeat(10000) }];
-    const out: any = manageContext(msgs, { budgetTokens: 10 });
-    const total = out.reduce((s: number, m: any) => s + Math.ceil(String(m.content || '').length / 4), 0);
-    assert.ok(total <= 10 || out.length <= 3);
+  it('keeps assistant tool-call messages paired with their tool results', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'do the task' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', name: 'read_file' }] },
+      { role: 'tool', tool_call_id: 'call-1', content: 'file contents' },
+      ...Array.from({ length: 12 }, (_, index) => ({ role: 'assistant', content: 'step ' + index })),
+    ];
+    const result = compactHistory(messages, { keepLast: 3 });
+    const callIndex = result.findIndex((message) => message.tool_calls?.some((call: any) => call.id === 'call-1'));
+    const toolIndex = result.findIndex((message) => message.role === 'tool' && message.tool_call_id === 'call-1');
+    assert.ok(callIndex >= 0);
+    assert.ok(toolIndex > callIndex);
+  });
+
+  it('keeps the latest user request while applying a bounded context budget', () => {
+    const messages: any[] = [
+      { role: 'system', content: 'system' },
+      ...Array.from({ length: 30 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'old turn ' + index + ' ' + 'x'.repeat(300) })),
+      { role: 'user', content: 'LATEST REQUEST MUST SURVIVE' },
+    ];
+    const result = manageContext(messages, { budgetTokens: 256, keepLast: 4, maxToolOutputChars: 300 });
+    assert.ok(result.some((message) => String(message.content).includes('LATEST REQUEST MUST SURVIVE')));
+    assert.ok(result.length <= 8);
   });
 });
