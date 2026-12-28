@@ -162,7 +162,31 @@ describe('@virca/persistence - Repository', () => {
   });
 });
 
-describe('@virca/persistence - Sessions', () => {\n  it('persists messages and recovers an interrupted session after store restart', () => {\n    const dir = mkdtempSync(join(tmpdir(), 'virca-sessions-'));\n    try {\n      const first = createSessionStore({ store: createFileStore({ dir }), now: () => 100 });\n      first.create({ id: 'session-1', title: 'Repo task' });\n      first.append('session-1', { role: 'user', content: 'Fix the build' });\n      first.append('session-1', { role: 'assistant', content: 'I will inspect the failing package.' });\n      first.interrupt('session-1');\n      const restarted = createSessionStore({ store: createFileStore({ dir }), now: () => 200 });\n      const recovered = restarted.recoverable();\n      assert.equal(recovered.length, 1);\n      assert.equal(recovered[0]!.status, 'interrupted');\n      assert.equal(recovered[0]!.messages.length, 2);\n      assert.equal(recovered[0]!.messages[0]!.content, 'Fix the build');\n      assert.equal(restarted.resume('session-1').status, 'active');\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  });\n\n  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('rejects duplicate message ids and invalid message metadata', () => {
+describe('@virca/persistence - Sessions', () => {\n  it('persists messages and recovers an interrupted session after store restart', () => {\n    const dir = mkdtempSync(join(tmpdir(), 'virca-sessions-'));\n    try {\n      const first = createSessionStore({ store: createFileStore({ dir }), now: () => 100 });\n      first.create({ id: 'session-1', title: 'Repo task' });\n      first.append('session-1', { role: 'user', content: 'Fix the build' });\n      first.append('session-1', { role: 'assistant', content: 'I will inspect the failing package.' });\n      first.interrupt('session-1');\n      const restarted = createSessionStore({ store: createFileStore({ dir }), now: () => 200 });\n      const recovered = restarted.recoverable();\n      assert.equal(recovered.length, 1);\n      assert.equal(recovered[0]!.status, 'interrupted');\n      assert.equal(recovered[0]!.messages.length, 2);\n      assert.equal(recovered[0]!.messages[0]!.content, 'Fix the build');\n      assert.equal(restarted.resume('session-1').status, 'active');\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  });\n\n  it('imports a validated session without overwriting an existing id', () => {
+    const source = createSessionStore({ store: createMemoryStore(), now: () => 10 });
+    source.create({ id: 'session-export' });
+    source.append('session-export', { role: 'user', content: 'portable history' });
+    const record = source.get('session-export')!;
+    const target = createSessionStore({ store: createMemoryStore() });
+    const imported = target.import(record);
+    assert.deepEqual(imported, record);
+    assert.equal(target.get('session-export')!.messages[0]!.content, 'portable history');
+    assert.throws(
+      () => target.import(record),
+      (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT',
+    );
+  });
+
+  it('rejects malformed session imports without writing records', () => {
+    const sessions = createSessionStore({ store: createMemoryStore() });
+    assert.throws(
+      () => sessions.import({ id: 'bad', status: 'active', messages: [], createdAt: 2, updatedAt: 1, revision: 1 } as any),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_SESSION',
+    );
+    assert.equal(sessions.get('bad'), undefined);
+  });
+
+  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('rejects duplicate message ids and invalid message metadata', () => {
     const store = createMemoryStore();
     const sessions = createSessionStore({ store, now: () => 10, idFactory: () => 'message-fixed' });
     sessions.create({ id: 'session-integrity' });
