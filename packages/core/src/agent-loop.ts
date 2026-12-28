@@ -251,7 +251,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     '- Be honest about uncertainty, assumptions, tool outcomes, and verification. Never claim an action, test, or change succeeded unless its result is available.',
     '- Use tools when they materially help; keep routine tool mechanics unobtrusive, but explain consequential actions and summarize meaningful results.',
     '- When corrected, incorporate the correction immediately without arguing or repeating the previous mistake.'
-  ].join('\\n'));
+  ].join('\n'));
   if (options.systemPrompt) sysParts.push(options.systemPrompt);
   const repositoryInstructions = loadRepositoryInstructions(root);
   if (repositoryInstructions) sysParts.push(repositoryInstructions);
