@@ -727,6 +727,8 @@ export interface AgentLoopDurableCandidateWorkerOptions {
   readonly systemPrompt?: string;
   readonly tools?: readonly AgentTool[];
   readonly timeoutMs?: number;
+  /** Maximum tool-handler executions per candidate agent; defaults to the core limit (40). */
+  readonly maxToolCalls?: number;
   /** Candidate outputs are unverified by default; confidence is a ranking hint, not proof. */
   readonly confidence?: number;
 }
@@ -753,6 +755,9 @@ export function createAgentLoopDurableCandidateWorker(
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     fail('candidate timeoutMs must be a positive finite number');
   }
+  if (options.maxToolCalls !== undefined && (!Number.isFinite(options.maxToolCalls) || options.maxToolCalls < 0)) {
+    fail('candidate maxToolCalls must be a finite non-negative number');
+  }
   const models = options.modelIds.map((id) => {
     const model = options.registry.get(id.trim());
     if (!model || model.status !== 'active') fail('candidate model is unavailable or inactive: ' + id);
@@ -761,10 +766,14 @@ export function createAgentLoopDurableCandidateWorker(
   const readOnlyTools = (options.tools ?? []).filter((tool) => tool.readOnly === true);
   return async ({ task, parentTaskId, signal }) => {
     if (signal?.aborted) throw new Error('candidate collection cancelled before start');
+    const controller = new AbortController();
+    const relayAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', relayAbort, { once: true });
+    if (signal?.aborted) relayAbort();
     const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
     const inputText = typeof task.input === 'string' ? task.input : task.input === undefined ? '' : JSON.stringify(task.input);
-    const candidates = await Promise.all(models.map(async (model) => {
-      if (signal?.aborted) throw new Error('candidate collection cancelled');
+    const candidateRuns = models.map(async (model) => {
+      if (controller.signal.aborted) throw new Error('candidate collection cancelled');
       const prompt = [
         'Independently solve this orchestration subtask. Produce a concise, self-contained proposed result.',
         'Do not assume other candidate models are correct; this run is independent.',
@@ -778,9 +787,10 @@ export function createAgentLoopDurableCandidateWorker(
         provider: options.provider,
         modelId: options.resolveModelId?.(model) ?? model.internalId,
         prompt,
-        signal,
+        signal: controller.signal,
         planMode: true,
         tools: readOnlyTools,
+        ...(options.maxToolCalls !== undefined ? { maxToolCalls: options.maxToolCalls } : {}),
         ...(options.root !== undefined ? { root: options.root } : {}),
         systemPrompt: [
           'You are an independent candidate-generation agent. Work read-only.',
@@ -798,9 +808,19 @@ export function createAgentLoopDurableCandidateWorker(
         verification: 'inconclusive' as const,
         confidence,
       };
-    }));
-    if (signal?.aborted) throw new Error('candidate collection cancelled after model completion');
-    return { candidates };
+    });
+    try {
+      const candidates = await Promise.all(candidateRuns);
+      if (signal?.aborted) throw new Error('candidate collection cancelled after model completion');
+      return { candidates };
+    } catch (error) {
+      // A failed candidate invalidates the batch; stop all sibling model runs.
+      controller.abort(error);
+      await Promise.allSettled(candidateRuns);
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', relayAbort);
+    }
   };
 }
 
