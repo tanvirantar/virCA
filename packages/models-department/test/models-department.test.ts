@@ -218,6 +218,30 @@ describe('@virca/models-department', () => {
     assert.equal(tied.synthesisRequired, true);
   });
 
+
+  it('persists orchestration parent and dependencies, then restores ready work from durable state', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore(), now: (() => { let n = 1000; return () => n++; })() });
+    const plan = decomposeTask({ taskId: 'persisted-plan', subtasks: [
+      { id: 'research', title: 'Research', role: 'specialist' },
+      { id: 'implement', title: 'Implement', dependsOn: ['research'], role: 'specialist' },
+      { id: 'review', title: 'Review', dependsOn: ['implement'], role: 'reviewer' },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable, sessionId: 'session-1' });
+    assert.equal(durable.children(created.parent.id).length, 3);
+    assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['research']);
+
+    const researchId = created.subtaskTaskIds.research!;
+    durable.transition(researchId, { status: 'running' });
+    durable.transition(researchId, { status: 'completed', result: { notes: 'done' } });
+    assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['implement']);
+
+    const implementId = created.subtaskTaskIds.implement!;
+    durable.transition(implementId, { status: 'running' });
+    durable.transition(implementId, { status: 'completed', result: { code: 'done' } });
+    assert.deepEqual(readyDurableSubtasks(durable, created.parent.id).map((task) => task.metadata?.subtaskId), ['review']);
+  });
+
   it('orchestration applies recovery rules', () => {
     assert.equal(decideRecovery({ failureKind: 'provider', attempts: 0, alternativesAvailable: true } as any).action, 'retry_same');
     assert.equal(decideRecovery({ failureKind: 'provider', attempts: 1, alternativesAvailable: true } as any).action, 'replace_model');
