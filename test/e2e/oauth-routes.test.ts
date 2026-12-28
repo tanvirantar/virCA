@@ -22,8 +22,8 @@ before(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oauthhome-'));
   process.env.HOME = tmp;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'oauthwork-'));
-  const imp = new Function('p', 'return import(p)');
-  const web = await imp('/workspace/chats/609f29f213d4fdee599b4b0d/virca-repo/packages/cli/dist/web.js');
+  const webPath = path.resolve(process.cwd(), 'packages/cli/dist/web.js');
+  const web = await import(webPath);
   serverInfo = await web.createWebServer({ port: 0, dir: work });
   token = serverInfo.token;
   baseUrl = `http://127.0.0.1:${serverInfo.port}`;
@@ -35,7 +35,8 @@ after(async () => {
 
 describe('oauth start routes', () => {
   it('returns url or device code for every provider', async () => {
-    const { OAUTH_PROVIDERS } = await import('/workspace/chats/609f29f213d4fdee599b4b0d/virca-repo/packages/oauth/dist/providers.js');
+    const oauthPath = path.resolve(process.cwd(), 'packages/oauth/dist/providers.js');
+    const { OAUTH_PROVIDERS } = await import(oauthPath);
     const restore = mockFetch(() => ({ device_code: 'dc', user_code: 'uc', verification_uri: 'https://verify', verificationUrl: 'https://verify', url: 'https://verify', authUrl: 'https://verify', state: 'st', code: 'devcode', client_id: 'cid', client_secret: 'csec', clientId: 'cid', clientSecret: 'csec', access_token: 'tok', token: 'tok', status: 'approved', userCode: 'uc', expires_in: 300, interval: 5, codeUrl: 'https://verify' }));
     for (const p of OAUTH_PROVIDERS) {
       const r = await fetch(`${baseUrl}/api/providers/${p.id}/oauth/start?token=${token}`, { method: 'POST', headers: { 'X-Virca-Token': token, 'Content-Type': 'application/json' } });
