@@ -727,6 +727,8 @@ export interface AgentLoopDurableCandidateWorkerOptions {
   readonly systemPrompt?: string;
   readonly tools?: readonly AgentTool[];
   readonly timeoutMs?: number;
+  /** Maximum number of candidate agents launched for one subtask; defaults to 4. */
+  readonly maxCandidates?: number;
   /** Maximum tool-handler executions per candidate agent; defaults to the core limit (40). */
   readonly maxToolCalls?: number;
   /** Candidate outputs are unverified by default; confidence is a ranking hint, not proof. */
@@ -755,8 +757,15 @@ export function createAgentLoopDurableCandidateWorker(
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     fail('candidate timeoutMs must be a positive finite number');
   }
-  if (options.maxToolCalls !== undefined && (!Number.isFinite(options.maxToolCalls) || options.maxToolCalls < 0)) {
-    fail('candidate maxToolCalls must be a finite non-negative number');
+  if (options.maxToolCalls !== undefined && (!Number.isSafeInteger(options.maxToolCalls) || options.maxToolCalls < 0)) {
+    fail('candidate maxToolCalls must be a non-negative safe integer');
+  }
+  const maxCandidates = options.maxCandidates ?? 4;
+  if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 2) {
+    fail('candidate maxCandidates must be a safe integer of at least 2');
+  }
+  if (options.modelIds.length > maxCandidates) {
+    fail('candidate model count exceeds maxCandidates (' + maxCandidates + ')');
   }
   const models = options.modelIds.map((id) => {
     const model = options.registry.get(id.trim());
