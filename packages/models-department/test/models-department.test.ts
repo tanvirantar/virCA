@@ -543,7 +543,10 @@ describe('@virca/models-department', () => {
       { id: 'implement', title: 'Implement the requested feature', requiredCapabilities: ['tools'] },
     ] });
     const created = createDurableOrchestration({ plan, store: durable });
-    const worker = createAgentLoopDurableWorker({ provider, registry, maxToolCalls: 4 });
+    const worker = createAgentLoopDurableWorker({ provider, registry, maxToolCalls: 4, contextBudgetTokens: 640, contextKeepLast: 3 });
+    assert.throws(() => createAgentLoopDurableWorker({ provider, registry, maxToolCalls: 1.5 }), /maxToolCalls/);
+    assert.throws(() => createAgentLoopDurableWorker({ provider, registry, contextBudgetTokens: 10.5 }), /contextBudgetTokens/);
+    assert.throws(() => createAgentLoopDurableWorker({ provider, registry, contextKeepLast: 0 }), /contextKeepLast/);
     const result = await runDurableOrchestration(durable, created.parent.id, worker);
     assert.equal(invokedModel, 'worker-model');
     assert.equal(result.reason, 'completed');
@@ -944,6 +947,9 @@ describe('@virca/models-department', () => {
     assert.throws(() => createAgentLoopDurableCandidateWorker({
       provider: { invoke: async () => ({ text: 'ok' }) }, registry, modelIds: ['candidate-one', 'missing'],
     }), /unavailable or inactive/);
+    assert.throws(() => createAgentLoopDurableCandidateWorker({
+      provider: { invoke: async () => ({ text: 'ok' }) }, registry, modelIds: ['candidate-one', 'candidate-two'], contextBudgetTokens: 4.5,
+    }), /contextBudgetTokens/);
   });
 
 
