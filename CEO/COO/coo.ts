@@ -55,7 +55,7 @@ export interface ConsolidatedResult {
 
 export interface COO {
   assign(plan: Plan): readonly unknown[];
-  run(plan: Plan): Promise<ConsolidatedResult>;
+  run(plan: Plan, signal?: AbortSignal): Promise<ConsolidatedResult>;
   consolidate(input?: unknown): readonly unknown[];
 }
 
@@ -99,7 +99,7 @@ export function createCOO(options: {
       }
       return Object.freeze(assignments);
     },
-    async run(plan: Plan) {
+    async run(plan: Plan, signal?: AbortSignal) {
       validateDependencyGraph(plan.packages as any, plan.packages as any);
       const assignments = this.assign(plan) as any[];
       const assignmentByKey = new Map<string, any>();
@@ -114,6 +114,7 @@ export function createCOO(options: {
         concurrency,
         ...(audit ? { audit } : {}),
         clock,
+        ...(signal ? { signal } : {}),
       });
 
       const results = dispatchResult.results;
