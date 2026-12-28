@@ -577,9 +577,7 @@ describe('@virca/models-department', () => {
     const created = createDurableOrchestration({ plan, store: durable });
     let synthesized = false;
     let verifiedOutput: any;
-    const result = await runDurableOrchestration(durable, created.parent.id, async () => {
-      throw new Error('single-worker path must not be used when candidateWorker is configured');
-    }, {
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
       candidateWorker: async ({ task }) => ({
         candidates: [
           { modelId: 'candidate-a', output: { answer: 'A' }, verification: 'passed', confidence: 0.9 },
@@ -617,9 +615,7 @@ describe('@virca/models-department', () => {
     const plan = decomposeTask({ taskId: 'candidate-no-tie', subtasks: [{ id: 'select' }] });
     const created = createDurableOrchestration({ plan, store: durable });
     let synthesized = false;
-    const result = await runDurableOrchestration(durable, created.parent.id, async () => {
-      throw new Error('single-worker path must not be used');
-    }, {
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
       candidateWorker: async () => ({ candidates: [
         { modelId: 'candidate-a', output: 'best', verification: 'passed', confidence: 0.95 },
         { modelId: 'candidate-b', output: 'other', verification: 'passed', confidence: 0.7 },
