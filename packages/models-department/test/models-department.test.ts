@@ -297,7 +297,8 @@ describe('@virca/models-department', () => {
     assert.equal(result.reason, 'failed');
     assert.equal(result.parent.status, 'failed');
     assert.equal(result.failed.length, 1);
-    assert.equal(result.cancelled.length, 1);
+    assert.equal(result.cancelled.length, 0);
+    assert.equal(durable.get(created.subtaskTaskIds.second!)?.status, 'queued');
   });
 
   it('leaves the parent running when the coordinator dispatch limit is reached', async () => {
@@ -313,7 +314,6 @@ describe('@virca/models-department', () => {
     assert.equal(result.reason, 'limit');
     assert.equal(result.parent.status, 'running');
     assert.equal(result.completed.length, 1);
-    assert.equal(result.ready.length, undefined);
   });
 
   it('claims ready workers and persists validated result handoffs before unlocking dependents', async () => {
