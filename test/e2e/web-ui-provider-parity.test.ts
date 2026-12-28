@@ -70,7 +70,9 @@ describe('web ui provider parity (jsdom)', () => {
 
   after(() => {
     try { dom?.window?.close?.(); } catch {}
+    server?.closeAllConnections?.();
     server?.close?.();
+    fakeServer?.closeAllConnections?.();
     fakeServer?.close?.();
   });
 
