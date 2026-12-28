@@ -132,8 +132,17 @@ export function createFileStore(options: { dir: string }): RecordStore {
         const full = path.join(dir, entry);
         let raw: string;
         try {
+          const fileStat = fsSync.lstatSync(full);
+          if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+            throw new VirError('Record-store entries must be regular files, not symbolic links', {
+              code: 'INVALID_STORE_FILE',
+              category: 'validation',
+              retryable: false,
+            });
+          }
           raw = fsSync.readFileSync(full, 'utf8');
         } catch (error) {
+          if (error instanceof VirError) throw error;
           throw new VirError('Failed to read record-store collection', {
             code: 'STORE_READ_FAILED',
             category: 'storage',
