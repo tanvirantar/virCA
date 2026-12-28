@@ -1,4 +1,5 @@
-import { VirError, generateId } from '@virca/core';
+import { randomUUID } from 'node:crypto';
+import { VirError } from '@virca/core';
 import type { RecordStore } from './store.js';
 
 export type SessionStatus = 'active' | 'interrupted' | 'completed';
@@ -80,7 +81,7 @@ function validateSession(value: unknown): SessionRecord {
 export function createSessionStore(options: SessionStoreOptions): SessionStore {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const idFactory = options.idFactory ?? generateId;
+  const idFactory = options.idFactory ?? ((prefix: string) => `${prefix}_${randomUUID()}`);
 
   function read(id: string): SessionRecord {
     if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
@@ -101,7 +102,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
 
   return {
     create(input = {}) {
-      const id = input.id ?? idFactory('ses');
+      const id = input.id ?? idFactory('session');
       if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
       if (store.get(COLLECTION, id)) fail('SESSION_CONFLICT', `Session already exists: ${id}`, 'conflict');
       const timestamp = now();
@@ -135,7 +136,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         fail('SESSION_CONFLICT', 'Session revision does not match', 'conflict');
       }
       const message: SessionMessage = {
-        id: input.id ?? idFactory('msg'),
+        id: input.id ?? idFactory('message'),
         role: input.role,
         content: input.content,
         createdAt: now(),
