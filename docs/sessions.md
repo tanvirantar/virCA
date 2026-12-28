@@ -56,3 +56,8 @@ Tasks can be associated with a parent task and session, and queried by status or
 
 
 This generic `agent_tasks` store is distinct from the existing `@virca/taskstore` department-execution records: the persistence API tracks cross-interface agent task lifecycle and parent/session relationships, while the department task store retains assignment, capability, progress, verification, and rollback-specific fields.
+
+
+## Parent-child task coordination
+
+The durable task store supports hierarchical work records through `parentTaskId`. A child can only be created beneath an existing non-terminal parent; parent references are established at creation and cannot be reassigned through the lifecycle API. Use `children(parentId)` for direct children and `tree(taskId)` for a recursive snapshot of the hierarchy. A parent cannot transition to completed while any direct child remains queued, running, or interrupted. Failed and cancelled children are terminal, but the coordinator remains responsible for interpreting their outcomes before reporting the parent result. This store records coordination state; it does not itself schedule or replay worker side effects.
