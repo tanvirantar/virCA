@@ -51,6 +51,12 @@ export interface MemoryStore {
 const COLLECTION = 'agent_memories';
 const KINDS: MemoryKind[] = ['fact', 'preference', 'decision', 'project', 'task_outcome'];
 const SCOPES: MemoryScope[] = ['global', 'project', 'session'];
+const NEGATION_TERMS = new Set(['not', 'no', 'never', "don't", "doesn't", "can't", 'cannot', "won't", 'না', 'নয়', 'নেই']);
+
+function hasNegation(value: string): boolean {
+  for (const term of terms(value)) if (NEGATION_TERMS.has(term)) return true;
+  return false;
+}
 
 function bad(code: string, message: string): never {
   throw new VirError(message, { code, category: 'validation', retryable: false });
@@ -171,17 +177,20 @@ export function createPersistentMemoryStore(options: {
     remember(input) {
       const content = input.content.trim();
       const scope = input.scope ?? 'global';
+      const incomingTerms = terms(content);
+      const incomingNegated = hasNegation(content);
       const candidates = options.store.list(COLLECTION).map(check)
         .filter((memory) => memory.scope === scope && memory.scopeId === input.scopeId &&
-          memory.expiresAt === undefined && !memory.supersededBy)
+          memory.expiresAt === undefined && !memory.supersededBy &&
+          hasNegation(memory.content) === incomingNegated)
         .map((memory) => {
-          const incoming = terms(content);
           const existing = terms(memory.content);
           let overlap = 0;
-          for (const term of incoming) if (existing.has(term)) overlap++;
-          return { memory, ratio: overlap / Math.max(1, Math.min(incoming.size, existing.size)) };
+          for (const term of incomingTerms) if (existing.has(term)) overlap++;
+          const unionSize = new Set([...incomingTerms, ...existing]).size;
+          return { memory, ratio: unionSize === 0 ? 0 : overlap / unionSize };
         })
-        .filter((candidate) => candidate.ratio >= 0.82)
+        .filter((candidate) => candidate.ratio >= 0.9)
         .sort((a, b) => b.ratio - a.ratio);
       const match = candidates[0]?.memory;
       if (match) {
