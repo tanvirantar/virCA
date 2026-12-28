@@ -139,6 +139,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
   }
 
   async function execute(...args: unknown[]): Promise<DepartmentExecutionResult> {
+    const parentSignal = args[3] instanceof AbortSignal ? args[3] as AbortSignal : undefined;
     // Resume by task id when called with a string first argument.
     if (typeof args[0] === 'string') {
       const tid = args[0] as string;
@@ -385,6 +386,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
           actor: { kind: 'department', id: departmentId, capabilities: [capability] },
           correlationId,
           timeoutMs: 30000,
+          ...(parentSignal ? { signal: parentSignal } : {}),
         });
         workerResult = { status: r.status, output: r.output, error: r.error };
       } catch (err) {
