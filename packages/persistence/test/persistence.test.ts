@@ -343,10 +343,12 @@ describe('@virca/persistence - Tasks', () => {
     assert.throws(() => store.transition(task.id, { status: 'running' }),
       (err: unknown) => err instanceof VirError && err.code === 'INVALID_TRANSITION');
     const failed = store.transition(task.id, { status: 'failed', error: { message: 'provider unavailable', retryable: true } });
+    assert.equal(store.recoverable().some((candidate) => candidate.id === task.id), true);
     const queued = store.authorizeRetry(task.id);
     assert.throws(() => store.transition(task.id, { status: 'running' }),
       (err: unknown) => err instanceof VirError && err.code === 'ATTEMPTS_EXHAUSTED');
     assert.equal(failed.status, 'failed');
+    assert.equal(store.recoverable().some((candidate) => candidate.id === task.id), false);
     assert.equal(queued.status, 'queued');
     assert.equal(running.attempts, 1);
   });
