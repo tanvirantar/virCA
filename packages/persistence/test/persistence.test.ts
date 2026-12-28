@@ -398,6 +398,34 @@ describe('@virca/persistence - Tasks', () => {
     fetched.events.push({ id: 'fake', from: null, to: 'queued', at: 70 });
     assert.equal(store.get('child')!.events.length, 1);
   });
+
+  it('enforces parent-child task integrity and exposes a stable task tree', () => {
+    let time = 500;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time++ });
+    const root = store.create({ id: 'root-task', title: 'Coordinate departments' });
+    const research = store.create({ id: 'research-task', title: 'Research', parentTaskId: root.id });
+    const implementation = store.create({ id: 'implementation-task', title: 'Implement', parentTaskId: root.id });
+    const nested = store.create({ id: 'nested-task', title: 'Inspect source', parentTaskId: research.id });
+
+    assert.deepEqual(store.children(root.id).map((task) => task.id), [research.id, implementation.id]);
+    assert.deepEqual(store.tree(root.id).children[0]!.children.map((node) => node.task.id), [nested.id]);
+    assert.throws(() => store.create({ id: 'orphan-child', title: 'Orphan', parentTaskId: 'missing-parent' }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_PARENT_NOT_FOUND');
+    assert.throws(() => store.create({ id: 'root-task', title: 'Self parent', parentTaskId: 'root-task' }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_CONFLICT');
+
+    store.transition(root.id, { status: 'running' });
+    assert.throws(() => store.transition(root.id, { status: 'completed', result: { ok: true } }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_CHILDREN_ACTIVE');
+    store.transition(research.id, { status: 'running' });
+    store.transition(research.id, { status: 'completed', result: { findings: 1 } });
+    store.transition(implementation.id, { status: 'cancelled', reason: 'not needed' });
+    const completed = store.transition(root.id, { status: 'completed', result: { coordinated: true } });
+    assert.equal(completed.status, 'completed');
+    assert.throws(() => store.create({ title: 'Late child', parentTaskId: root.id }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_PARENT_TERMINAL');
+  });
+
 });
 
 describe('@virca/persistence - Migrations', () => {
