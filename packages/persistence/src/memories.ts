@@ -1,22 +1,228 @@
 import { randomUUID } from 'node:crypto';
 import { VirError } from '@virca/core';
 import type { RecordStore } from './store.js';
-export type MemoryKind='fact'|'preference'|'decision'|'project'|'task_outcome';
-export type MemoryScope='global'|'project'|'session';
-export interface MemoryRecord {id:string;content:string;kind:MemoryKind;scope:MemoryScope;scopeId?:string;importance:number;confidence:number;tags:string[];createdAt:number;updatedAt:number;expiresAt?:number;accessCount:number;lastAccessedAt?:number;source?:string;supersedes?:string;}
-export interface CreateMemoryInput {id?:string;content:string;kind?:MemoryKind;scope?:MemoryScope;scopeId?:string;importance?:number;confidence?:number;tags?:string[];expiresAt?:number;source?:string;supersedes?:string;}
-export interface MemoryStore {remember(input:CreateMemoryInput):{memory:MemoryRecord;created:boolean};create(input:CreateMemoryInput):MemoryRecord;get(id:string):MemoryRecord|undefined;update(id:string,patch:Partial<Pick<MemoryRecord,'content'|'kind'|'scope'|'scopeId'|'importance'|'confidence'|'tags'|'expiresAt'|'source'>>):MemoryRecord;forget(id:string):boolean;recall(query:string,options?:{scopeId?:string;limit?:number;minImportance?:number}):readonly MemoryRecord[];list(options?:{scopeId?:string;limit?:number;includeExpired?:boolean}):readonly MemoryRecord[];}
-const C='agent_memories',K:MemoryKind[]=['fact','preference','decision','project','task_outcome'],S:MemoryScope[]=['global','project','session'];
-function bad(code:string,msg:string):never{throw new VirError(msg,{code,category:'validation',retryable:false});}
-function check(v:unknown):MemoryRecord{if(!v||typeof v!=='object'||Array.isArray(v))bad('INVALID_MEMORY','Memory must be an object');const m=v as Record<string,unknown>;if(typeof m.id!=='string'||!m.id.trim()||typeof m.content!=='string'||!m.content.trim())bad('INVALID_MEMORY','Memory id and content are required');if(!K.includes(m.kind as MemoryKind)||!S.includes(m.scope as MemoryScope))bad('INVALID_MEMORY','Invalid memory kind or scope');if(m.scope!=='global'&&(typeof m.scopeId!=='string'||!m.scopeId.trim()))bad('INVALID_MEMORY','Scoped memory requires scopeId');if(typeof m.importance!=='number'||m.importance<0||m.importance>1||typeof m.confidence!=='number'||m.confidence<0||m.confidence>1)bad('INVALID_MEMORY','Importance and confidence must be between 0 and 1');if(!Array.isArray(m.tags)||!m.tags.every(x=>typeof x==='string')||!Number.isFinite(m.createdAt)||!Number.isFinite(m.updatedAt)||!Number.isInteger(m.accessCount))bad('INVALID_MEMORY','Invalid memory metadata');return structuredClone(m) as unknown as MemoryRecord;}
-function terms(s:string):Set<string>{return new Set(s.toLowerCase().normalize('NFKC').split(/[^a-z0-9_\u0980-\u09FF-]+/i).filter(x=>x.length>1));}
-function rank(q:string,m:MemoryRecord):number{const a=terms(q),b=terms(m.content+' '+m.tags.join(' '));let n=0;for(const t of a)if(b.has(t))n++;return (a.size?n/Math.sqrt(a.size*Math.max(1,b.size)):0)*.7+m.importance*.2+m.confidence*.1;}
-export function createPersistentMemoryStore(o:{store:RecordStore;now?:()=>number;idFactory?:()=>string}):MemoryStore{const now=o.now??Date.now,id=o.idFactory??(()=>`memory_${randomUUID()}`);const get=(key:string)=>{const v=o.store.get(C,key);return v===undefined?undefined:check(v);};return{
-remember(input){const content=input.content.trim(),scope=input.scope??'global',scopeId=input.scopeId;const candidate=terms(content);const match=o.store.list(C).map(check).filter(m=>m.scope===scope&&m.scopeId===scopeId&&m.expiresAt===undefined).map(m=>{const existing=terms(m.content);let overlap=0;for(const token of candidate)if(existing.has(token))overlap++;return {m,ratio:overlap/Math.max(1,Math.min(candidate.size,existing.size))};}).filter(x=>x.ratio>=.82).sort((a,b)=>b.ratio-a.ratio)[0];if(match){const next=this.update(match.m.id,{content,kind:input.kind??match.m.kind,importance:Math.max(match.m.importance,input.importance??.5),confidence:Math.max(match.m.confidence,input.confidence??.8),tags:[...new Set([...match.m.tags,...(input.tags??[])])]});return {memory:next,created:false};}return {memory:this.create(input),created:true};},
-create(input){const t=now(),m=check({id:input.id??id(),content:input.content?.trim(),kind:input.kind??'fact',scope:input.scope??'global',scopeId:input.scopeId,importance:input.importance??.5,confidence:input.confidence??.8,tags:[...new Set((input.tags??[]).map(x=>x.trim()).filter(Boolean))],createdAt:t,updatedAt:t,expiresAt:input.expiresAt,accessCount:0,source:input.source,supersedes:input.supersedes});if(o.store.get(C,m.id)!==undefined)bad('MEMORY_CONFLICT','Memory already exists');o.store.put(C,m.id,m);return structuredClone(m);},
-get,
-update(key,patch){const old=get(key);if(!old)bad('MEMORY_NOT_FOUND','Memory not found');const m=check({...old,...patch,updatedAt:now()});o.store.put(C,key,m,{replace:true});return structuredClone(m);},
-forget(key){if(!get(key))return false;o.store.delete(C,key);return true;},
-list(opts={}){const t=now(),limit=opts.limit??100;if(!Number.isInteger(limit)||limit<1)bad('INVALID_LIMIT','Memory limit must be positive');return o.store.list(C).map(check).filter(m=>opts.includeExpired||m.expiresAt===undefined||m.expiresAt>t).filter(m=>!opts.scopeId||m.scope==='global'||m.scopeId===opts.scopeId).sort((a,b)=>b.importance-a.importance||b.updatedAt-a.updatedAt).slice(0,limit);},
-recall(query,opts={}){const t=now(),limit=opts.limit??5;if(!Number.isInteger(limit)||limit<1)bad('INVALID_LIMIT','Recall limit must be positive');return o.store.list(C).map(check).filter(m=>m.expiresAt===undefined||m.expiresAt>t).filter(m=>m.scope==='global'||(opts.scopeId!==undefined&&m.scopeId===opts.scopeId)).filter(m=>m.importance>=(opts.minImportance??0)).map(m=>({m,s:rank(query,m)})).filter(x=>x.s>.08).sort((a,b)=>b.s-a.s||b.m.updatedAt-a.m.updatedAt).slice(0,limit).map(({m})=>{const next=check({...m,accessCount:m.accessCount+1,lastAccessedAt:t});o.store.put(C,m.id,next,{replace:true});return structuredClone(next);});}
-};}
+
+export type MemoryKind = 'fact' | 'preference' | 'decision' | 'project' | 'task_outcome';
+export type MemoryScope = 'global' | 'project' | 'session';
+
+export interface MemoryRecord {
+  id: string;
+  content: string;
+  kind: MemoryKind;
+  scope: MemoryScope;
+  scopeId?: string;
+  importance: number;
+  confidence: number;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+  expiresAt?: number;
+  accessCount: number;
+  lastAccessedAt?: number;
+  source?: string;
+  supersedes?: string;
+  supersededBy?: string;
+}
+
+export interface CreateMemoryInput {
+  id?: string;
+  content: string;
+  kind?: MemoryKind;
+  scope?: MemoryScope;
+  scopeId?: string;
+  importance?: number;
+  confidence?: number;
+  tags?: string[];
+  expiresAt?: number;
+  source?: string;
+  supersedes?: string;
+}
+
+export interface MemoryStore {
+  remember(input: CreateMemoryInput): { memory: MemoryRecord; created: boolean };
+  create(input: CreateMemoryInput): MemoryRecord;
+  get(id: string): MemoryRecord | undefined;
+  update(id: string, patch: Partial<Pick<MemoryRecord, 'content' | 'kind' | 'scope' | 'scopeId' | 'importance' | 'confidence' | 'tags' | 'expiresAt' | 'source'>>): MemoryRecord;
+  forget(id: string): boolean;
+  recall(query: string, options?: { scopeId?: string; limit?: number; minImportance?: number }): readonly MemoryRecord[];
+  list(options?: { scopeId?: string; limit?: number; includeExpired?: boolean }): readonly MemoryRecord[];
+}
+
+const COLLECTION = 'agent_memories';
+const KINDS: MemoryKind[] = ['fact', 'preference', 'decision', 'project', 'task_outcome'];
+const SCOPES: MemoryScope[] = ['global', 'project', 'session'];
+
+function bad(code: string, message: string): never {
+  throw new VirError(message, { code, category: 'validation', retryable: false });
+}
+
+function check(value: unknown): MemoryRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) bad('INVALID_MEMORY', 'Memory must be an object');
+  const memory = value as Record<string, unknown>;
+  if (typeof memory.id !== 'string' || !memory.id.trim() || typeof memory.content !== 'string' || !memory.content.trim()) {
+    bad('INVALID_MEMORY', 'Memory id and content are required');
+  }
+  if (!KINDS.includes(memory.kind as MemoryKind) || !SCOPES.includes(memory.scope as MemoryScope)) {
+    bad('INVALID_MEMORY', 'Invalid memory kind or scope');
+  }
+  if (memory.scope !== 'global' && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim())) {
+    bad('INVALID_MEMORY', 'Scoped memory requires scopeId');
+  }
+  if (typeof memory.importance !== 'number' || !Number.isFinite(memory.importance) || memory.importance < 0 || memory.importance > 1 ||
+      typeof memory.confidence !== 'number' || !Number.isFinite(memory.confidence) || memory.confidence < 0 || memory.confidence > 1) {
+    bad('INVALID_MEMORY', 'Importance and confidence must be between 0 and 1');
+  }
+  if (!Array.isArray(memory.tags) || !memory.tags.every((tag) => typeof tag === 'string') ||
+      !Number.isFinite(memory.createdAt) || !Number.isFinite(memory.updatedAt) || !Number.isInteger(memory.accessCount)) {
+    bad('INVALID_MEMORY', 'Invalid memory metadata');
+  }
+  if (memory.supersedes !== undefined && (typeof memory.supersedes !== 'string' || !memory.supersedes.trim())) {
+    bad('INVALID_MEMORY', 'supersedes must be a non-blank memory id');
+  }
+  if (memory.supersededBy !== undefined && (typeof memory.supersededBy !== 'string' || !memory.supersededBy.trim())) {
+    bad('INVALID_MEMORY', 'supersededBy must be a non-blank memory id');
+  }
+  return structuredClone(memory) as unknown as MemoryRecord;
+}
+
+function terms(value: string): Set<string> {
+  return new Set(value.toLowerCase().normalize('NFKC').split(/[^a-z0-9_\u0980-\u09FF-]+/i).filter((term) => term.length > 1));
+}
+
+function relevance(query: string, memory: MemoryRecord): number {
+  const queryTerms = terms(query);
+  const memoryTerms = terms(memory.content + ' ' + memory.tags.join(' '));
+  let overlap = 0;
+  for (const term of queryTerms) if (memoryTerms.has(term)) overlap++;
+  const lexical = queryTerms.size ? overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size)) : 0;
+  return lexical * 0.7 + memory.importance * 0.2 + memory.confidence * 0.1;
+}
+
+export function createPersistentMemoryStore(options: {
+  store: RecordStore;
+  now?: () => number;
+  idFactory?: () => string;
+}): MemoryStore {
+  const now = options.now ?? Date.now;
+  const makeId = options.idFactory ?? (() => `memory_${randomUUID()}`);
+  const get = (id: string): MemoryRecord | undefined => {
+    const value = options.store.get(COLLECTION, id);
+    return value === undefined ? undefined : check(value);
+  };
+
+  const update = (id: string, patch: Parameters<MemoryStore['update']>[1]): MemoryRecord => {
+    const previous = get(id);
+    if (!previous) bad('MEMORY_NOT_FOUND', 'Memory not found');
+    const next = check({ ...previous, ...patch, updatedAt: now() });
+    options.store.put(COLLECTION, id, next, { replace: true });
+    return structuredClone(next);
+  };
+
+  const create = (input: CreateMemoryInput): MemoryRecord => {
+    const timestamp = now();
+    const memory = check({
+      id: input.id ?? makeId(),
+      content: input.content?.trim(),
+      kind: input.kind ?? 'fact',
+      scope: input.scope ?? 'global',
+      scopeId: input.scopeId,
+      importance: input.importance ?? 0.5,
+      confidence: input.confidence ?? 0.8,
+      tags: [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      expiresAt: input.expiresAt,
+      accessCount: 0,
+      source: input.source,
+      supersedes: input.supersedes,
+    });
+    if (options.store.get(COLLECTION, memory.id) !== undefined) bad('MEMORY_CONFLICT', 'Memory already exists');
+
+    let previous: MemoryRecord | undefined;
+    if (memory.supersedes) {
+      previous = get(memory.supersedes);
+      if (!previous) bad('MEMORY_NOT_FOUND', 'The memory being superseded does not exist');
+      if (previous.supersededBy) bad('MEMORY_CONFLICT', 'The previous memory has already been superseded');
+      if (previous.scope !== memory.scope || previous.scopeId !== memory.scopeId) {
+        bad('INVALID_MEMORY_SCOPE', 'A memory can only supersede a memory in the same scope');
+      }
+      if (previous.id === memory.id) bad('INVALID_MEMORY', 'A memory cannot supersede itself');
+    }
+
+    options.store.put(COLLECTION, memory.id, memory);
+    if (previous) {
+      options.store.put(COLLECTION, previous.id, check({ ...previous, supersededBy: memory.id, updatedAt: timestamp }), { replace: true });
+    }
+    return structuredClone(memory);
+  };
+
+  const list = (listOptions: Parameters<MemoryStore['list']>[0] = {}): readonly MemoryRecord[] => {
+    const timestamp = now();
+    const limit = listOptions.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Memory limit must be positive');
+    return options.store.list(COLLECTION).map(check)
+      .filter((memory) => listOptions.includeExpired || memory.expiresAt === undefined || memory.expiresAt > timestamp)
+      .filter((memory) => !listOptions.scopeId || memory.scope === 'global' || memory.scopeId === listOptions.scopeId)
+      .sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt)
+      .slice(0, limit);
+  };
+
+  return {
+    remember(input) {
+      const content = input.content.trim();
+      const scope = input.scope ?? 'global';
+      const candidates = options.store.list(COLLECTION).map(check)
+        .filter((memory) => memory.scope === scope && memory.scopeId === input.scopeId &&
+          memory.expiresAt === undefined && !memory.supersededBy)
+        .map((memory) => {
+          const incoming = terms(content);
+          const existing = terms(memory.content);
+          let overlap = 0;
+          for (const term of incoming) if (existing.has(term)) overlap++;
+          return { memory, ratio: overlap / Math.max(1, Math.min(incoming.size, existing.size)) };
+        })
+        .filter((candidate) => candidate.ratio >= 0.82)
+        .sort((a, b) => b.ratio - a.ratio);
+      const match = candidates[0]?.memory;
+      if (match) {
+        const memory = update(match.id, {
+          content,
+          kind: input.kind ?? match.kind,
+          importance: Math.max(match.importance, input.importance ?? 0.5),
+          confidence: Math.max(match.confidence, input.confidence ?? 0.8),
+          tags: [...new Set([...match.tags, ...(input.tags ?? [])])],
+        });
+        return { memory, created: false };
+      }
+      return { memory: create(input), created: true };
+    },
+    create,
+    get,
+    update,
+    forget(id) {
+      if (!get(id)) return false;
+      options.store.delete(COLLECTION, id);
+      return true;
+    },
+    list,
+    recall(query, recallOptions = {}) {
+      const timestamp = now();
+      const limit = recallOptions.limit ?? 5;
+      if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Recall limit must be positive');
+      return options.store.list(COLLECTION).map(check)
+        .filter((memory) => memory.expiresAt === undefined || memory.expiresAt > timestamp)
+        .filter((memory) => !memory.supersededBy)
+        .filter((memory) => memory.scope === 'global' || (recallOptions.scopeId !== undefined && memory.scopeId === recallOptions.scopeId))
+        .filter((memory) => memory.importance >= (recallOptions.minImportance ?? 0))
+        .map((memory) => ({ memory, score: relevance(query, memory) }))
+        .filter((entry) => entry.score > 0.08)
+        .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt)
+        .slice(0, limit)
+        .map(({ memory }) => {
+          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp });
+          options.store.put(COLLECTION, memory.id, accessed, { replace: true });
+          return structuredClone(accessed);
+        });
+    },
+  };
+}
