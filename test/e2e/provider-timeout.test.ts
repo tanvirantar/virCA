@@ -11,6 +11,7 @@ describe('provider timeout', () => {
   let token: string;
   let mock: any;
   before(async () => {
+    process.env.VIRCA_PROVIDER_TEST_TIMEOUT_MS = '250';
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ptimeout-home-'));
     process.env.HOME = tmp;
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ptimeout-work-'));
