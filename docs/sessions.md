@@ -123,6 +123,8 @@ The adapter returns a validated handoff containing the agent's final text, selec
 Evidence persistence is opt-in through `evidenceStore` or `evidenceRecordStore` on the adapter. Each tool result is hashed and stored against the durable child task ID; the corresponding evidence IDs travel with the child result. No synthetic test-pass evidence is created when the agent only returns prose, and an empty evidence list means no tool-level evidence was captured.
 
 
+Candidate fan-out is bounded by `maxCandidates` (default: 4); configuring more candidate model IDs than this limit fails before any provider calls begin. Raise the limit deliberately when the provider budget and concurrency capacity allow it. Each candidate also has its own `maxToolCalls` limit (core default: 40; explicit `0` means unlimited), so the aggregate tool budget can scale with the number of candidates.
+
 ## Independent verification gate
 
 The durable coordinator accepts an optional independent `verifier` callback. When configured, a handoff is not committed as completed until the verifier returns `status: "passed"`; failed or inconclusive results fail the child and parent rather than being treated as success. `requireVerification: true` makes the gate mandatory and rejects coordinator startup if no verifier is supplied. Verification identity and summary are persisted alongside the output and evidence references, and a verifier whose ID matches the producing model is rejected.
