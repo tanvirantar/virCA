@@ -42,7 +42,7 @@ export interface AgentSessionPersistence {
   interrupt(id: string): AgentSessionSnapshot;
 }
 
-export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; }
+export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; remember?(input: { content:string; kind?:string; scope?:string; scopeId?:string; importance?:number; confidence?:number; source?:string }): { memory:unknown; created:boolean }; }
 
 export interface RunAgentLoopOptions {
   provider: any;
@@ -200,6 +200,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const skillsCtx = buildSkillsContext(root, disabledSkills);
   if (skillsCtx) sysParts.push(skillsCtx);
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
+  if (options.memoryStore?.remember && options.prompt) {
+    const explicitMemory = options.prompt.match(/^\s*(?:please\s+)?(?:remember|don't forget|do not forget|keep in mind)\s+(?:that\s+)?(.{12,1200})$/i);
+    if (explicitMemory) {
+      try { options.memoryStore.remember({ content: explicitMemory[1]!.trim(), kind: 'fact', scope: options.memoryScopeId ? 'project' : 'global', scopeId: options.memoryScopeId, importance: 0.85, confidence: 0.9, source: 'explicit-user-instruction' }); }
+      catch { /* Best-effort capture must not block the agent. */ }
+    }
+  }
   if (options.memoryStore && options.prompt) {
     try {
       const memories = options.memoryStore.recall(options.prompt, { scopeId: options.memoryScopeId, limit: options.memoryLimit ?? 5 });
