@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import { VirError } from '@virca/core';
+import type { RecordStore } from './store.js';
+
+export type TaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
+
+export interface TaskEvent {
+  id: string;
+  from: TaskStatus | null;
+  to: TaskStatus;
+  at: number;
+  reason?: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  parentTaskId?: string;
+  sessionId?: string;
+  input?: unknown;
+  result?: unknown;
+  error?: { code?: string; message: string; retryable?: boolean };
+  attempts: number;
+  maxAttempts: number;
+  createdAt: number;
+  updatedAt: number;
+  startedAt?: number;
+  finishedAt?: number;
+  revision: number;
+  events: TaskEvent[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreateTaskInput {
+  id?: string;
+  title: string;
+  parentTaskId?: string;
+  sessionId?: string;
+  input?: unknown;
+  maxAttempts?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TransitionTaskInput {
+  status: TaskStatus;
+  expectedRevision?: number;
+  reason?: string;
+  result?: unknown;
+  error?: { code?: string; message: string; retryable?: boolean };
+}
+
+export interface TaskStore {
+  create(input: CreateTaskInput): TaskRecord;
+  get(id: string): TaskRecord | undefined;
+  list(options?: { status?: TaskStatus; parentTaskId?: string; sessionId?: string; limit?: number }): readonly TaskRecord[];
+  transition(id: string, input: TransitionTaskInput): TaskRecord;
+  recoverable(): readonly TaskRecord[];
+}
+
+export interface TaskStoreOptions {
+  store: RecordStore;
+  now?: () => number;
+  idFactory?: () => string;
+}
+
+const COLLECTION = 'agent_tasks';
+const STATUSES = new Set<TaskStatus>(['queued', 'running', 'completed', 'failed', 'interrupted', 'cancelled']);
+
+function fail(code: string, message: string, category: 'validation' | 'not_found' | 'conflict' = 'validation'): never {
+  throw new VirError(message, { code, category, retryable: false });
+}
+
+function validateTask(value: unknown): TaskRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('INVALID_TASK', 'Task must be an object');
+  const task = value as Record<string, any>;
+  if (typeof task.id !== 'string' || !task.id.trim() || typeof task.title !== 'string' || !task.title.trim()) {
+    fail('INVALID_TASK', 'Task id and title are required');
+  }
+  if (!STATUSES.has(task.status)) fail('INVALID_TASK', 'Task status is invalid');
+  if (!Number.isInteger(task.attempts) || task.attempts < 0 || !Number.isInteger(task.maxAttempts) || task.maxAttempts < 1) {
+    fail('INVALID_TASK', 'Task attempt limits are invalid');
+  }
+  if (!Number.isInteger(task.revision) || task.revision < 1 ||
+      !Number.isFinite(task.createdAt) || !Number.isFinite(task.updatedAt) || task.updatedAt < task.createdAt) {
+    fail('INVALID_TASK', 'Task revision or timestamps are invalid');
+  }
+  if (!Array.isArray(task.events)) fail('INVALID_TASK', 'Task events must be an array');
+  if (task.error !== undefined && (!task.error || typeof task.error.message !== 'string')) {
+    fail('INVALID_TASK', 'Task error must include a message');
+  }
+  if (task.metadata !== undefined && (!task.metadata || typeof task.metadata !== 'object' || Array.isArray(task.metadata))) {
+    fail('INVALID_TASK', 'Task metadata must be an object');
+  }
+  return structuredClone(task) as TaskRecord;
+}
+
+const TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
+  queued: ['running', 'cancelled'],
+  running: ['completed', 'failed', 'interrupted', 'cancelled'],
+  interrupted: ['queued', 'cancelled'],
+  failed: ['queued', 'cancelled'],
+  completed: [],
+  cancelled: [],
+};
+
+export function createTaskStore(options: TaskStoreOptions): TaskStore {
+  const now = options.now ?? Date.now;
+  const idFactory = options.idFactory ?? (() => `task_${randomUUID()}`);
+
+  function read(id: string): TaskRecord {
+    if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
+    const value = options.store.get(COLLECTION, id);
+    if (value === undefined) fail('TASK_NOT_FOUND', `Task not found: ${id}`, 'not_found');
+    return validateTask(value);
+  }
+
+  function save(next: TaskRecord, expectedRevision: number): TaskRecord {
+    const current = options.store.get(COLLECTION, next.id) as TaskRecord | undefined;
+    if (!current || current.revision !== expectedRevision) {
+      fail('TASK_CONFLICT', 'Task changed since it was read; reload before updating', 'conflict');
+    }
+    const saved = validateTask({ ...next, revision: expectedRevision + 1, updatedAt: now() });
+    options.store.put(COLLECTION, saved.id, saved, { replace: true });
+    return structuredClone(saved);
+  }
+
+  return {
+    create(input) {
+      if (!input || typeof input !== 'object' || typeof input.title !== 'string' || !input.title.trim()) {
+        fail('INVALID_TASK', 'Task title is required');
+      }
+      const id = input.id ?? idFactory();
+      if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
+      if (options.store.get(COLLECTION, id) !== undefined) fail('TASK_CONFLICT', `Task already exists: ${id}`, 'conflict');
+      const timestamp = now();
+      const maxAttempts = input.maxAttempts ?? 2;
+      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) fail('INVALID_ATTEMPTS', 'maxAttempts must be an integer from 1 to 100');
+      const task = validateTask({
+        id, title: input.title.trim(), status: 'queued', parentTaskId: input.parentTaskId,
+        sessionId: input.sessionId, input: input.input, attempts: 0, maxAttempts,
+        createdAt: timestamp, updatedAt: timestamp, revision: 1,
+        events: [{ id: randomUUID(), from: null, to: 'queued', at: timestamp }],
+        metadata: input.metadata,
+      });
+      options.store.put(COLLECTION, id, task);
+      return structuredClone(task);
+    },
+    get(id) {
+      const value = options.store.get(COLLECTION, id);
+      return value === undefined ? undefined : validateTask(value);
+    },
+    list(listOptions = {}) {
+      const limit = listOptions.limit ?? 100;
+      if (!Number.isInteger(limit) || limit < 1) fail('INVALID_LIMIT', 'Task list limit must be positive');
+      return options.store.list(COLLECTION).map(validateTask)
+        .filter((task) => !listOptions.status || task.status === listOptions.status)
+        .filter((task) => !listOptions.parentTaskId || task.parentTaskId === listOptions.parentTaskId)
+        .filter((task) => !listOptions.sessionId || task.sessionId === listOptions.sessionId)
+        .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+    },
+    transition(id, input) {
+      if (!input || !STATUSES.has(input.status)) fail('INVALID_TRANSITION', 'A valid target status is required');
+      const current = read(id);
+      if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
+        fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
+      }
+      if (!TRANSITIONS[current.status].includes(input.status)) {
+        fail('INVALID_TRANSITION', `Task cannot transition from ${current.status} to ${input.status}`, 'conflict');
+      }
+      if (input.status === 'running' && current.attempts >= current.maxAttempts) {
+        fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
+      }
+      if (input.status === 'completed' && input.result === undefined) fail('INVALID_TASK_RESULT', 'Completed tasks require a result');
+      if (input.status === 'failed' && (!input.error || typeof input.error.message !== 'string' || !input.error.message.trim())) {
+        fail('INVALID_TASK_ERROR', 'Failed tasks require an error message');
+      }
+      const timestamp = now();
+      const next: TaskRecord = {
+        ...current,
+        status: input.status,
+        attempts: current.attempts + (input.status === 'running' ? 1 : 0),
+        ...(input.status === 'running' ? { startedAt: timestamp, finishedAt: undefined, error: undefined } : {}),
+        ...(input.status === 'completed' ? { result: structuredClone(input.result), finishedAt: timestamp, error: undefined } : {}),
+        ...(input.status === 'failed' ? { error: structuredClone(input.error), finishedAt: timestamp } : {}),
+        ...(input.status === 'interrupted' || input.status === 'cancelled' ? { finishedAt: timestamp } : {}),
+        events: [...current.events, {
+          id: randomUUID(), from: current.status, to: input.status, at: timestamp,
+          ...(input.reason ? { reason: input.reason } : {}),
+        }],
+      };
+      return save(next, current.revision);
+    },
+    recoverable() {
+      return this.list().filter((task) => task.status === 'queued' || task.status === 'running' || task.status === 'interrupted');
+    },
+  };
+}
