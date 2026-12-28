@@ -96,6 +96,23 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
   const qualityGate = createQualityGate({ verifier, ...(audit ? { audit } : {}), store });
   const modelsRegistry = options.modelsDepartmentRegistry ?? createModelRegistry({ store, clock, ...(audit ? { audit } : {}) });
   const modelSelector = createModelSelector({ registry: modelsRegistry });
+  // Per-runtime in-flight accounting keeps concurrent assignments balanced.
+  // WorkerRegistry.find() already filters to active workers.
+  const workerInFlight = new Map<string, number>();
+  const workerCursor = new Map<string, number>();
+
+  function selectAvailableWorker(capability: string, candidates: Array<{ id: string }>): { id: string } {
+    if (candidates.length === 0) {
+      throw new VirError(`No active worker for capability: ${capability}`, { code: 'NO_WORKER', category: 'validation', retryable: false });
+    }
+    const minimum = Math.min(...candidates.map((candidate) => workerInFlight.get(candidate.id) ?? 0));
+    const leastLoaded = candidates.filter((candidate) => (workerInFlight.get(candidate.id) ?? 0) === minimum);
+    const cursor = workerCursor.get(capability) ?? 0;
+    const selected = leastLoaded[cursor % leastLoaded.length]!;
+    workerCursor.set(capability, cursor + 1);
+    return selected;
+  }
+
 
   function auditEvent(action: string, details: Record<string, unknown>): void {
     if (!audit) return;
@@ -202,7 +219,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     if (!candidates || candidates.length === 0) {
       throw new VirError(`No active worker for capability: ${capability}`, { code: 'NO_WORKER', category: 'validation', retryable: false });
     }
-    const workerRec = candidates[0]!;
+    const workerRec = selectAvailableWorker(capability, candidates);
     const workerId = workerRec.id;
 
     const correlationId = (typeof assignment.metadata?.correlationId === 'string' ? assignment.metadata.correlationId : generateId('cor'));
@@ -379,15 +396,22 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       workerResult = { status: 'failure', error: selectionError };
     } else {
       try {
-        const r = await engine.run({
-          workerId,
-          input: selectedModelId ? { ...assignment, modelId: selectedModelId } : assignment,
-          actor: { kind: 'department', id: departmentId, capabilities: [capability] },
-          correlationId,
-          timeoutMs: 30000,
-          ...(parentSignal ? { signal: parentSignal } : {}),
-        });
-        workerResult = { status: r.status, output: r.output, error: r.error };
+        workerInFlight.set(workerId, (workerInFlight.get(workerId) ?? 0) + 1);
+        try {
+          const r = await engine.run({
+            workerId,
+            input: selectedModelId ? { ...assignment, modelId: selectedModelId } : assignment,
+            actor: { kind: 'department', id: departmentId, capabilities: [capability] },
+            correlationId,
+            timeoutMs: 30000,
+            ...(parentSignal ? { signal: parentSignal } : {}),
+          });
+          workerResult = { status: r.status, output: r.output, error: r.error };
+        } finally {
+          const remaining = Math.max(0, (workerInFlight.get(workerId) ?? 1) - 1);
+          if (remaining === 0) workerInFlight.delete(workerId);
+          else workerInFlight.set(workerId, remaining);
+        }
       } catch (err) {
         workerResult = { status: 'failure', error: err };
       }
