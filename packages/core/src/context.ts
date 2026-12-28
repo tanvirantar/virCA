@@ -126,18 +126,6 @@ export function compactHistory(messages: ContextMessage[], options: ContextOptio
   return [...systemMessages, { role: 'user', content: summary }, ...tail];
 }
 
-function fitNewestMessage(message: ContextMessage, maxTokens: number): ContextMessage {
-  const copy = cloneMessage(message);
-  const content = messageText(copy);
-  const maxChars = Math.max(32, Math.floor(maxTokens * 3.5));
-  if (content.length > maxChars) {
-    copy.content = content.slice(0, Math.floor(maxChars * 0.65)) +
-      '\n...[older portion omitted to fit context budget]...\n' +
-      content.slice(-Math.floor(maxChars * 0.35));
-  }
-  return copy;
-}
-
 export function manageContext(messages: ContextMessage[], options: ContextOptions = {}): ContextMessage[] {
   const budget = positiveInteger(options.budgetTokens, 8000, 'budgetTokens');
   let current = trimToolOutputs(messages, options);
