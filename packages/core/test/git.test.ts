@@ -45,10 +45,11 @@ function allowProjectBash(root: string): void {
     assert.match(l.stdout, /initial/);
   });
 
-  it('commit with no changes reports honestly', () => {
+  it('commit with no changes reports honestly without requesting approval', () => {
     const root = makeRepo();
     const res: any = gitCommit(root, 'empty');
     assert.notEqual(res.exitCode, 0);
+    assert.match(res.stderr, /nothing to commit/i);
   });
 
   it('non-repo path reports honestly', () => {
