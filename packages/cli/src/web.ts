@@ -2045,7 +2045,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           json(res, 200, { session: s ? {
             id: s.id, title: s.title || 'Session', status: s.status,
             created: s.createdAt, updated: s.updatedAt, revision: s.revision,
-            messages: s.messages.map((m: any) => ({ id: m.id, role: m.role, text: m.content, ts: m.createdAt })),
+            messages: s.messages.map((m: any) => ({ id: m.metadata?.legacyMessageId || m.id, role: m.role, text: m.content, ts: m.metadata?.legacyTimestamp || m.createdAt, ...(m.metadata?.tool_calls ? { toolCalls: m.metadata.tool_calls } : {}) })),
           } : null });
         } catch (error: any) { json(res, 500, { error: error?.message || 'session read failed' }); }
         return;
