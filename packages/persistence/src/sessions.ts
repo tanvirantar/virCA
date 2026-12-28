@@ -100,6 +100,16 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
     return structuredClone(next);
   }
 
+  function listSessions(listOptions: { status?: SessionStatus; limit?: number } = {}): readonly SessionRecord[] {
+    const limit = listOptions.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1) fail('INVALID_LIMIT', 'Session list limit must be a positive integer');
+    return store.list(COLLECTION)
+      .map(validateSession)
+      .filter((session) => !listOptions.status || session.status === listOptions.status)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, limit);
+  }
+
   return {
     create(input = {}) {
       const id = input.id ?? idFactory('session');
@@ -117,15 +127,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       const value = store.get(COLLECTION, id);
       return value === undefined ? undefined : validateSession(value);
     },
-    list(listOptions = {}) {
-      const limit = listOptions.limit ?? 100;
-      if (!Number.isInteger(limit) || limit < 1) fail('INVALID_LIMIT', 'Session list limit must be a positive integer');
-      return store.list(COLLECTION)
-        .map(validateSession)
-        .filter((session) => !listOptions.status || session.status === listOptions.status)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, limit);
-    },
+    list: listSessions,
     append(id, input) {
       if (typeof input.role !== 'string' || !input.role.trim() || typeof input.content !== 'string') {
         fail('INVALID_MESSAGE', 'Message role and string content are required');
@@ -163,7 +165,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       return save({ ...current, status: 'completed' }, current.revision);
     },
     recoverable() {
-      return this.list().filter((session) => session.status === 'active' || session.status === 'interrupted');
+      return listSessions().filter((session) => session.status === 'active' || session.status === 'interrupted');
     },
   };
 }
