@@ -161,7 +161,7 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   return [...new Set(ids)];
 }
 
-export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;runtime:any}> {
+export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;closeAllConnections:()=>void;runtime:any}> {
   const token = crypto.randomBytes(16).toString('hex');
   const dir = path.resolve(opts.dir ?? process.cwd());
   let port = opts.port ?? 3210;
@@ -1990,7 +1990,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
   try { fs.writeFileSync(regPath, JSON.stringify({ dir, port, token, pid: process.pid }, null, 2)); } catch {}
   const close = () => { try { fs.unlinkSync(regPath); } catch {} ; server.close(); };
-  return { server, token, port, close, runtime };
+  const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
+  return { server, token, port, close, closeAllConnections, runtime };
 }
 
 const HTML = `<!doctype html>
