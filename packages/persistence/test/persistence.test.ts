@@ -308,6 +308,42 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.equal(got.n, 5);
   });
 
+  it('rejects duplicate output ids before applying a migration', () => {
+    const store = createMemoryStore();
+    store.put('items', 'first', { id: 'first', value: 1 });
+    store.put('items', 'second', { id: 'second', value: 2 });
+    assert.throws(
+      () => runMigrations({
+        store,
+        collection: 'items',
+        migrations: [{
+          version: 1,
+          up: () => [{ id: 'same', value: 3 }, { id: 'same', value: 4 }],
+        }],
+      }),
+      (err: unknown) => err instanceof VirError && err.code === 'INVALID_MIGRATION',
+    );
+    assert.deepEqual(store.get('items', 'first'), { id: 'first', value: 1 });
+    assert.deepEqual(store.get('items', 'second'), { id: 'second', value: 2 });
+    assert.equal(store.get('items__schema', 'version'), undefined);
+  });
+
+  it('refuses to run an older migration set against a newer stored schema', () => {
+    const store = createMemoryStore();
+    store.put('items', 'existing', { value: 7 });
+    store.put('items__schema', 'version', 3);
+    assert.throws(
+      () => runMigrations({
+        store,
+        collection: 'items',
+        migrations: [{ version: 2, up: (state) => state }],
+      }),
+      (err: unknown) => err instanceof VirError && err.code === 'SCHEMA_VERSION_AHEAD',
+    );
+    assert.deepEqual(store.get('items', 'existing'), { value: 7 });
+    assert.equal(store.get('items__schema', 'version'), 3);
+  });
+
   it('duplicate versions rejected', () => {
     const store = createMemoryStore();
     assert.throws(
