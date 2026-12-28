@@ -17,6 +17,7 @@ describe('@virca/config - Configuration', () => {
     assert.equal(cfg.limits.maxTaskConcurrency, 1);
     assert.equal(cfg.limits.maxQueueDepth, 100);
     assert.equal(cfg.limits.defaultTimeoutMs, 60000);
+    assert.equal(cfg.agent.maxToolCalls, 40);
     assert.equal(cfg.providers.defaultProviderId, undefined);
     assert.deepEqual(cfg.org.enabledDepartments, []);
   });
@@ -86,6 +87,24 @@ describe('@virca/config - Configuration', () => {
       return true;
     });
   }
+
+  it('allows zero tool-call limit as explicit unlimited mode', () => {
+    const cfg = loadConfig({ file: { agent: { maxToolCalls: 0 } } });
+    assert.equal(cfg.agent.maxToolCalls, 0);
+  });
+
+  it('loads tool-call limit from environment', () => {
+    const cfg = loadConfig({ env: { VIRCA_MAX_TOOL_CALLS: '0' } });
+    assert.equal(cfg.agent.maxToolCalls, 0);
+  });
+
+  it('rejects negative tool-call limit', () => {
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: -1 } } }), 'non-negative integer');
+  });
+
+  it('rejects fractional tool-call limit', () => {
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 1.5 } } }), 'non-negative integer');
+  });
 
   it('rejects invalid type', () => {
     expectValidationError(() => loadConfig({ file: { profile: 123 as unknown } }), 'must be a valid profile');
