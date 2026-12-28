@@ -1036,7 +1036,11 @@ export async function runDurableOrchestration(
         const decision = reconcile({ subtaskId, candidates: batch.candidates });
         let output: unknown;
         let producerId: string;
-        let evidenceRefs = Array.isArray(batch.evidenceRefs) ? batch.evidenceRefs.map(String) : [];
+        if (batch.evidenceRefs !== undefined &&
+            (!Array.isArray(batch.evidenceRefs) || batch.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()))) {
+          fail('candidate worker evidenceRefs must contain only non-blank strings');
+        }
+        let evidenceRefs = batch.evidenceRefs ? [...batch.evidenceRefs] : [];
         if (decision.synthesisRequired) {
           if (!options.synthesizer) fail('tied candidate results require an independent synthesizer');
           const synthesized = await options.synthesizer({
@@ -1052,7 +1056,9 @@ export async function runDurableOrchestration(
               expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
               disallowedVerifierIds.includes(synthesized.modelId) ||
               synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
-              !Array.isArray(synthesized.evidenceRefs) || synthesized.verification !== 'inconclusive') {
+              !Array.isArray(synthesized.evidenceRefs) ||
+              synthesized.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()) ||
+              synthesized.verification !== 'inconclusive') {
             fail('synthesizer returned invalid identity, provenance, confidence, evidence or verification state');
           }
           producerId = synthesized.modelId;
