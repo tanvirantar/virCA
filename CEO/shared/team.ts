@@ -103,7 +103,7 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
       return best?.id;
     },
     canContain(tier) {
-      return tier === 'TL' || tier === 'WORKER';
+      return tier === 'TL';
     },
     assignToTL(tlId, workId) {
       if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'TEAM_INVALID_WORK');
