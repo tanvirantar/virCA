@@ -10,12 +10,13 @@ export async function dispatchPlan(options: {
   concurrency: number;
   audit?: { record: (input: any) => any };
   clock?: () => number;
+  signal?: AbortSignal;
 }): Promise<{
   results: Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>;
   approvals: any[];
   snapshot: { nodes: { id: string; state: string }[] };
 }> {
-  const { plan, departments, assignmentByKey, concurrency, audit, clock } = options;
+  const { plan, departments, assignmentByKey, concurrency, audit, clock, signal } = options;
   const clockFn = clock ?? (() => Date.now());
 
   const graph = createGraph();
@@ -25,12 +26,13 @@ export async function dispatchPlan(options: {
 
   const results = new Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>();
 
-  const runner = async (nodeId: string) => {
+  const runner = async (nodeId: string, ctx: { signal: AbortSignal }) => {
     const pkg = plan.packages.find((p) => p.key === nodeId)!;
     const assignment = assignmentByKey.get(nodeId);
     const runtime = getDepartmentRuntime(departments, pkg.departmentId)!;
     try {
-      const res = await runtime.execute(assignment, pkg.capability);
+      if (signal?.aborted) throw new Error('Plan cancelled before department execution');
+      const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
       const status = res.status;
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
     } catch {
@@ -39,7 +41,7 @@ export async function dispatchPlan(options: {
     return results.get(nodeId);
   };
 
-  const schedOpts: Record<string, unknown> = { graph, runner, concurrency, clock: clockFn };
+  const schedOpts: Record<string, unknown> = { graph, runner, concurrency, clock: clockFn, signal };
   if (audit) schedOpts.audit = audit;
   const scheduler = createScheduler(schedOpts as any);
 
