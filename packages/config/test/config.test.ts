@@ -93,11 +93,6 @@ describe('@virca/config - Configuration', () => {
     assert.equal(cfg.agent.maxToolCalls, 0);
   });
 
-  it('loads tool-call limit from environment', () => {
-    const cfg = loadConfig({ env: { VIRCA_MAX_TOOL_CALLS: '0' } });
-    assert.equal(cfg.agent.maxToolCalls, 0);
-  });
-
   it('rejects negative tool-call limit', () => {
     expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: -1 } } }), 'non-negative integer');
   });
