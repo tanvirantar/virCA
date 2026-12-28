@@ -941,11 +941,30 @@ export interface DurableHandoffVerificationContext {
 
 export type DurableHandoffVerifier = (context: DurableHandoffVerificationContext) => Promise<HandoffVerification> | HandoffVerification;
 
+export interface DurableCandidateBatch {
+  readonly candidates: readonly ReconcileCandidate[];
+  readonly evidenceRefs?: readonly string[];
+}
+
+export interface DurableCandidateWorkerContext extends DurableWorkerContext {}
+
+export type DurableCandidateWorker = (context: DurableCandidateWorkerContext) => Promise<DurableCandidateBatch> | DurableCandidateBatch;
+export type DurableSynthesizer = (input: {
+  readonly subtaskId: string;
+  readonly objective: string;
+  readonly candidates: readonly ReconcileCandidate[];
+  readonly signal?: AbortSignal;
+}) => Promise<SynthesisResult> | SynthesisResult;
+
 export interface RunDurableOrchestrationOptions {
   readonly signal?: AbortSignal;
   readonly maxSubtasks?: number;
   readonly verifier?: DurableHandoffVerifier;
   readonly requireVerification?: boolean;
+  /** When set, collect independent candidates instead of using the single-worker handoff. */
+  readonly candidateWorker?: DurableCandidateWorker;
+  /** Required only when candidate reconciliation produces a top-rank tie. */
+  readonly synthesizer?: DurableSynthesizer;
 }
 
 export interface RunDurableOrchestrationResult {
@@ -973,6 +992,11 @@ export async function runDurableOrchestration(
   const maxSubtasks = options.maxSubtasks ?? 1000;
   if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
   if (options.requireVerification && typeof options.verifier !== 'function') fail('required independent verification needs a verifier callback');
+  if (options.candidateWorker && typeof options.verifier !== 'function') {
+    fail('candidate reconciliation requires an independent verifier');
+  }
+  if (options.candidateWorker && typeof options.candidateWorker !== 'function') fail('candidateWorker must be a function');
+  if (options.synthesizer !== undefined && typeof options.synthesizer !== 'function') fail('synthesizer must be a function');
   let parent = store.get(parentTaskId);
   if (!parent) fail('orchestration parent not found');
   if (parent.status === 'queued') parent = startDurableOrchestration(store, parentTaskId);
@@ -995,7 +1019,45 @@ export async function runDurableOrchestration(
     const task = claimed[0]!;
     dispatched++;
     try {
-      let handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal }));
+      let handoff: HandoffPayload;
+      if (options.candidateWorker) {
+        const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
+        if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
+        if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
+        const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
+        const decision = reconcile({ subtaskId, candidates: batch.candidates });
+        let output: unknown;
+        let producerId: string;
+        let evidenceRefs = Array.isArray(batch.evidenceRefs) ? batch.evidenceRefs.map(String) : [];
+        if (decision.synthesisRequired) {
+          if (!options.synthesizer) fail('tied candidate results require an independent synthesizer');
+          const synthesized = await options.synthesizer({
+            subtaskId,
+            objective: task.title,
+            candidates: decision.synthesisCandidates!,
+            signal: options.signal,
+          });
+          if (options.signal?.aborted) throw new Error('orchestration cancelled after synthesis');
+          if (synthesized.subtaskId !== subtaskId || !synthesized.modelId ||
+              synthesized.sourceModelIds.length !== decision.synthesisCandidates!.length ||
+              synthesized.sourceModelIds.some((id) => !decision.synthesisCandidates!.some((candidate) => candidate.modelId === id)) ||
+              synthesized.verification !== 'inconclusive') {
+            fail('synthesizer returned invalid identity, provenance or verification state');
+          }
+          producerId = synthesized.modelId;
+          output = { modelId: producerId, result: synthesized.output, synthesis: {
+            sourceModelIds: [...synthesized.sourceModelIds], confidence: synthesized.confidence,
+          } };
+          evidenceRefs = [...evidenceRefs, ...synthesized.evidenceRefs];
+        } else {
+          const selected = decision.selected!;
+          producerId = selected.modelId;
+          output = { modelId: producerId, result: selected.output, candidateVerification: selected.verification, confidence: selected.confidence };
+        }
+        handoff = validateHandoff({ subtaskId, output, evidenceRefs });
+      } else {
+        handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal }));
+      }
       if (options.signal?.aborted) {
         const latest = store.get(task.id);
         if (latest?.status === 'running') interrupted.push(store.transition(task.id, {
