@@ -292,11 +292,6 @@ function applyEnv(base: Record<string, unknown>, env: Record<string, string | un
     lim['defaultTimeoutMs'] = n;
   }
   if (Object.keys(lim).length > 0) out['limits'] = deepMerge(out['limits'] as Record<string, unknown>, lim);
-  if (env['VIRCA_MAX_TOOL_CALLS'] !== undefined && env['VIRCA_MAX_TOOL_CALLS'] !== '') {
-    const agent = isPlainObject(out['agent']) ? { ...(out['agent'] as Record<string, unknown>) } : {};
-    agent['maxToolCalls'] = Number(env['VIRCA_MAX_TOOL_CALLS']);
-    out['agent'] = agent;
-  }
   // providers
   if (env['VIRCA_DEFAULT_PROVIDER_ID'] !== undefined) {
     const prov: Record<string, unknown> = isPlainObject(out['providers']) ? { ...(out['providers'] as Record<string, unknown>) } : {};
