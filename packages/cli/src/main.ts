@@ -19,6 +19,9 @@ function usage(): string {
 
 async function createAgentSessionStore(dir: string, config: any) {
   const persistence: any = await import('@virca/persistence');
+  if (config?.persistence?.driver !== 'file' && config?.persistence?.driver !== undefined) {
+    return persistence.createSessionStore({ store: persistence.createMemoryStore() });
+  }
   const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
   fs.mkdirSync(storeDir, { recursive: true });
   const store = persistence.createFileStore({ dir: storeDir });
@@ -652,9 +655,11 @@ async function cmdSession(argv: string[]) {
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
   const config = readConfig(dir);
   const persistence: any = await import('@virca/persistence');
+  const useFileStore = !config || config?.persistence?.driver === 'file';
   const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
+  if (useFileStore) fs.mkdirSync(storeDir, { recursive: true });
   const sessionStore = persistence.createSessionStore({
-    store: persistence.createFileStore({ dir: storeDir }),
+    store: useFileStore ? persistence.createFileStore({ dir: storeDir }) : persistence.createMemoryStore(),
   });
   const legacyDir = path.join(dir, '.virCA', 'sessions');
 
