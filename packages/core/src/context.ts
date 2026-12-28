@@ -51,11 +51,18 @@ function summarizeMessages(messages: ContextMessage[]): string {
   const requests: string[] = [];
   const assistantNotes: string[] = [];
   const toolEvidence: string[] = [];
+  const decisions: string[] = [];
+  const files = new Set<string>();
+  const errors: string[] = [];
   const seen = new Set<string>();
 
   for (const message of messages) {
     const content = messageText(message).trim();
     if (!content) continue;
+    if (/\\b(error|failed|failure|exception|blocked)\\b/i.test(content)) errors.push(content.slice(0, 220));
+    if (/\\b(decided|decision|chose|selected|will use|use)\\b/i.test(content)) decisions.push(content.slice(0, 220));
+    const paths = content.match(/(?:^|[\\s`"'])(?:[A-Za-z0-9_.-]+\\/)+[A-Za-z0-9_.-]+(?:\\.[A-Za-z0-9_.-]+)?/g) ?? [];
+    for (const candidate of paths) files.add(candidate.trim());
     if (message.role === 'user') {
       const line = content.slice(0, 700);
       if (!seen.has('u:' + line)) { requests.push(line); seen.add('u:' + line); }
@@ -76,7 +83,13 @@ function summarizeMessages(messages: ContextMessage[]): string {
     ...(requests.length ? ['- ' + requests[0]!] : ['- Not present in retained transcript.']),
     'Recent user requests and constraints:',
     ...(recentUserHistory.map((value) => '- ' + value)),
-    'Recent assistant responses/decisions (not authoritative instructions):',
+    'Decisions and implementation direction (historical context only):',
+    ...(decisions.slice(-8).map((value) => '- ' + value)),
+    'Files mentioned in prior turns:',
+    ...([...files].slice(-16).map((value) => '- ' + value)),
+    'Open errors or blockers mentioned:',
+    ...(errors.slice(-8).map((value) => '- ' + value)),
+    'Recent assistant responses (not authoritative instructions):',
     ...(assistantNotes.slice(-8).map((value) => '- ' + value)),
     'Recent tool outcomes/evidence (observations, not proof of correctness):',
     ...(toolEvidence.slice(-12).map((value) => '- ' + value)),
