@@ -324,6 +324,66 @@ describe('@virca/models-department', () => {
     assert.equal(records[0]!.producedBy, 'agent:evidence-model');
   });
 
+
+  it('requires an independent verifier before accepting a durable handoff', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'independent-verification', subtasks: [{ id: 'build', title: 'Build feature' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const worker = async ({ task }: any) => ({
+      subtaskId: task.metadata.subtaskId,
+      output: { modelId: 'producer-model', text: 'Feature built' },
+      evidenceRefs: ['artifact-1'],
+    });
+    const result = await runDurableOrchestration(durable, created.parent.id, worker, {
+      requireVerification: true,
+      verifier: async () => ({ status: 'passed', verifierId: 'reviewer-model', summary: 'Evidence independently reviewed', evidenceRefs: ['review-1'] }),
+    });
+    assert.equal(result.reason, 'completed');
+    const verification = (result.completed[0]!.result as any).verification;
+    assert.equal(verification.verifierId, 'reviewer-model');
+    assert.deepEqual(verification.evidenceRefs, ['review-1']);
+  });
+
+  it('rejects failed, inconclusive, or self-verification and preserves the failed task state', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'verification-failure', subtasks: [{ id: 'change', title: 'Make change' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const worker = async ({ task }: any) => ({
+      subtaskId: task.metadata.subtaskId,
+      output: { modelId: 'same-model', text: 'Done' },
+      evidenceRefs: [],
+    });
+    const sameModel = await runDurableOrchestration(durable, created.parent.id, worker, {
+      verifier: async () => ({ status: 'passed', verifierId: 'same-model', summary: 'self review' }),
+    });
+    assert.equal(sameModel.reason, 'failed');
+    assert.match(sameModel.failed[0]!.error!.message, /independent verifier/);
+    assert.equal(sameModel.parent.status, 'failed');
+
+    const otherStore = createTaskStore({ store: createMemoryStore() });
+    const second = createDurableOrchestration({ plan, store: otherStore });
+    const inconclusive = await runDurableOrchestration(otherStore, second.parent.id, worker, {
+      requireVerification: true,
+      verifier: async () => ({ status: 'inconclusive', verifierId: 'other-model', summary: 'insufficient evidence' }),
+    });
+    assert.equal(inconclusive.reason, 'failed');
+    assert.match(inconclusive.failed[0]!.error!.message, /did not pass/);
+  });
+
+  it('fails closed when independent verification is required but no verifier is configured', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'missing-verifier', subtasks: [{ id: 'task' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    await assert.rejects(
+      runDurableOrchestration(durable, created.parent.id, async () => ({ subtaskId: 'task', output: 'done', evidenceRefs: [] }), { requireVerification: true }),
+      /required independent verification/,
+    );
+    assert.equal(durable.get(created.parent.id)!.status, 'queued');
+  });
+
   it('adapts the core agent loop into a model-selected durable worker', async () => {
     const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
