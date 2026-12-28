@@ -22,6 +22,7 @@ export interface MemoryRecord {
   source?: string;
   supersedes?: string;
   supersededBy?: string;
+  forgottenAt?: number;
 }
 
 export interface CreateMemoryInput {
@@ -45,7 +46,7 @@ export interface MemoryStore {
   update(id: string, patch: Partial<Pick<MemoryRecord, 'content' | 'kind' | 'scope' | 'scopeId' | 'importance' | 'confidence' | 'tags' | 'expiresAt' | 'source'>>): MemoryRecord;
   forget(id: string): boolean;
   recall(query: string, options?: { scopeId?: string; limit?: number; minImportance?: number }): readonly MemoryRecord[];
-  list(options?: { scopeId?: string; limit?: number; includeExpired?: boolean }): readonly MemoryRecord[];
+  list(options?: { scopeId?: string; scope?: MemoryScope; limit?: number; includeExpired?: boolean; includeForgotten?: boolean }): readonly MemoryRecord[];
 }
 
 const COLLECTION = 'agent_memories';
@@ -89,6 +90,15 @@ function check(value: unknown): MemoryRecord {
   if (memory.supersededBy !== undefined && (typeof memory.supersededBy !== 'string' || !memory.supersededBy.trim())) {
     bad('INVALID_MEMORY', 'supersededBy must be a non-blank memory id');
   }
+  if (memory.expiresAt !== undefined && (typeof memory.expiresAt !== 'number' || !Number.isFinite(memory.expiresAt))) {
+    bad('INVALID_MEMORY', 'expiresAt must be a finite timestamp');
+  }
+  if (memory.forgottenAt !== undefined && (typeof memory.forgottenAt !== 'number' || !Number.isFinite(memory.forgottenAt))) {
+    bad('INVALID_MEMORY', 'forgottenAt must be a finite timestamp');
+  }
+  if (memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && !Number.isFinite(memory.lastAccessedAt))) {
+    bad('INVALID_MEMORY', 'Invalid memory access metadata');
+  }
   return structuredClone(memory) as unknown as MemoryRecord;
 }
 
@@ -120,6 +130,10 @@ export function createPersistentMemoryStore(options: {
   const update = (id: string, patch: Parameters<MemoryStore['update']>[1]): MemoryRecord => {
     const previous = get(id);
     if (!previous) bad('MEMORY_NOT_FOUND', 'Memory not found');
+    if ((patch.scope !== undefined && patch.scope !== previous.scope) ||
+        (patch.scopeId !== undefined && patch.scopeId !== previous.scopeId)) {
+      bad('MEMORY_SCOPE_IMMUTABLE', 'Memory scope cannot be changed after creation');
+    }
     const next = check({ ...previous, ...patch, updatedAt: now() });
     options.store.put(COLLECTION, id, next, { replace: true });
     return structuredClone(next);
@@ -168,8 +182,10 @@ export function createPersistentMemoryStore(options: {
     const limit = listOptions.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Memory limit must be positive');
     return options.store.list(COLLECTION).map(check)
+      .filter((memory) => listOptions.includeForgotten || memory.forgottenAt === undefined)
       .filter((memory) => listOptions.includeExpired || memory.expiresAt === undefined || memory.expiresAt > timestamp)
-      .filter((memory) => !listOptions.scopeId || memory.scope === 'global' || memory.scopeId === listOptions.scopeId)
+      .filter((memory) => listOptions.scope === undefined || memory.scope === listOptions.scope)
+      .filter((memory) => listOptions.scopeId === undefined || memory.scope === 'global' || memory.scopeId === listOptions.scopeId)
       .sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt)
       .slice(0, limit);
   };
@@ -178,11 +194,12 @@ export function createPersistentMemoryStore(options: {
     remember(input) {
       const content = input.content.trim();
       const scope = input.scope ?? 'global';
+      const timestamp = now();
       const incomingTerms = terms(content);
       const incomingNegated = hasNegation(content);
       const candidates = options.store.list(COLLECTION).map(check)
         .filter((memory) => memory.scope === scope && memory.scopeId === input.scopeId &&
-          memory.expiresAt === undefined && !memory.supersededBy &&
+          (memory.expiresAt === undefined || memory.expiresAt > timestamp) && memory.forgottenAt === undefined && !memory.supersededBy &&
           hasNegation(memory.content) === incomingNegated)
         .map((memory) => {
           const existing = terms(memory.content);
@@ -210,8 +227,11 @@ export function createPersistentMemoryStore(options: {
     get,
     update,
     forget(id) {
-      if (!get(id)) return false;
-      options.store.delete(COLLECTION, id);
+      const memory = get(id);
+      if (!memory || memory.forgottenAt !== undefined) return false;
+      update(id, { content: memory.content });
+      const forgotten = check({ ...memory, forgottenAt: now(), updatedAt: now() });
+      options.store.put(COLLECTION, id, forgotten, { replace: true });
       return true;
     },
     list,
@@ -221,6 +241,7 @@ export function createPersistentMemoryStore(options: {
       if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Recall limit must be positive');
       return options.store.list(COLLECTION).map(check)
         .filter((memory) => memory.expiresAt === undefined || memory.expiresAt > timestamp)
+        .filter((memory) => memory.forgottenAt === undefined)
         .filter((memory) => !memory.supersededBy)
         .filter((memory) => memory.scope === 'global' || (recallOptions.scopeId !== undefined && memory.scopeId === recallOptions.scopeId))
         .filter((memory) => memory.importance >= (recallOptions.minImportance ?? 0))
