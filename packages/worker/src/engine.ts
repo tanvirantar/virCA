@@ -25,6 +25,7 @@ export interface RunInput {
   actor: unknown;
   correlationId: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 function lookupWorker(registry: WorkerEngineOptions['registry'], id: string): Worker | undefined {
@@ -91,59 +92,64 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
           status = 'failure';
           error = new VirError('Policy denied', { code: 'POLICY_DENIED', category: 'policy' as never, retryable: false });
         } else {
-          // execute with timeout
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
-          let timedOut = false;
-          const timeoutPromise = new Promise<never>((_, reject) => {
-            setTimeout(() => {
+          // Execute with one bounded timer and parent cancellation relay.
+          if (input.signal?.aborted) {
+            status = 'cancelled';
+            error = new VirError('Worker cancelled before execution', { code: 'CANCELLED', category: 'cancellation', retryable: false });
+          } else if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+            status = 'failure';
+            error = new VirError('Worker timeout must be a finite positive number', { code: 'INVALID_TIMEOUT', category: 'validation', retryable: false });
+          } else {
+            const controller = new AbortController();
+            let timedOut = false;
+            let rejectAbort: ((reason: Error) => void) | undefined;
+            const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
+            const onParentAbort = () => {
+              controller.abort(input.signal?.reason);
+              rejectAbort?.(Object.assign(new Error('Worker cancelled'), { name: 'AbortError' }));
+            };
+            input.signal?.addEventListener('abort', onParentAbort, { once: true });
+            const timer = setTimeout(() => {
               timedOut = true;
-              controller.abort();
-              reject(new Error('timeout'));
+              controller.abort(new Error('Worker timed out'));
+              rejectAbort?.(new Error('timeout'));
             }, timeoutMs);
-          });
-          const ctx: WorkerContext = {
-            correlationId,
-            signal: controller.signal,
-            deadline: clock() + timeoutMs,
-          };
-          if (options.logger) ctx.logger = options.logger;
-          try {
-            const res = await Promise.race([worker.execute(ctx, input.input), timeoutPromise]);
-            // validate output if it looks like a WorkerResult
-            if (res && typeof res === 'object' && res !== null && 'status' in (res as Record<string, unknown>)) {
-              try {
-                validateWorkerResult(res);
-              } catch (err) {
-                status = 'failure';
-                error = err instanceof VirError ? err : new VirError('Malformed worker output', { code: 'INVALID_OUTPUT', category: 'validation', retryable: false, cause: err });
-                output = undefined;
-                // skip success
-                status = 'failure';
+            const ctx: WorkerContext = {
+              correlationId,
+              signal: controller.signal,
+              deadline: clock() + timeoutMs,
+            };
+            if (options.logger) ctx.logger = options.logger;
+            try {
+              if (input.signal?.aborted) {
+                onParentAbort();
+              } else {
+                const res = await Promise.race([worker.execute(ctx, input.input), abortPromise]);
+                if (res && typeof res === 'object' && res !== null && 'status' in (res as Record<string, unknown>)) {
+                  try {
+                    validateWorkerResult(res);
+                  } catch (err) {
+                    status = 'failure';
+                    error = err instanceof VirError ? err : new VirError('Malformed worker output', { code: 'INVALID_OUTPUT', category: 'validation', retryable: false, cause: err });
+                  }
+                }
+                if (status === 'success') output = res;
               }
-            }
-            if (status === 'success') {
-              output = res;
-            }
-          } catch (err) {
-            if (timedOut || controller.signal.aborted) {
-              // distinguish timeout vs cancelled
+            } catch (err) {
               if (timedOut) {
                 status = 'timeout';
                 error = new VirError('Worker timed out', { code: 'TIMEOUT', category: 'timeout', retryable: true });
-              } else {
+              } else if (input.signal?.aborted || controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
                 status = 'cancelled';
                 error = new VirError('Worker cancelled', { code: 'CANCELLED', category: 'cancellation', retryable: false });
+              } else {
+                status = 'failure';
+                error = err instanceof VirError ? err : new VirError('Worker execution failed', { code: 'WORKER_ERROR', category: 'execution', retryable: false, cause: err });
               }
-            } else if (err instanceof Error && err.name === 'AbortError') {
-              status = 'cancelled';
-              error = new VirError('Worker cancelled', { code: 'CANCELLED', category: 'cancellation', retryable: false });
-            } else {
-              status = 'failure';
-              error = err instanceof VirError ? err : new VirError('Worker execution failed', { code: 'WORKER_ERROR', category: 'execution', retryable: false, cause: err });
+            } finally {
+              clearTimeout(timer);
+              input.signal?.removeEventListener('abort', onParentAbort);
             }
-          } finally {
-            clearTimeout(timer);
           }
           // if malformed output set status failure already
         }
