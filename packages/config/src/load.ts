@@ -206,13 +206,6 @@ function validateConfig(candidate: unknown): AppConfig {
   const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
   const agent: AgentConfig = Object.freeze({ maxToolCalls });
 
-  // agent execution settings
-  const agentRaw = candidate['agent'];
-  if (!isPlainObject(agentRaw)) fail('Config.agent must be a plain object');
-  rejectUnknownKeys(agentRaw, ALLOWED_AGENT_KEYS, 'Config.agent');
-  const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
-  const agent: AgentConfig = Object.freeze({ maxToolCalls });
-
   let projectRoot: string | undefined;
   if (candidate['projectRoot'] !== undefined) {
     projectRoot = validateString(candidate['projectRoot'], 'Config.projectRoot');
