@@ -775,4 +775,22 @@ describe('@virca/models-department', () => {
     ]);
   });
 
+
+  it('rejects a final verifier that participated as any candidate, including an unselected one', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'candidate-verifier-independence', subtasks: [{ id: 'select' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, undefined, {
+      candidateWorker: async () => ({ candidates: [
+        { modelId: 'candidate-a', output: 'best', verification: 'passed', confidence: 0.95 },
+        { modelId: 'candidate-b', output: 'other', verification: 'passed', confidence: 0.7 },
+      ] }),
+      verifier: async () => ({ status: 'passed', verifierId: 'candidate-b', summary: 'Incorrectly reused candidate model' }),
+    });
+    assert.equal(result.reason, 'failed');
+    assert.equal(result.parent.status, 'failed');
+    assert.match(result.failed[0]?.error?.message ?? '', /every candidate model/);
+  });
+
 });
