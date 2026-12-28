@@ -398,10 +398,15 @@ describe('@virca/models-department', () => {
     const task = claimReadyDurableSubtasks(durable, created.parent.id, 1)[0]!;
     let invokedModel = '';
     let requestTools: any[] = [];
+    let reviewerPrompt = '';
+    const evidenceBackingStore = createMemoryStore();
+    const { createEvidenceStore } = await import('@virca/evidence');
+    createEvidenceStore({ store: evidenceBackingStore }).record({ taskId: task.id, kind: 'check', summary: 'Inspected expected workspace files', reference: 'tool:read_workspace', producedBy: 'agent:producer' });
     const provider = {
       invoke: async (request: any) => {
         invokedModel = request.modelId;
         requestTools = request.tools ?? [];
+        reviewerPrompt = request.prompt;
         return { modelId: request.modelId, text: JSON.stringify({ status: 'passed', summary: 'Evidence supports the implementation result.' }) };
       },
     };
@@ -413,7 +418,7 @@ describe('@virca/models-department', () => {
         { name: 'read_workspace', description: 'Read workspace', parameters: {}, readOnly: true, handler: async () => 'read' },
         { name: 'write_workspace', description: 'Write workspace', parameters: {}, needsPermission: true, handler: async () => 'write' },
       ] as any,
-      loadEvidence: async (refs) => refs.map((id) => ({ id, status: 'captured' })),
+      evidenceRecordStore: evidenceBackingStore,
     });
     const result = await verifier({
       parentTaskId: created.parent.id,
@@ -424,6 +429,7 @@ describe('@virca/models-department', () => {
     assert.equal(result.status, 'passed');
     assert.equal(result.verifierId, 'reviewer');
     assert.deepEqual(requestTools.map((tool) => tool.name), ['read_workspace']);
+    assert.match(reviewerPrompt, /Inspected expected workspace files/);
   });
 
   it('adapts the core agent loop into a model-selected durable worker', async () => {
