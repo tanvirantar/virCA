@@ -254,6 +254,37 @@ describe('plan mode', () => {
     assert.equal(result.reason, 'timeout');
   });
 
+  it('enforces a per-run tool execution budget', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-tool-budget-'));
+    let executions = 0;
+    const provider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: '',
+        toolCalls: [1, 2, 3].map((n) => ({ id: 'budget-' + n, name: 'counted_action', arguments: '{}' })),
+      }),
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Run the counted actions.' }],
+      maxSteps: 1,
+      maxToolCalls: 2,
+      tools: [{
+        name: 'counted_action',
+        description: 'count a tool execution',
+        parameters: {},
+        handler: () => { executions += 1; return { ok: true }; },
+      }],
+    });
+
+    assert.equal(executions, 2);
+    assert.equal(result.toolCalls.length, 3);
+    assert.equal(result.toolCalls[2]?.result?.limited, true);
+    assert.equal(result.reason, 'tool_call_limit');
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
