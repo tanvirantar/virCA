@@ -11,6 +11,7 @@ import {
   runMigrations,
   exportSnapshot,
   importSnapshot,
+  createSessionStore,
 } from '../src/index.js';
 
 describe('@virca/persistence - RecordStore', () => {
