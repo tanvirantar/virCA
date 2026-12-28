@@ -225,10 +225,18 @@ export function readySubtasks(plan: OrchestrationPlan, completedIds: readonly st
   return Object.freeze(ready.map((s) => freezeCopy(byId.get(s.id)!))) as readonly Subtask[];
 }
 
+export interface HandoffVerification {
+  readonly status: 'passed' | 'failed' | 'inconclusive';
+  readonly verifierId: string;
+  readonly summary: string;
+  readonly evidenceRefs?: readonly string[];
+}
+
 export interface HandoffPayload {
   readonly subtaskId: string;
   readonly output: unknown;
   readonly evidenceRefs: readonly string[];
+  readonly verification?: HandoffVerification;
 }
 
 export function validateHandoff(...args: any[]): HandoffPayload {
@@ -255,6 +263,12 @@ export function validateHandoff(...args: any[]): HandoffPayload {
     subtaskId: payload.subtaskId.trim(),
     output: payload.output,
     evidenceRefs: Object.freeze([...payload.evidenceRefs.map((x: any) => String(x))]) as readonly string[],
+    ...(payload.verification !== undefined ? { verification: (() => {
+      const v = payload.verification;
+      if (!isPlainObject(v) || !['passed', 'failed', 'inconclusive'].includes(String(v.status)) || typeof v.verifierId !== 'string' || !v.verifierId.trim() || typeof v.summary !== 'string' || !v.summary.trim()) fail('handoff verification must include status, verifierId and summary');
+      if (v.evidenceRefs !== undefined && !Array.isArray(v.evidenceRefs)) fail('verification evidenceRefs must be an array');
+      return { status: v.status, verifierId: v.verifierId.trim(), summary: v.summary.trim(), ...(v.evidenceRefs !== undefined ? { evidenceRefs: [...v.evidenceRefs.map((x: any) => String(x))] } : {}) } as HandoffVerification;
+    })() } : {}),
   };
   return freezeCopy(normalized) as HandoffPayload;
 }
@@ -571,6 +585,7 @@ export function completeDurableSubtask(
       output: freezeCopy(validated.output),
       evidenceRefs: [...validated.evidenceRefs],
       subtaskId: validated.subtaskId,
+      ...(validated.verification ? { verification: freezeCopy(validated.verification) } : {}),
     },
     reason: 'worker completion handoff persisted',
   });
@@ -684,9 +699,20 @@ export interface DurableWorkerContext {
 
 export type DurableWorker = (context: DurableWorkerContext) => Promise<HandoffPayload> | HandoffPayload;
 
+export interface DurableHandoffVerificationContext {
+  readonly parentTaskId: string;
+  readonly task: import('@virca/persistence').TaskRecord;
+  readonly handoff: HandoffPayload;
+  readonly signal?: AbortSignal;
+}
+
+export type DurableHandoffVerifier = (context: DurableHandoffVerificationContext) => Promise<HandoffVerification> | HandoffVerification;
+
 export interface RunDurableOrchestrationOptions {
   readonly signal?: AbortSignal;
   readonly maxSubtasks?: number;
+  readonly verifier?: DurableHandoffVerifier;
+  readonly requireVerification?: boolean;
 }
 
 export interface RunDurableOrchestrationResult {
@@ -713,6 +739,7 @@ export async function runDurableOrchestration(
   }
   const maxSubtasks = options.maxSubtasks ?? 1000;
   if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
+  if (options.requireVerification && typeof options.verifier !== 'function') fail('required independent verification needs a verifier callback');
   let parent = store.get(parentTaskId);
   if (!parent) fail('orchestration parent not found');
   if (parent.status === 'queued') parent = startDurableOrchestration(store, parentTaskId);
@@ -735,7 +762,7 @@ export async function runDurableOrchestration(
     const task = claimed[0]!;
     dispatched++;
     try {
-      const handoff = await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal });
+      let handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal }));
       if (options.signal?.aborted) {
         const latest = store.get(task.id);
         if (latest?.status === 'running') interrupted.push(store.transition(task.id, {
@@ -744,6 +771,17 @@ export async function runDurableOrchestration(
         }));
         reason = 'cancelled';
         break;
+      }
+      if (options.verifier) {
+        const verification = await options.verifier({ parentTaskId, task: freezeCopy(task), handoff, signal: options.signal });
+        if (options.signal?.aborted) throw new Error('orchestration cancelled during independent verification');
+        const checked = validateHandoff({ ...handoff, verification });
+        const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
+        if (producerId && checked.verification!.verifierId === producerId) fail('independent verifier must differ from the producing model');
+        if (checked.verification!.status !== 'passed') throw new Error('independent verification did not pass: ' + checked.verification!.status + ' — ' + checked.verification!.summary);
+        handoff = checked;
+      } else if (options.requireVerification) {
+        fail('required independent verification is unavailable');
       }
       completed.push(completeDurableSubtask(store, parentTaskId, task.id, handoff));
     } catch (error) {
