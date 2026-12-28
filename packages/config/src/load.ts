@@ -1,6 +1,6 @@
 import { VirError } from '@virca/core';
 import { isSensitiveKey } from '@virca/contracts';
-import type { AppConfig, PersistenceConfig, LoggingConfig, ProviderConfig, ProvidersConfig, SecurityConfig } from './schema.js';
+import type { AppConfig, PersistenceConfig, LoggingConfig, ProviderConfig, ProvidersConfig, SecurityConfig, AgentConfig } from './schema.js';
 import { DEFAULT_CONFIG } from './defaults.js';
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -12,6 +12,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'org',
   'projectRoot',
   'security',
+  'agent',
 ]);
 const ALLOWED_SECURITY_KEYS = new Set(['severityThreshold', 'exclusions']);
 const ALLOWED_PERSISTENCE_KEYS = new Set(['driver', 'dir']);
@@ -20,6 +21,7 @@ const ALLOWED_LIMITS_KEYS = new Set(['maxTaskConcurrency', 'maxQueueDepth', 'def
 const ALLOWED_PROVIDERS_KEYS = new Set(['defaultProviderId', 'provider']);
 const ALLOWED_PROVIDER_BLOCK_KEYS = new Set(['kind', 'baseUrl', 'model', 'apiKeyEnv']);
 const ALLOWED_ORG_KEYS = new Set(['enabledDepartments']);
+const ALLOWED_AGENT_KEYS = new Set(['maxToolCalls']);
 
 const PROFILES = new Set(['development', 'test', 'production']);
 const DRIVERS = new Set(['memory', 'file']);
@@ -66,6 +68,13 @@ function validateString(value: unknown, ctx: string): string {
 function validatePositiveInt(value: unknown, ctx: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
     fail(`${ctx} must be a positive integer`);
+  }
+  return value;
+}
+
+function validateNonNegativeInt(value: unknown, ctx: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    fail(`${ctx} must be a non-negative integer`);
   }
   return value;
 }
@@ -190,6 +199,20 @@ function validateConfig(candidate: unknown): AppConfig {
   );
   const org = Object.freeze({ enabledDepartments: Object.freeze(enabledDepartments) });
 
+  // agent execution settings
+  const agentRaw = candidate['agent'];
+  if (!isPlainObject(agentRaw)) fail('Config.agent must be a plain object');
+  rejectUnknownKeys(agentRaw, ALLOWED_AGENT_KEYS, 'Config.agent');
+  const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
+  const agent: AgentConfig = Object.freeze({ maxToolCalls });
+
+  // agent execution settings
+  const agentRaw = candidate['agent'];
+  if (!isPlainObject(agentRaw)) fail('Config.agent must be a plain object');
+  rejectUnknownKeys(agentRaw, ALLOWED_AGENT_KEYS, 'Config.agent');
+  const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
+  const agent: AgentConfig = Object.freeze({ maxToolCalls });
+
   let projectRoot: string | undefined;
   if (candidate['projectRoot'] !== undefined) {
     projectRoot = validateString(candidate['projectRoot'], 'Config.projectRoot');
@@ -221,6 +244,7 @@ function validateConfig(candidate: unknown): AppConfig {
     limits,
     providers,
     org,
+    agent,
   };
   if (projectRoot !== undefined) resultObj['projectRoot'] = projectRoot;
   if (security !== undefined) resultObj['security'] = security;
@@ -275,6 +299,11 @@ function applyEnv(base: Record<string, unknown>, env: Record<string, string | un
     lim['defaultTimeoutMs'] = n;
   }
   if (Object.keys(lim).length > 0) out['limits'] = deepMerge(out['limits'] as Record<string, unknown>, lim);
+  if (env['VIRCA_MAX_TOOL_CALLS'] !== undefined && env['VIRCA_MAX_TOOL_CALLS'] !== '') {
+    const agent = isPlainObject(out['agent']) ? { ...(out['agent'] as Record<string, unknown>) } : {};
+    agent['maxToolCalls'] = Number(env['VIRCA_MAX_TOOL_CALLS']);
+    out['agent'] = agent;
+  }
   // providers
   if (env['VIRCA_DEFAULT_PROVIDER_ID'] !== undefined) {
     const prov: Record<string, unknown> = isPlainObject(out['providers']) ? { ...(out['providers'] as Record<string, unknown>) } : {};
@@ -333,6 +362,9 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     if (isPlainObject(file['org'])) {
       rejectUnknownKeys(file['org'] as Record<string, unknown>, ALLOWED_ORG_KEYS, 'file config.org');
     }
+    if (isPlainObject(file['agent'])) {
+      rejectUnknownKeys(file['agent'] as Record<string, unknown>, ALLOWED_AGENT_KEYS, 'file config.agent');
+    }
   }
   // Validate overrides shape + unknown keys
   if (overrides !== undefined) {
@@ -359,6 +391,9 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     if (isPlainObject(o['org'])) {
       rejectUnknownKeys(o['org'] as Record<string, unknown>, ALLOWED_ORG_KEYS, 'overrides.org');
     }
+    if (isPlainObject(overrides['agent'])) {
+      rejectUnknownKeys(overrides['agent'] as Record<string, unknown>, ALLOWED_AGENT_KEYS, 'overrides config.agent');
+    }
   }
 
   // Merge: defaults < file < env < overrides
@@ -380,4 +415,4 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
 }
 
 // re-export type for convenience
-export type { PersistenceConfig, LoggingConfig, LimitsConfig, ProvidersConfig, OrgConfig } from './schema.js';
+export type { PersistenceConfig, LoggingConfig, LimitsConfig, ProvidersConfig, OrgConfig, AgentConfig } from './schema.js';
