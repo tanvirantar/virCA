@@ -753,7 +753,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (pathname === '/api/session/fork' && req.method === 'POST') {
           try {
             const body = await readBody(req);
-            const store = await ensureDurableWebSession();
+            const store = await ensureDurableWebSession(false);
             const sourceId = String(body.sessionId ?? activeSessionId ?? '');
             const source = sourceId ? store.get(sourceId) : null;
             if (!source) { json(res, 404, { error: 'source session not found' }); return; }
@@ -782,7 +782,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const body = await readBody(req);
             const sourceId = String(body.sessionId ?? activeSessionId ?? '');
             if (!sourceId) { json(res, 400, { error: 'no active session' }); return; }
-            const store = await ensureDurableWebSession();
+            const store = await ensureDurableWebSession(false);
             const source = store.get(sourceId);
             if (!source) { json(res, 404, { error: 'source session not found' }); return; }
             const messageId = String(body.messageId ?? '');
@@ -814,7 +814,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           try {
             const id = String(url.searchParams.get('id') ?? activeSessionId ?? '');
             const format = String(url.searchParams.get('format') ?? 'md');
-            const store = await ensureDurableWebSession();
+            const store = await ensureDurableWebSession(false);
             const session = id ? store.get(id) : null;
             if (!session) { json(res, 404, { error: 'session not found' }); return; }
             const messages = session.messages.map((message: any) => ({
@@ -1668,7 +1668,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           try {
             const coreLoop = await import('@virca/core');
             const provider = (runtime as any).providers?.['web'] ?? (runtime as any).providers?.['default'];
-            const webSessionStore = await ensureDurableWebSession();
+            const webSessionStore = await ensureDurableWebSession(true);
             const agentResult = await (coreLoop as any).runAgentLoop({
               provider,
               sessionStore: webSessionStore,
@@ -1852,7 +1852,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/sessions' && req.method === 'GET') {
         try {
-          const sessionStore = await ensureDurableWebSession();
+          const sessionStore = await ensureDurableWebSession(false);
           const sessions = sessionStore.list({ limit: 500 }).map((s: any) => ({
             id: s.id, title: s.title || 'Session', status: s.status,
             created: s.createdAt, updated: s.updatedAt, revision: s.revision,
@@ -1986,7 +1986,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (_sm && req.method === 'DELETE') {
         const id = decodeURIComponent(_sm[1]!);
         try {
-          const sessionStore = await ensureDurableWebSession();
+          const sessionStore = await ensureDurableWebSession(false);
           const deleted = sessionStore.delete(id);
           if (id === activeSessionId) {
             activeSessionId = null;
@@ -2015,7 +2015,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const body = await readBody(req);
         const id = String(body.id || '');
         try {
-          const sessionStore = await ensureDurableWebSession();
+          const sessionStore = await ensureDurableWebSession(false);
           let s = id ? sessionStore.get(id) : undefined;
           if (!s) { json(res, 404, { error: 'session not found' }); return; }
           if (s.status === 'completed') {
@@ -2038,7 +2038,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/session/new' && req.method === 'POST') {
         try {
-          const sessionStore = await ensureDurableWebSession();
+          const sessionStore = await ensureDurableWebSession(false);
           const id = 's_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
           const session = sessionStore.create({ id, title: 'Session' });
           activeSessionId = session.id;
