@@ -58,12 +58,18 @@ export function discoverSkills(root: string): Skill[] {
         continue;
       }
       const skillPath = path.join(src.dir, folder, 'SKILL.md');
-      if (!fs.existsSync(skillPath)) {
-        console.warn(`[virCA] skill "${folder}" is missing SKILL.md; skipping`);
+      let raw = '';
+      try {
+        const stat = fs.lstatSync(skillPath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64_000) {
+          console.warn(`[virCA] skill "${folder}" has an unsafe or oversized SKILL.md; skipping`);
+          continue;
+        }
+        raw = fs.readFileSync(skillPath, 'utf8');
+      } catch {
+        console.warn(`[virCA] skill "${folder}" is missing or unreadable SKILL.md; skipping`);
         continue;
       }
-      let raw = '';
-      try { raw = fs.readFileSync(skillPath, 'utf8'); } catch { console.warn(`[virCA] cannot read SKILL.md for "${folder}"; skipping`); continue; }
       const { meta } = parseFrontmatter(raw);
       const name = meta.name || folder;
       const description = meta.description;
@@ -98,7 +104,11 @@ export function readSkill(root: string, name: string): SkillDetail | null {
   const skill = discoverSkills(root).find((s) => s.name === name);
   if (!skill) return null;
   let raw = '';
-  try { raw = fs.readFileSync(skill.path, 'utf8'); } catch { return null; }
+  try {
+    const stat = fs.lstatSync(skill.path);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64_000) return null;
+    raw = fs.readFileSync(skill.path, 'utf8');
+  } catch { return null; }
   const { meta, body } = parseFrontmatter(raw);
   const files: string[] = [];
   try {
@@ -122,11 +132,17 @@ export function loadSkill(root: string, name: string): SkillDetail | null {
 export function readSkillFile(root: string, name: string, filePath: string): string | null {
   const skill = discoverSkills(root).find((s) => s.name === name);
   if (!skill) return null;
-  const full = path.resolve(skill.dir, filePath);
-  if (!full.startsWith(path.resolve(skill.dir) + path.sep) && full !== path.resolve(skill.dir)) {
-    return null; // confinement
-  }
-  try { return fs.readFileSync(full, 'utf8'); } catch { return null; }
+  const skillRoot = path.resolve(skill.dir);
+  const full = path.resolve(skillRoot, filePath);
+  if (!full.startsWith(skillRoot + path.sep) && full !== skillRoot) return null;
+  try {
+    const realRoot = fs.realpathSync(skillRoot);
+    const realFile = fs.realpathSync(full);
+    if (!realFile.startsWith(realRoot + path.sep) || !fs.statSync(realFile).isFile()) return null;
+    const stat = fs.statSync(realFile);
+    if (stat.size > 128_000) return null;
+    return fs.readFileSync(realFile, 'utf8');
+  } catch { return null; }
 }
 
 export function getSkillFile(root: string, name: string, filePath: string): string | null {
