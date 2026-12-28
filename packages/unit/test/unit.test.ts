@@ -47,6 +47,16 @@ describe('@virca/unit', () => {
     assert.equal(result.to, 'ul2');
   });
 
+  it('rejects reassignment without reserved work and skips failed leaders', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
+    unit.registerUL('ul1');
+    unit.registerUL('ul2');
+    assert.throws(() => unit.reassignWork('w1', 'ul1', 'ul2'), (error: unknown) => error instanceof VirError);
+    unit.assignToUL('ul1', 'w1');
+    unit.onULFailure('ul1', 'w1', 'boom');
+    assert.equal(unit.selectUL(), 'ul2');
+  });
+
   it('escalates to the Department Head', () => {
     const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
     const escalation = unit.escalate('boom', { workId: 'w1' }, 'failed');
