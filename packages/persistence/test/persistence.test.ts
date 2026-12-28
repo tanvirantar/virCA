@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VirError } from '@virca/core';
@@ -135,6 +135,23 @@ describe('@virca/persistence - RecordStore', () => {
       });
       assert.equal(store.get('items', 'a'), undefined);
       assert.equal(store.list('items').length, 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects symbolic links in the file-store collection directory', () => {
+    const root = mkdtempSync(join(tmpdir(), 'virca-store-symlink-'));
+    const dir = join(root, 'store');
+    const outside = join(root, 'outside.json');
+    try {
+      mkdirSync(dir);
+      writeFileSync(outside, JSON.stringify({ secret: { value: 'outside' } }), 'utf8');
+      symlinkSync(outside, join(dir, 'items.json'));
+      assert.throws(
+        () => createFileStore({ dir }),
+        (err: unknown) => err instanceof VirError && err.code === 'INVALID_STORE_FILE',
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
