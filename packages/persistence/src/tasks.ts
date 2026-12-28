@@ -56,6 +56,8 @@ export interface TaskStore {
   list(options?: { status?: TaskStatus; parentTaskId?: string; sessionId?: string; limit?: number }): readonly TaskRecord[];
   transition(id: string, input: TransitionTaskInput): TaskRecord;
   recoverable(): readonly TaskRecord[];
+  recoverOnStartup(): readonly TaskRecord[];
+  authorizeRetry(id: string, expectedRevision?: number): TaskRecord;
 }
 
 export interface TaskStoreOptions {
@@ -211,7 +213,32 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       return save(next, current.revision);
     },
     recoverable() {
-      return this.list().filter((task) => task.status === 'queued' || task.status === 'running' || task.status === 'interrupted');
+      return options.store.list(COLLECTION).map(validateTask)
+        .filter((task) => task.status === 'queued' || task.status === 'interrupted')
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    recoverOnStartup() {
+      const interrupted: TaskRecord[] = [];
+      const running = options.store.list(COLLECTION).map(validateTask).filter((task) => task.status === 'running');
+      for (const task of running) {
+        interrupted.push(this.transition(task.id, {
+          status: 'interrupted',
+          expectedRevision: task.revision,
+          reason: 'process restarted while task was running; outcome requires reconciliation',
+        }));
+      }
+      return interrupted;
+    },
+    authorizeRetry(id, expectedRevision) {
+      const task = read(id);
+      if (task.status !== 'interrupted') {
+        fail('TASK_RETRY_NOT_ALLOWED', 'Only interrupted tasks can be explicitly authorized for retry', 'conflict');
+      }
+      return this.transition(id, {
+        status: 'queued',
+        expectedRevision: expectedRevision ?? task.revision,
+        reason: 'retry explicitly authorized after interruption review',
+      });
     },
   };
 }
