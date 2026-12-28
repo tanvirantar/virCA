@@ -20,7 +20,10 @@ before(async () => {
 });
 
 after(async () => {
-  if (serverInfo) serverInfo.close();
+  if (serverInfo) {
+    serverInfo.closeAllConnections?.();
+    serverInfo.close();
+  }
 });
 
 describe('web auth', () => {
