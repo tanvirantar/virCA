@@ -123,7 +123,7 @@ The adapter returns a validated handoff containing the agent's final text, selec
 Evidence persistence is opt-in through `evidenceStore` or `evidenceRecordStore` on the adapter. Each tool result is hashed and stored against the durable child task ID; the corresponding evidence IDs travel with the child result. No synthetic test-pass evidence is created when the agent only returns prose, and an empty evidence list means no tool-level evidence was captured.
 
 
-Candidate fan-out is bounded by `maxCandidates` (default: 4); configuring more candidate model IDs than this limit fails before any provider calls begin. Raise the limit deliberately when the provider budget and concurrency capacity allow it. Each candidate also has its own `maxToolCalls` limit (core default: 40; explicit `0` means unlimited), so the aggregate tool budget can scale with the number of candidates.
+Candidate fan-out is bounded by `maxCandidates` (default: 4) both in the model-backed candidate adapter and at the durable coordinator boundary, including injected candidate workers. The coordinator rejects oversized batches before reconciliation, synthesis, or verification. Raise the limit deliberately when the provider budget and concurrency capacity allow it. Each candidate also has its own `maxToolCalls` limit (core default: 40; explicit `0` means unlimited), so the aggregate tool budget can scale with the number of candidates.
 
 ## Independent verification gate
 
