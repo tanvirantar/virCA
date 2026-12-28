@@ -90,13 +90,25 @@ export function createFileStore(options: { dir: string }): RecordStore {
     return path.join(dir, `${collection}.json`);
   }
 
-  function collectionMap(collection: string): Map<string, unknown> {
-    let m = data.get(collection);
-    if (!m) {
-      m = new Map();
-      data.set(collection, m);
+  function persistCollection(collection: string, records: Map<string, unknown>): void {
+    fsSync.mkdirSync(dir, { recursive: true });
+    const obj: Record<string, unknown> = {};
+    for (const [key, value] of records) obj[key] = value;
+    const destination = filePath(collection);
+    const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fsSync.writeFileSync(temporary, JSON.stringify(obj), { encoding: 'utf8', flag: 'wx' });
+      fsSync.renameSync(temporary, destination);
+    } catch (error) {
+      try { fsSync.unlinkSync(temporary); } catch { /* best-effort temporary-file cleanup */ }
+      throw new VirError('Failed to persist record-store collection', {
+        code: 'STORE_WRITE_FAILED',
+        category: 'storage',
+        retryable: true,
+        details: { collection },
+        cause: error,
+      });
     }
-    return m;
   }
 
   // Synchronous load on construction
@@ -153,44 +165,42 @@ export function createFileStore(options: { dir: string }): RecordStore {
     put(collection, id, value, options) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const m = collectionMap(c);
-      if (m.has(i) && !options?.replace) {
+      const current = data.get(c);
+      const next = current ? new Map(current) : new Map<string, unknown>();
+      if (next.has(i) && !options?.replace) {
         fail('CONFLICT', 'conflict', `Record already exists: ${c}/${i}`);
       }
-      m.set(i, clone(value));
-      // fire-and-forget persist; but tests may need sync. Use sync write instead.
-      try {
-        fsSync.mkdirSync(dir, { recursive: true });
-        const obj: Record<string, unknown> = {};
-        for (const [k, v] of m) obj[k] = v;
-        const tmp = filePath(c) + '.tmp';
-        fsSync.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
-        fsSync.renameSync(tmp, filePath(c));
-      } catch {
-        // ignore
-      }
+      next.set(i, clone(value));
+      persistCollection(c, next);
+      data.set(c, next);
     },
     delete(collection, id) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const m = data.get(c);
-      if (!m || !m.has(i)) {
+      const current = data.get(c);
+      if (!current || !current.has(i)) {
         fail('NOT_FOUND', 'not_found', `Record not found: ${c}/${i}`);
       }
-      m!.delete(i);
-      try {
-        fsSync.mkdirSync(dir, { recursive: true });
-        const obj: Record<string, unknown> = {};
-        for (const [k, v] of m!) obj[k] = v;
-        const tmp = filePath(c) + '.tmp';
-        if (m!.size === 0) {
-          try { fsSync.unlinkSync(filePath(c)); } catch { /* ignore */ }
-        } else {
-          fsSync.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
-          fsSync.renameSync(tmp, filePath(c));
+      const next = new Map(current);
+      next.delete(i);
+      if (next.size === 0) {
+        try {
+          fsSync.unlinkSync(filePath(c));
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
+            throw new VirError('Failed to delete record-store collection file', {
+              code: 'STORE_DELETE_FAILED',
+              category: 'storage',
+              retryable: true,
+              details: { collection: c },
+              cause: error,
+            });
+          }
         }
-      } catch {
-        // ignore
+        data.delete(c);
+      } else {
+        persistCollection(c, next);
+        data.set(c, next);
       }
     },
     list(collection) {
