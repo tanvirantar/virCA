@@ -157,11 +157,18 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
   } {
     const deptNode = org.get(departmentId);
     if (!deptNode) fail(`Unknown department: ${departmentId}`);
-    const dhId = findChildByTier(departmentId, 'DH') ?? generateId('res');
-    const unitId = findChildByTier(dhId, 'UNIT') ?? generateId('unit');
-    const ulId = (dhId ? findChildByTier(unitId, 'UL') : undefined) ?? generateId('res');
-    const teamId = findChildByTier(ulId, 'TEAM') ?? generateId('team');
-    const tlId = findChildByTier(teamId, 'TL') ?? generateId('res');
+    // Never invent hierarchy IDs: every delegation boundary must resolve to a
+    // registered, active immediate child in the canonical seven-tier chain.
+    const dhId = findChildByTier(departmentId, 'DH');
+    if (!dhId) fail(`Department ${departmentId} has no active Department Head`);
+    const unitId = findChildByTier(dhId, 'UNIT');
+    if (!unitId) fail(`Department Head ${dhId} has no active Unit`);
+    const ulId = findChildByTier(unitId, 'UL');
+    if (!ulId) fail(`Unit ${unitId} has no active Unit Leader`);
+    const teamId = findChildByTier(ulId, 'TEAM');
+    if (!teamId) fail(`Unit Leader ${ulId} has no active Team`);
+    const tlId = findChildByTier(teamId, 'TL');
+    if (!tlId) fail(`Team ${teamId} has no active Team Leader`);
     return { dhId, unitId, ulId, teamId, tlId };
   }
 
