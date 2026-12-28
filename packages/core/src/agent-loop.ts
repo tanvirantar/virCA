@@ -409,6 +409,17 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
     if (timedOut) { reason = 'timeout'; break; }
     if (signal.aborted) { cancelled = true; reason = 'cancelled'; break; }
+    // Apply steering that arrived while the provider was thinking before
+    // accepting its potentially stale answer or starting any tool side effect.
+    const pendingSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+    if (Array.isArray(pendingSteering) && pendingSteering.length > 0) {
+      for (const steering of pendingSteering) {
+        const content = 'Steering: ' + String(steering);
+        messages.push({ role: 'user', content });
+        transcript.push({ role: 'user', content });
+      }
+      continue;
+    }
     let text = String(resp?.text ?? '');
     let calls = Array.isArray(resp?.toolCalls) ? resp.toolCalls : [];
     // text-protocol fallback
