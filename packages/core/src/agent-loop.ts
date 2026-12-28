@@ -542,11 +542,34 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     // append assistant message with tool calls
     const cleanText = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
     messages.push({ role: 'assistant', content: cleanText, tool_calls: calls });
+    let steeringInterruptedToolBatch = false;
     // Persist intent before any tool handler can cause an external side effect.
     persistNewMessages();
     transcript.push({ role: 'assistant', content: cleanText, tool_calls: calls });
 
-    for (const call of calls) {
+    for (let callIndex = 0; callIndex < calls.length; callIndex++) {
+      const call = calls[callIndex]!;
+      const queuedSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+      if (Array.isArray(queuedSteering) && queuedSteering.length > 0) {
+        for (const steering of queuedSteering) {
+          const content = 'Steering: ' + String(steering);
+          messages.push({ role: 'user', content });
+          transcript.push({ role: 'user', content });
+        }
+        // Every requested tool call needs a matching result. Mark the rest as
+        // skipped so the next model turn can safely reconsider the new direction.
+        for (const skipped of calls.slice(callIndex)) {
+          const result = { skipped: true, reason: 'user steering arrived before execution' };
+          const content = JSON.stringify(result);
+          messages.push({ role: 'tool', tool_call_id: skipped.id, content });
+          persistNewMessages();
+          transcript.push({ role: 'tool', tool_call_id: skipped.id, content });
+          toolCalls.push({ id: skipped.id, name: skipped.name, arguments: {}, result });
+          if (options.onToolResult) options.onToolResult(skipped.name, result);
+        }
+        steeringInterruptedToolBatch = true;
+        break;
+      }
       const name = call.name;
       if (toolExecutionBudget.remaining <= 0) {
         reason = 'tool_call_limit';
@@ -654,6 +677,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
     persistNewMessages();
     if (cancelled || reason === 'repeated_failures' || reason === 'tool_call_limit') break;
+    if (steeringInterruptedToolBatch) continue;
     const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
     for (const sm of (steered || [])) {
       messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
