@@ -80,7 +80,13 @@ describe('@virca/department - runtime', () => {
     assert.equal(report.status, 'completed');
     // chain tiers
     assert.equal(report.dhReport.fromTier, 4);
-    assert.equal(report.dhReport.unitReports[0].fromTier, 5);
+    const unitReport = report.dhReport.unitReports[0];
+    assert.equal(unitReport.fromTier, 5);
+    assert.equal(unitReport.ulReport.fromTier, 6);
+    const teamReport = unitReport.ulReport.teamReports[0];
+    assert.equal(teamReport.fromTier, 7);
+    assert.equal(teamReport.tlReport.fromTier, 8);
+    assert.equal(teamReport.tlReport.workerResults[0].fromTier, 9);
   });
 
   it('unknown department rejected', async () => {
