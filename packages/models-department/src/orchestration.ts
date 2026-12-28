@@ -983,15 +983,16 @@ export interface RunDurableOrchestrationResult {
 export async function runDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
   parentTaskId: string,
-  worker: DurableWorker,
+  worker: DurableWorker | undefined,
   options: RunDurableOrchestrationOptions = {},
 ): Promise<RunDurableOrchestrationResult> {
-  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim() || typeof worker !== 'function') {
-    fail('task store, parent id and worker callback are required');
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim() || (worker !== undefined && typeof worker !== 'function')) {
+    fail('task store, parent id and a valid worker callback are required');
   }
   const maxSubtasks = options.maxSubtasks ?? 1000;
   if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
   if (options.requireVerification && typeof options.verifier !== 'function') fail('required independent verification needs a verifier callback');
+  if (!worker && !options.candidateWorker) fail('a worker or candidateWorker callback is required');
   if (options.candidateWorker && typeof options.verifier !== 'function') {
     fail('candidate reconciliation requires an independent verifier');
   }
@@ -1056,6 +1057,7 @@ export async function runDurableOrchestration(
         }
         handoff = validateHandoff({ subtaskId, output, evidenceRefs });
       } else {
+        if (!worker) fail('worker callback is unavailable');
         handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal }));
       }
       if (options.signal?.aborted) {
