@@ -285,6 +285,87 @@ describe('plan mode', () => {
     assert.equal(result.reason, 'tool_call_limit');
   });
 
+  it('treats an explicit zero tool limit as unlimited', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-tool-unlimited-'));
+    let executions = 0;
+    const provider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: '',
+        toolCalls: [1, 2, 3].map((n) => ({ id: 'unlimited-' + n, name: 'counted_action', arguments: '{}' })),
+      }),
+    };
+
+    const result = await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Run the counted actions.' }],
+      maxSteps: 1,
+      maxToolCalls: 0,
+      tools: [{
+        name: 'counted_action',
+        description: 'count a tool execution',
+        parameters: {},
+        handler: () => { executions += 1; return { ok: true }; },
+      }],
+    });
+
+    assert.equal(executions, 3);
+    assert.equal(result.toolCalls.length, 3);
+    assert.equal(result.reason, 'completed');
+  });
+
+  it('shares one execution budget with nested agent runs', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-tool-shared-budget-'));
+    const budget = { limit: 2, remaining: 2 };
+    let childExecutions = 0;
+    const childProvider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: '',
+        toolCalls: [1, 2].map((n) => ({ id: 'child-' + n, name: 'child_action', arguments: '{}' })),
+      }),
+    };
+
+    const parent = await runAgentLoop({
+      provider: { invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: '',
+        toolCalls: [{ id: 'delegate-1', name: 'delegate', arguments: '{}' }],
+      }) },
+      root,
+      messages: [{ role: 'user', content: 'Delegate a bounded task.' }],
+      maxSteps: 1,
+      toolExecutionBudget: budget,
+      tools: [{
+        name: 'delegate',
+        description: 'run a nested agent',
+        parameters: {},
+        handler: async () => {
+          const child = await runAgentLoop({
+            provider: childProvider,
+            root,
+            messages: [{ role: 'user', content: 'Run two child actions.' }],
+            maxSteps: 1,
+            toolExecutionBudget: budget,
+            tools: [{
+              name: 'child_action',
+              description: 'count child action',
+              parameters: {},
+              handler: () => { childExecutions += 1; return { ok: true }; },
+            }],
+          });
+          return { childReason: child.reason, childToolCalls: child.toolCalls.length };
+        },
+      }],
+    });
+
+    assert.equal(childExecutions, 1);
+    assert.equal(parent.toolCalls[0]?.result?.childReason, 'tool_call_limit');
+    assert.equal(parent.toolCalls[0]?.result?.childToolCalls, 2);
+    assert.equal(budget.remaining, 0);
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
