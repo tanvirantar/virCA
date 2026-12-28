@@ -249,9 +249,25 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       for (const rec of all) {
         if (rec.state === 'running') {
           assertTransition('running', 'blocked');
+          const recoveredAt = clock();
+          const previousResumeState = rec.resumeState && typeof rec.resumeState === 'object'
+            ? clone(rec.resumeState as Record<string, unknown>)
+            : {};
           rec.state = 'blocked';
-          rec.progress.push({ at: clock(), message: 'recovered on startup' });
-          rec.updatedAt = clock();
+          rec.resumeState = {
+            ...previousResumeState,
+            recovery: {
+              status: 'interrupted',
+              recoveredAt,
+              previousState: 'running',
+              attempts: rec.attempts,
+              progressCount: rec.progress.length,
+            },
+            resumable: true,
+          };
+          rec.resumable = true;
+          rec.progress.push({ at: recoveredAt, message: 'recovered on startup; task is blocked pending explicit resume' });
+          rec.updatedAt = recoveredAt;
           persist(rec);
           recovered.push(rec.id);
         }
