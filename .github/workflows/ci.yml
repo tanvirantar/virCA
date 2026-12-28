@@ -50,5 +50,6 @@ jobs:
             echo 'No TypeScript files changed; lint step not applicable.'
           fi
 
-      - name: Build and test
-        run: npm test
+      - name: Test built workspace
+        # The workspace was already built above; invoke Node directly to avoid npm's pretest build running twice.
+        run: node --test 'dist/**/*.test.js'
