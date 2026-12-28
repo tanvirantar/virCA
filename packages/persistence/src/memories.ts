@@ -172,7 +172,22 @@ export function createPersistentMemoryStore(options: {
 
     options.store.put(COLLECTION, memory.id, memory);
     if (previous) {
-      options.store.put(COLLECTION, previous.id, check({ ...previous, supersededBy: memory.id, updatedAt: timestamp }), { replace: true });
+      try {
+        options.store.put(COLLECTION, previous.id, check({ ...previous, supersededBy: memory.id, updatedAt: timestamp }), { replace: true });
+      } catch (error) {
+        try {
+          options.store.delete(COLLECTION, memory.id);
+        } catch (rollbackError) {
+          throw new VirError('Memory supersession failed and rollback could not remove the new record', {
+            code: 'MEMORY_SUPERSESSION_ROLLBACK_FAILED',
+            category: 'storage',
+            retryable: false,
+            details: { memoryId: memory.id, supersededMemoryId: previous.id },
+            cause: rollbackError,
+          });
+        }
+        throw error;
+      }
     }
     return structuredClone(memory);
   };
