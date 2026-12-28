@@ -27,12 +27,19 @@ export interface AgentLoopContext {
   transcript: Array<{ role: string; content?: string; tool_calls?: any[]; tool_call_id?: string }>;
 }
 
+export interface AgentSessionSnapshot {
+  id: string;
+  status: string;
+  revision: number;
+  messages: Array<{ role: string; content: string; metadata?: Record<string, unknown> }>;
+}
+
 export interface AgentSessionPersistence {
-  get(id: string): { id: string; status: string; revision: number; messages: Array<{ role: string; content: string; metadata?: Record<string, unknown> }> } | undefined;
-  create(input?: { id?: string }): { revision: number };
-  resume(id: string): { revision: number };
-  append(id: string, input: { role: string; content: string; metadata?: Record<string, unknown>; expectedRevision?: number }): { revision: number };
-  interrupt(id: string): { revision: number };
+  get(id: string): AgentSessionSnapshot | undefined;
+  create(input?: { id?: string }): AgentSessionSnapshot;
+  resume(id: string): AgentSessionSnapshot;
+  append(id: string, input: { role: string; content: string; metadata?: Record<string, unknown>; expectedRevision?: number }): AgentSessionSnapshot;
+  interrupt(id: string): AgentSessionSnapshot;
 }
 
 export interface RunAgentLoopOptions {
@@ -195,9 +202,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   if (options.sessionStore && options.sessionId) {
     let session = options.sessionStore.get(options.sessionId);
     if (!session) {
-      session = options.sessionStore.create({ id: options.sessionId }) as typeof session;
+      session = options.sessionStore.create({ id: options.sessionId });
     } else if (session.status === 'interrupted') {
-      session = options.sessionStore.resume(options.sessionId) as typeof session;
+      session = options.sessionStore.resume(options.sessionId);
     }
     sessionRevision = session.revision;
     restoredSessionMessages = session.messages.map((message) => ({
