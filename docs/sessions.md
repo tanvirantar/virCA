@@ -113,3 +113,10 @@ The durable coordinator accepts an optional independent `verifier` callback. Whe
 The orchestration `reconcile` helper compares independent candidate outputs using verification status first and bounded confidence second. Candidates must have unique, non-empty model IDs, an explicit output, a recognized verification status, and a finite confidence in the inclusive range 0–1. Failed candidates are excluded from selection but retained in `rejectedCandidates` for audit context. If every candidate failed verification, reconciliation stops instead of selecting or synthesizing an unverified result. A tie at the highest verification/confidence rank is returned as `synthesisRequired` with the tied candidates; it is not silently resolved by array order. When an evidence store is supplied, the reconciliation decision is recorded as check evidence, and persistence failures are surfaced to the caller rather than silently ignored.
 
 This helper identifies when synthesis is required; it does not itself generate a synthesized answer. A caller must run a separate synthesis step over the tied candidates and preserve the resulting provenance before accepting a final result.
+
+
+## Independent multi-model synthesis
+
+`createAgentLoopDurableSynthesizer({ provider, registry, ... })` executes a real core agent-loop synthesis pass when reconciliation finds a tie at the highest verification/confidence rank. It selects an active model distinct from every candidate model (or validates the configured synthesizer role assignment), uses a read-only Plan Mode tool surface, and requires structured JSON containing the synthesized output, a 0–1 confidence score, and a rationale. Malformed output or missing fields fail closed. The synthesis record preserves source model IDs and is optionally written as check evidence.
+
+A synthesis is always marked `verification: "inconclusive"`; synthesis confidence is not proof of correctness. The synthesized result must pass a separate independent verification gate before it can be accepted as completed work. The adapter refuses to synthesize when reconciliation does not identify a top-rank tie.
