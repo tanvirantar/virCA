@@ -67,6 +67,33 @@ describe('@virca/cli', () => {
     assert.doesNotMatch(r.stderr, /Error:/);
   });
 
+  it('persists CLI runs and exposes sessions through list and export', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-session-cli-'));
+    run(['init', '--dir', dir], dir);
+    const cfgPath = path.join(dir, 'virCA.config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    cfg.providers = { provider: { kind: 'fake' } };
+    cfg.org = { enabledDepartments: ['Engineering'] };
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+    const sessionId = 'session-cli-test';
+    const executed = run(['run', 'remember this task context', '--session', sessionId, '--dir', dir], dir);
+    assert.equal(executed.status, 0, executed.stderr);
+    const storePath = path.join(dir, '.virca', 'agent_sessions.json');
+    assert.ok(fs.existsSync(storePath));
+    const stored = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+    assert.ok(Array.isArray(stored[sessionId]?.messages));
+    assert.ok(stored[sessionId].messages.length >= 2);
+
+    const listed = run(['session', 'list', '--dir', dir], dir);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.match(listed.stdout, new RegExp(sessionId));
+
+    const exported = run(['session', 'export', sessionId, '--format', 'json', '--dir', dir], dir);
+    assert.equal(exported.status, 0, exported.stderr);
+    assert.equal(JSON.parse(exported.stdout).id, sessionId);
+  });
+
   it('doctor passes on healthy temp dir', (t) => {
     if (skipIfMissing(t)) return;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
