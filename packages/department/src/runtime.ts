@@ -400,6 +400,9 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     const chainIds = resolveChainIds(departmentId);
     reserveHierarchy(chainIds);
     let workerResult: { status: string; output?: unknown; error?: unknown };
+    const __completedSteps = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
+    const __skipWorker = isResume && __completedSteps.has('change') && task.result !== undefined;
+    const __skipVerify = isResume && __completedSteps.has('verify');
     try {
     // model selection
     let selectedModelId: string | undefined;
@@ -439,9 +442,6 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     }
 
     // run worker
-    const __completedSteps = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
-    const __skipWorker = isResume && __completedSteps.has('change') && task.result !== undefined;
-    const __skipVerify = isResume && __completedSteps.has('verify');
     if (__skipWorker) {
       workerResult = { status: 'success', output: task.result };
     } else if (selectionError) {
