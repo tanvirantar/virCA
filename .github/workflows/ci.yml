@@ -67,6 +67,9 @@ jobs:
       - name: Check installer safety
         run: bash tests/installer-safety.test.sh install.sh
 
+      - name: Test packaged installer flow
+        run: bash tests/installer-integration.test.sh
+
       # Pull requests use the documented Standard profile: package/component tests,
       # CEO unit tests, environment checks, and security regression tests.
       - name: Test Standard profile
