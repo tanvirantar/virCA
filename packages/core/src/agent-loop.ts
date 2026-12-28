@@ -215,6 +215,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const configuredToolLimit = options.maxToolCalls ?? 40;
   if (!Number.isFinite(configuredToolLimit) || configuredToolLimit < 0) throw new Error('maxToolCalls must be a finite non-negative number; use 0 for unlimited');
   const maxToolCalls = configuredToolLimit === 0 ? 0 : Math.max(1, Math.floor(configuredToolLimit));
+  if (options.contextBudgetTokens !== undefined && (!Number.isFinite(options.contextBudgetTokens) || options.contextBudgetTokens <= 0)) throw new Error('contextBudgetTokens must be a finite positive number');
+  if (options.contextKeepLast !== undefined && (!Number.isFinite(options.contextKeepLast) || options.contextKeepLast <= 0)) throw new Error('contextKeepLast must be a finite positive number');
   const toolExecutionBudget = options.toolExecutionBudget ?? {
     limit: maxToolCalls,
     remaining: maxToolCalls === 0 ? Number.POSITIVE_INFINITY : maxToolCalls,
