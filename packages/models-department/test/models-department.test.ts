@@ -215,6 +215,20 @@ describe('@virca/models-department', () => {
     assert.notEqual(roles.specialist, roles.reviewer);
     assert.notEqual(roles.specialist, roles.verifier);
     assert.notEqual(roles.reviewer, roles.verifier);
+    assert.equal(roles.synthesizer, undefined);
+  });
+
+  it('assigns a fourth independent model to the synthesizer when available', () => {
+    const plan = decomposeTask({ taskId: 't', subtasks: [{ id: 'a', requiredCapabilities: ['tools'] }] } as any);
+    const models = [
+      baseModel('m1', 'pm1', ['tools'], false),
+      baseModel('m2', 'pm2', ['tools'], false),
+      baseModel('m3', 'pm3', ['tools'], false),
+      baseModel('m4', 'pm4', ['tools'], false),
+    ];
+    const roles = assignRoles(plan, models).a;
+    assert.ok(roles.synthesizer);
+    assert.equal(new Set([roles.specialist, roles.reviewer, roles.verifier, roles.synthesizer]).size, 4);
   });
 
   it('orchestration reconcile skips failed and asks for synthesis on tie', () => {
