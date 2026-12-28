@@ -39,6 +39,7 @@ export interface AppendSessionMessageInput {
 
 export interface SessionStore {
   create(input?: CreateSessionInput): SessionRecord;
+  import(session: SessionRecord): SessionRecord;
   get(id: string): SessionRecord | undefined;
   list(options?: { status?: SessionStatus; limit?: number }): readonly SessionRecord[];
   append(id: string, input: AppendSessionMessageInput): SessionRecord;
@@ -137,6 +138,14 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       });
       store.put(COLLECTION, id, session);
       return structuredClone(session);
+    },
+    import(session) {
+      const imported = validateSession(session);
+      if (store.get(COLLECTION, imported.id) !== undefined) {
+        fail('SESSION_CONFLICT', `Session already exists: ${imported.id}`, 'conflict');
+      }
+      store.put(COLLECTION, imported.id, imported);
+      return structuredClone(imported);
     },
     get(id) {
       const value = store.get(COLLECTION, id);
