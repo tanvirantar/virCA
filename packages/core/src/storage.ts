@@ -64,7 +64,6 @@ export const mkdirStorage = storageMkdir;
 export const createDir = storageMkdir;
 
 export function storageRemove(root: string, targetPath: string, recursive: boolean = true): void {
-  const target = resolve(root, targetPath);
   safeDeleteFile(root, targetPath, { recursive, force: false });
 }
 
@@ -143,7 +142,7 @@ export const findStorage = storageFind;
 export const find = storageFind;
 
 export function storageBash(command: string, cwd?: string, timeoutMs: number = 30000): { stdout: string; stderr: string; status: number } {
-  const r = spawnSync(command, { shell: true, cwd: cwd ? resolveDirectory(process.cwd(), cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
+  const r = spawnSync(command, { shell: true, cwd: cwd ? path.resolve(cwd) : process.cwd(), encoding: 'utf8', timeout: timeoutMs });
   return { stdout: r.stdout || '', stderr: r.stderr || '', status: r.status ?? (r.error ? 1 : 0) };
 }
 
