@@ -33,7 +33,7 @@ describe('context manager', () => {
       { role: 'tool', tool_call_id: 'call-1', content: 'file contents' },
       ...Array.from({ length: 12 }, (_, index) => ({ role: 'assistant', content: 'step ' + index })),
     ];
-    const result = compactHistory(messages, { keepLast: 3 });
+    const result = compactHistory(messages, { keepLast: 2 });
     const callIndex = result.findIndex((message) => message.tool_calls?.some((call: any) => call.id === 'call-1'));
     const toolIndex = result.findIndex((message) => message.role === 'tool' && message.tool_call_id === 'call-1');
     assert.ok(callIndex >= 0);
