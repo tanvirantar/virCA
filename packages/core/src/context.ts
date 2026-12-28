@@ -162,18 +162,24 @@ export function manageContext(messages: ContextMessage[], options: ContextOption
 
   const systems = current.filter((message) => message.role === 'system');
   const nonSystem = current.filter((message) => message.role !== 'system');
-  const newest = nonSystem[nonSystem.length - 1];
+  // Keep the complete active user turn, including assistant tool-call batches
+  // and their results. Keeping only the last message can orphan a tool result
+  // from its call or erase the request that caused the tool execution.
+  let activeStart = -1;
+  for (let index = nonSystem.length - 1; index >= 0; index--) {
+    if (nonSystem[index]!.role === 'user') { activeStart = index; break; }
+  }
+  if (activeStart < 0) activeStart = Math.max(0, nonSystem.length - 1);
+  const activeTurn = nonSystem.slice(activeStart).map(cloneMessage);
+  const older = nonSystem.slice(0, activeStart);
   const fixed = systems;
-  const available = Math.max(32, budget - tokenCount(fixed) - (newest ? estimateTokens(messageText(newest)) + 4 : 0));
-  const older = nonSystem.slice(0, -1);
+  const available = Math.max(32, budget - tokenCount(fixed) - tokenCount(activeTurn));
   const summary = older.length ? summarizeMessages(older) : '';
-  // The configured budget is soft: system instructions and the newest active
-  // message are never discarded, even when they alone exceed the estimate.\n  const result = [...fixed];
+  // The configured budget is soft: system instructions and the complete active
+  // turn are never discarded, even when they alone exceed the estimate.
+  const result = [...fixed];
   if (summary) result.push(fitSummaryMessage({ role: 'user', content: summary }, Math.floor(available * 0.55)));
-  // Never truncate the newest user/assistant/tool message: it may contain the
-  // exact active request, a correction, or a tool result needed to continue.
-  if (newest) result.push(cloneMessage(newest));
-  return result;
+  return [...result, ...activeTurn];
 }
 
 // Aliases
