@@ -1,4 +1,6 @@
-import { VirError } from '@virca/core';
+import { VirError, runAgentLoop } from '@virca/core';
+import type { ModelRegistry } from './registry.js';
+import type { ModelRecord } from './types.js';
 import type { RecordStore } from '@virca/persistence';
 import { createEvidenceStore } from '@virca/evidence';
 import { selectModel } from './selection.js';
@@ -572,6 +574,74 @@ export function completeDurableSubtask(
   });
 }
 
+
+export interface AgentLoopDurableWorkerOptions {
+  readonly provider: {
+    invoke(request: any, signal?: AbortSignal): Promise<any>;
+    stream?(request: any, onChunk: (chunk: string) => void, signal?: AbortSignal): Promise<any>;
+  };
+  readonly registry: ModelRegistry;
+  readonly root?: string;
+  readonly systemPrompt?: string;
+  readonly maxToolCalls?: number;
+  readonly timeoutMs?: number;
+  readonly roleAssignments?: Readonly<Record<string, RoleAssignment>>;
+  readonly resolveModelId?: (model: ModelRecord) => string;
+}
+
+/** Adapt the core agent loop into the durable orchestration worker contract. */
+export function createAgentLoopDurableWorker(options: AgentLoopDurableWorkerOptions): DurableWorker {
+  if (!options || !options.provider || typeof options.provider.invoke !== 'function' || !options.registry) {
+    fail('agent-loop worker requires a provider runtime and model registry');
+  }
+  if (options.maxToolCalls !== undefined && (!Number.isFinite(options.maxToolCalls) || options.maxToolCalls < 0)) {
+    fail('worker maxToolCalls must be a finite non-negative number');
+  }
+  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+    fail('worker timeoutMs must be a positive finite number');
+  }
+  return async ({ task, signal, parentTaskId }) => {
+    if (signal?.aborted) throw new Error('worker cancelled before agent start');
+    const metadata = task.metadata ?? {};
+    const subtaskId = typeof metadata.subtaskId === 'string' ? metadata.subtaskId : task.id;
+    const role = metadata.role === 'reviewer' || metadata.role === 'verifier' || metadata.role === 'synthesizer' ? metadata.role : 'specialist';
+    const requiredCapabilities = Array.isArray(metadata.requiredCapabilities) ? metadata.requiredCapabilities.filter((value): value is string => typeof value === 'string') : [];
+    const selectionTask = { requiredCapabilities, minContextTokens: 0, sensitivity: false };
+    let selected: ModelRecord | undefined;
+    const assignedId = options.roleAssignments?.[subtaskId]?.[role];
+    if (assignedId) {
+      const candidate = options.registry.get(assignedId);
+      if (!candidate) fail('assigned model is not registered: ' + assignedId);
+      const decision = selectModel({ task: { ...selectionTask, models: [candidate] } });
+      if (decision.modelId !== candidate.internalId) fail('assigned model is not eligible: ' + assignedId);
+      selected = candidate;
+    } else {
+      const decision = selectModel({ task: selectionTask, registry: options.registry });
+      selected = options.registry.get(decision.modelId);
+    }
+    if (!selected) fail('no model available for durable subtask ' + subtaskId);
+    const modelId = options.resolveModelId?.(selected) ?? selected.internalId;
+    const inputText = typeof task.input === 'string' ? task.input : task.input === undefined ? '' : JSON.stringify(task.input);
+    const prompt = [
+      'Orchestration task: ' + parentTaskId,
+      'Subtask: ' + subtaskId,
+      'Role: ' + role,
+      'Objective: ' + task.title,
+      inputText ? 'Additional input:\n' + inputText : '',
+      'Complete this subtask and return a concise, self-contained result. Do not claim actions that were not completed.',
+    ].filter(Boolean).join('\n\n');
+    const result = await runAgentLoop({
+      provider: options.provider, modelId, root: options.root, prompt, systemPrompt: options.systemPrompt,
+      signal, maxToolCalls: options.maxToolCalls, timeoutMs: options.timeoutMs,
+    });
+    if (result.cancelled || result.reason !== 'completed') throw new Error('agent worker did not complete (' + result.reason + ')');
+    return {
+      subtaskId,
+      output: { text: result.finalText, modelId: selected.internalId, steps: result.steps, toolCallCount: result.toolCalls.length },
+      evidenceRefs: [],
+    };
+  };
+}
 
 export interface DurableWorkerContext {
   readonly parentTaskId: string;
