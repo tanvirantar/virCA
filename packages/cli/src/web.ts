@@ -2006,8 +2006,13 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const id = String(body.id || '');
         try {
           const sessionStore = await ensureDurableWebSession();
-          const s = id ? sessionStore.get(id) : undefined;
+          let s = id ? sessionStore.get(id) : undefined;
           if (!s) { json(res, 404, { error: 'session not found' }); return; }
+          if (s.status === 'completed') {
+            json(res, 409, { error: 'completed sessions are read-only; fork the session or create a new one to continue' });
+            return;
+          }
+          if (s.status === 'interrupted') s = sessionStore.resume(id);
           activeSessionId = id;
           activeSessionCreated = s.createdAt;
           messages.splice(0, messages.length, ...s.messages.map((m: any) => ({
