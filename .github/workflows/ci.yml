@@ -64,6 +64,9 @@ jobs:
             echo 'No TypeScript files changed; lint step not applicable.'
           fi
 
+      - name: Check installer safety
+        run: bash tests/installer-safety.test.sh install.sh
+
       # Pull requests use the documented Standard profile: package/component tests,
       # CEO unit tests, environment checks, and security regression tests.
       - name: Test Standard profile
