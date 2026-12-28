@@ -123,6 +123,22 @@ describe('@virca/taskstore - store', () => {
     }
   });
 
+  it('requires explicit retry authorization for an interrupted task', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 1000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    ts.recoverOnStartup();
+    assert.throws(() => ts.authorizeRecoveryRetry('missing'), VirError);
+    assert.throws(() => ts.authorizeRecoveryRetry(task.id), (err: unknown) =>
+      err instanceof VirError && err.code === 'RECOVERY_NOT_PENDING');
+    const authorized = ts.authorizeRecoveryRetry(task.id);
+    assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
+    assert.equal((authorized.resumeState as any).recovery.authorizedAt, 1000);
+    assert.equal(authorized.state, 'blocked');
+  });
+
   it('recoverOnStartup moves running tasks to blocked', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
