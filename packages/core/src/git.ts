@@ -81,7 +81,7 @@ export function gitAdd(root: unknown, files: string[], options: any = {}): GitRe
 export function gitCommit(root: unknown, message: string, options: any = {}): GitResult {
   const safeRoot = resolveProjectRoot(root);
   if (typeof message !== 'string' || message.trim() === '') throw new Error('commit message is required');
-  return runGit(safeRoot, command, options);
+  return runGit(safeRoot, `git commit -m ${JSON.stringify(message)}`, options);
 }
 
 export function gitCreateBranch(root: unknown, name: string, options: any = {}): GitResult {
