@@ -150,6 +150,7 @@ export function runMigrations(options: RunMigrationsOptions): void {
         },
       );
     }
+    if (error instanceof VirError && error.code === 'INVALID_MIGRATION') throw error;
     throw new VirError(
       `Migration failed at version ${failingVersion}`,
       {
