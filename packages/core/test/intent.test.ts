@@ -48,6 +48,7 @@ describe('conversation intent classification', () => {
       } },
       prompt: 'Why does the parser fail?',
       root: process.cwd(),
+      tools: [],
       maxSteps: 1,
       timeoutMs: 5000,
     });
