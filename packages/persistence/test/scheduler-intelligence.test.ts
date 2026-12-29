@@ -93,4 +93,24 @@ describe('persistent scheduler intelligence', () => {
     assert.equal(intelligence.getStepEstimate({ projectId: 'p', planId: 'plan', stepId: 'step' }), undefined);
     assert.equal(intelligence.getWorkerPerformance({ projectId: 'p', workerId: 'w' }), undefined);
   });
+
+  it('hydrates a plan with persisted estimates without changing unrelated steps', () => {
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store: createMemoryStore(), now: () => 5000 });
+    intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'a',
+      outcome: 'completed', actualDurationMs: 123, actualTokens: 456,
+    });
+    const plan = {
+      id: 'plan', goal: 'goal',
+      steps: [
+        { id: 'a', title: 'A', estimatedDurationMs: 10, estimatedTokens: 20 },
+        { id: 'b', title: 'B' },
+      ],
+    };
+    const hydrated = intelligence.applyEstimates(plan, 'p');
+    assert.equal(hydrated.steps[0]?.estimatedDurationMs, 123);
+    assert.equal(hydrated.steps[0]?.estimatedTokens, 456);
+    assert.equal(hydrated.steps[1]?.estimatedDurationMs, undefined);
+    assert.equal(plan.steps[0]?.estimatedDurationMs, 10);
+  });
 });
