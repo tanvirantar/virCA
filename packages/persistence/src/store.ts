@@ -151,6 +151,44 @@ export function createFileStore(options: { dir: string }): RecordStore {
     }
   }
 
+  function withCollectionLock<T>(collection: string, onBusy: () => T, operation: (latest: Map<string, unknown>) => T): T {
+    const destination = filePath(collection);
+    const lockPath = destination + '.lock';
+    let lockFd: number;
+    try {
+      fsSync.mkdirSync(dir, { recursive: true });
+      lockFd = fsSync.openSync(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'EEXIST') return onBusy();
+      throw new VirError('Failed to acquire record-store collection lock', {
+        code: 'STORE_LOCK_FAILED', category: 'storage', retryable: true,
+        details: { collection }, cause: error,
+      });
+    }
+    try {
+      let latest = new Map<string, unknown>();
+      try {
+        const stat = fsSync.lstatSync(destination);
+        if (!stat.isFile() || stat.isSymbolicLink()) {
+          throw new VirError('Store collection must be a regular file', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
+        }
+        const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new VirError('Invalid store collection data', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
+        }
+        latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [key, clone(value)]));
+      } catch (error) {
+        if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) throw error;
+      }
+      data.set(collection, latest);
+      return operation(latest);
+    } finally {
+      try { fsSync.closeSync(lockFd); } finally {
+        try { fsSync.unlinkSync(lockPath); } catch { /* best-effort lock cleanup */ }
+      }
+    }
+  }
+
   // Synchronous load on construction
   (function loadSync() {
     try {
@@ -247,41 +285,24 @@ export function createFileStore(options: { dir: string }): RecordStore {
     put(collection, id, value, options) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const current = data.get(c);
-      const next = current ? new Map(current) : new Map<string, unknown>();
-      if (next.has(i) && !options?.replace) {
-        fail('CONFLICT', 'conflict', `Record already exists: ${c}/${i}`);
-      }
-      next.set(i, clone(value));
-      persistCollection(c, next);
-      data.set(c, next);
+      withCollectionLock(c, () => {
+        throw new VirError('Record-store collection is locked by another writer', {
+          code: 'STORE_LOCKED', category: 'storage', retryable: true, details: { collection: c },
+        });
+      }, (latest) => {
+        if (latest.has(i) && !options?.replace) {
+          fail('CONFLICT', 'conflict', `Record already exists: ${c}/${i}`);
+        }
+        latest.set(i, clone(value));
+        persistCollection(c, latest);
+        data.set(c, latest);
+      });
     },
     compareAndSwap(collection, id, expectedRevision, value) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const destination = filePath(c);
-      const lockPath = destination + '.lock';
-      let lockFd: number;
-      try {
-        fsSync.mkdirSync(dir, { recursive: true });
-        lockFd = fsSync.openSync(lockPath, 'wx', 0o600);
-      } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'EEXIST') return false;
-        throw new VirError('Failed to acquire record-store CAS lock', { code: 'STORE_LOCK_FAILED', category: 'storage', retryable: true, details: { collection: c }, cause: error });
-      }
-      try {
-        let latest = new Map<string, unknown>();
-        try {
-          const stat = fsSync.lstatSync(destination);
-          if (!stat.isFile() || stat.isSymbolicLink()) throw new VirError('CAS collection must be a regular file', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
-          const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new VirError('Invalid CAS collection data', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
-          latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, clone(v)]));
-        } catch (error) {
-          if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) throw error;
-        }
+      return withCollectionLock(c, () => false, (latest) => {
         const current = latest.get(i) as { revision?: unknown } | undefined;
-        data.set(c, latest);
         if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
         const nextValue = clone(value) as { revision?: unknown };
         if (!Number.isInteger(nextValue.revision) || (nextValue.revision as number) !== (expectedRevision ?? 0) + 1) {
@@ -291,38 +312,33 @@ export function createFileStore(options: { dir: string }): RecordStore {
         persistCollection(c, latest);
         data.set(c, latest);
         return true;
-      } finally {
-        try { fsSync.closeSync(lockFd); } finally { try { fsSync.unlinkSync(lockPath); } catch { /* best effort */ } }
-      }
+      });
     },
     delete(collection, id) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const current = data.get(c);
-      if (!current || !current.has(i)) {
-        fail('NOT_FOUND', 'not_found', `Record not found: ${c}/${i}`);
-      }
-      const next = new Map(current);
-      next.delete(i);
-      if (next.size === 0) {
-        try {
-          fsSync.unlinkSync(filePath(c));
-        } catch (error) {
-          if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
-            throw new VirError('Failed to delete record-store collection file', {
-              code: 'STORE_DELETE_FAILED',
-              category: 'storage',
-              retryable: true,
-              details: { collection: c },
-              cause: error,
-            });
+      withCollectionLock(c, () => {
+        throw new VirError('Record-store collection is locked by another writer', {
+          code: 'STORE_LOCKED', category: 'storage', retryable: true, details: { collection: c },
+        });
+      }, (latest) => {
+        if (!latest.has(i)) fail('NOT_FOUND', 'not_found', `Record not found: ${c}/${i}`);
+        latest.delete(i);
+        if (latest.size === 0) {
+          try { fsSync.unlinkSync(filePath(c)); } catch (error) {
+            if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
+              throw new VirError('Failed to delete record-store collection file', {
+                code: 'STORE_DELETE_FAILED', category: 'storage', retryable: true,
+                details: { collection: c }, cause: error,
+              });
+            }
           }
+          data.delete(c);
+        } else {
+          persistCollection(c, latest);
+          data.set(c, latest);
         }
-        data.delete(c);
-      } else {
-        persistCollection(c, next);
-        data.set(c, next);
-      }
+      });
     },
     list(collection) {
       const c = nonBlank(collection, 'collection');
