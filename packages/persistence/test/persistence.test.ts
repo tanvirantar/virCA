@@ -25,7 +25,7 @@ describe('@virca/persistence - atomic record CAS', () => {
       assert.equal(second.compareAndSwap('cas', 'record', 1, { revision: 2, value: 'writer-a' }), true);
       assert.equal(first.compareAndSwap('cas', 'record', 1, { revision: 2, value: 'writer-b' }), false);
       assert.deepEqual(first.get('cas', 'record'), { revision: 2, value: 'writer-a' });
-      assert.deepEqual(second.get('cas', 'record'), { revision: 1, value: 'initial' });
+      assert.deepEqual(second.get('cas', 'record'), { revision: 2, value: 'writer-a' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
