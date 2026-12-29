@@ -1,5 +1,6 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
+import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
 import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
@@ -391,6 +392,10 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
   }
   const messages: any[] = options.messages ? [...options.messages] : [...restoredSessionMessages];
+  if (options.prompt?.trim()) {
+    const intent = classifyConversationIntent(options.prompt, messages);
+    untrustedContextParts.push(formatConversationIntentHint(intent));
+  }
   if (options.memoryStore && options.prompt) {
     const memoryLimit = options.memoryLimit ?? 5;
     if (!Number.isSafeInteger(memoryLimit) || memoryLimit < 1 || memoryLimit > 20) {
