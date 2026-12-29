@@ -178,4 +178,45 @@ describe('planning', () => {
     assert.deepEqual(schedule.batches, []);
     assert.deepEqual(schedule.unscheduledStepIds, ['x']);
   });
+
+  it('admits work within time and token budgets using parallel batch costs', async () => {
+    const plan = {
+      id: 'budget', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'a', title: 'A', status: 'pending' as const, priority: 5, estimatedDurationMs: 80, estimatedTokens: 600 },
+        { id: 'b', title: 'B', status: 'pending' as const, priority: 4, estimatedDurationMs: 50, estimatedTokens: 500 },
+        { id: 'c', title: 'C', status: 'pending' as const, priority: 1, estimatedDurationMs: 30, estimatedTokens: 300 },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, { maxParallel: 2, budgetMs: 100, budgetTokens: 900 });
+    assert.deepEqual(schedule.batches[0]?.stepIds, ['a']);
+    assert.deepEqual(schedule.batches[1]?.stepIds, ['c']);
+    assert.equal(schedule.estimatedDurationMs, 110);
+    assert.equal(schedule.estimatedTokens, 900);
+    assert.deepEqual(schedule.unscheduledStepIds, ['b']);
+    assert.match(schedule.budgetBlockedReasons.b?.join(' '), /remaining/);
+  });
+
+  it('uses defaults for missing estimates and rejects invalid resource budgets', async () => {
+    const plan = {
+      id: 'defaults', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    const schedule = createExecutionSchedule(plan, { budgetMs: 100, budgetTokens: 100, defaultStepDurationMs: 40, defaultStepTokens: 50 });
+    assert.equal(schedule.estimatedDurationMs, 40);
+    assert.equal(schedule.estimatedTokens, 50);
+    assert.throws(() => createExecutionSchedule(plan, { budgetTokens: -1 }), /non-negative/);
+    assert.throws(() => createExecutionSchedule(plan, { defaultStepTokens: Number.NaN }), /non-negative/);
+  });
+
+  it('keeps an individually over-budget task unscheduled with a clear reason', async () => {
+    const plan = {
+      id: 'oversized', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'large', title: 'Large', status: 'pending' as const, estimatedTokens: 500 }],
+    };
+    const schedule = createExecutionSchedule(plan, { budgetTokens: 100 });
+    assert.deepEqual(schedule.unscheduledStepIds, ['large']);
+    assert.match(schedule.budgetBlockedReasons.large?.[0] ?? '', /token budget/);
+    assert.equal(schedule.estimatedTokens, 0);
+  });
 });
