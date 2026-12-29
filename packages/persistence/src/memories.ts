@@ -54,7 +54,7 @@ export interface MemoryStore {
 const COLLECTION = 'agent_memories';
 const KINDS: MemoryKind[] = ['fact', 'preference', 'decision', 'project', 'task_outcome'];
 const SCOPES: MemoryScope[] = ['global', 'project', 'session'];
-const NEGATION_TERMS = new Set(['not', 'no', 'never', 'cannot', 'না', 'নয়', 'নেই']);
+const NEGATION_TERMS = new Set(['not', 'no', 'never', 'cannot', 'না', 'নয়', 'নেই', 'na', 'noy', 'nei', 'nai']);
 
 function hasNegation(value: string): boolean {
   if (/\b(?:don't|doesn't|can't|won't)\b/i.test(value)) return true;
@@ -169,7 +169,7 @@ function relevance(query: string, memory: MemoryRecord, timestamp: number, recen
   // preference assertion. Neutral topic queries may legitimately retrieve both.
   const explicitPolarity = hasNegation(query) ||
     /\b(?:prefer|prefers|preferred|like|likes|want|wants|don't|doesn't|cannot)\b/i.test(query) ||
-    /(?:পছন্দ|চাই|চায়|চায়|ভালো লাগে)/u.test(query);
+    /(?:পছন্দ|চাই|চায়|চায়|ভালো লাগে)/u.test(query) || /\\b(?:chai|chay|pochondo|valo lage)\\b/i.test(query);
   if (explicitPolarity && hasNegation(query) !== hasNegation(memory.content)) return 0;
   // Long, mixed-topic prompts should not retrieve a memory from one incidental
   // shared word; short, focused queries remain eligible.
