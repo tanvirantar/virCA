@@ -1,0 +1,153 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { RecordStore } from './store.js';
+
+const WORKERS = 'scheduler_worker_performance';
+const ESTIMATES = 'scheduler_step_estimates';
+const MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+export interface PersistentWorkerPerformance {
+  id: string;
+  projectId: string;
+  workerId: string;
+  samples: number;
+  successes: number;
+  failures: number;
+  averageDurationMs: number;
+  averageTokens: number;
+  reliability: number;
+  updatedAt: number;
+}
+export interface PersistentStepEstimate {
+  id: string;
+  projectId: string;
+  planId: string;
+  stepId: string;
+  samples: number;
+  estimatedDurationMs: number;
+  estimatedTokens: number;
+  updatedAt: number;
+}
+export interface SchedulerFeedbackInput {
+  projectId: string;
+  planId: string;
+  stepId: string;
+  outcome: 'completed' | 'failed';
+  actualDurationMs: number;
+  actualTokens: number;
+  workerId?: string;
+  alpha?: number;
+}
+export interface PersistentSchedulerIntelligenceStore {
+  recordFeedback(input: SchedulerFeedbackInput): { worker?: PersistentWorkerPerformance; estimate: PersistentStepEstimate };
+  getWorkerPerformance(input: { projectId: string; workerId: string }): PersistentWorkerPerformance | undefined;
+  listWorkerPerformance(input: { projectId: string; limit?: number }): readonly PersistentWorkerPerformance[];
+  getStepEstimate(input: { projectId: string; planId: string; stepId: string }): PersistentStepEstimate | undefined;
+  pruneExpired(): number;
+}
+function textValue(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 200) throw new Error(field + ' must be a non-blank string up to 200 characters');
+  return value.trim();
+}
+function key(...parts: string[]): string {
+  return createHash('sha256').update(parts.join('\\0')).digest('hex');
+}
+function record(value: unknown, kind: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid ' + kind + ' record');
+  return value as Record<string, unknown>;
+}
+function finite(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
+function validateWorker(value: unknown): PersistentWorkerPerformance {
+  const item = record(value, 'worker performance');
+  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.workerId !== 'string' ||
+      !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
+      !Number.isInteger(item.successes) || !Number.isInteger(item.failures) ||
+      (item.successes as number) + (item.failures as number) !== item.samples ||
+      !finite(item.averageDurationMs) || !finite(item.averageTokens) ||
+      typeof item.reliability !== 'number' || item.reliability < 0 || item.reliability > 1 ||
+      !finite(item.updatedAt)) throw new Error('Invalid worker performance fields');
+  return structuredClone(item) as unknown as PersistentWorkerPerformance;
+}
+function validateEstimate(value: unknown): PersistentStepEstimate {
+  const item = record(value, 'step estimate');
+  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.planId !== 'string' ||
+      typeof item.stepId !== 'string' || !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
+      !finite(item.estimatedDurationMs) || !finite(item.estimatedTokens) || !finite(item.updatedAt)) {
+    throw new Error('Invalid step estimate fields');
+  }
+  return structuredClone(item) as unknown as PersistentStepEstimate;
+}
+/** Stores only aggregate metrics and estimates, never prompts, tool arguments, or outputs. */
+export function createPersistentSchedulerIntelligenceStore(options: { store: RecordStore; now?: () => number }): PersistentSchedulerIntelligenceStore {
+  const now = options.now ?? Date.now;
+  const allWorkers = () => options.store.list(WORKERS).map(validateWorker);
+  const allEstimates = () => options.store.list(ESTIMATES).map(validateEstimate);
+  return {
+    recordFeedback(input) {
+      const projectId = textValue(input.projectId, 'projectId');
+      const planId = textValue(input.planId, 'planId');
+      const stepId = textValue(input.stepId, 'stepId');
+      if ((input.outcome !== 'completed' && input.outcome !== 'failed') || !finite(input.actualDurationMs) || !finite(input.actualTokens)) {
+        throw new Error('feedback requires a valid outcome and non-negative finite measurements');
+      }
+      const alpha = input.alpha ?? 0.3;
+      if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) throw new RangeError('alpha must be greater than 0 and at most 1');
+      const timestamp = now();
+      const estimateId = 'estimate_' + key(projectId, planId, stepId);
+      const oldEstimate = allEstimates().find((item) => item.id === estimateId);
+      const blend = (prior: number | undefined, actual: number) => Math.max(0, Math.round(prior === undefined ? actual : prior * (1 - alpha) + actual * alpha));
+      const estimate: PersistentStepEstimate = {
+        id: estimateId, projectId, planId, stepId, samples: (oldEstimate?.samples ?? 0) + 1,
+        estimatedDurationMs: blend(oldEstimate?.estimatedDurationMs, input.actualDurationMs),
+        estimatedTokens: blend(oldEstimate?.estimatedTokens, input.actualTokens), updatedAt: timestamp,
+      };
+      options.store.put(ESTIMATES, estimate.id, estimate, { replace: true });
+      let worker: PersistentWorkerPerformance | undefined;
+      if (input.workerId?.trim()) {
+        const workerId = textValue(input.workerId, 'workerId');
+        const workerKey = 'worker_' + key(projectId, workerId);
+        const previous = allWorkers().find((item) => item.id === workerKey);
+        const samples = (previous?.samples ?? 0) + 1;
+        const successes = (previous?.successes ?? 0) + (input.outcome === 'completed' ? 1 : 0);
+        const failures = (previous?.failures ?? 0) + (input.outcome === 'failed' ? 1 : 0);
+        worker = {
+          id: workerKey, projectId, workerId, samples, successes, failures,
+          averageDurationMs: blend(previous?.averageDurationMs, input.actualDurationMs),
+          averageTokens: blend(previous?.averageTokens, input.actualTokens),
+          reliability: successes / samples, updatedAt: timestamp,
+        };
+        options.store.put(WORKERS, worker.id, worker, { replace: true });
+      }
+      return { ...(worker ? { worker: structuredClone(worker) } : {}), estimate: structuredClone(estimate) };
+    },
+    getWorkerPerformance(input) {
+      const projectId = textValue(input.projectId, 'projectId');
+      const workerId = textValue(input.workerId, 'workerId');
+      const item = allWorkers().find((entry) => entry.projectId === projectId && entry.workerId === workerId);
+      return item ? structuredClone(item) : undefined;
+    },
+    listWorkerPerformance(input) {
+      const projectId = textValue(input.projectId, 'projectId');
+      const limit = input.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new RangeError('limit must be between 1 and 200');
+      return allWorkers().filter((item) => item.projectId === projectId)
+        .sort((a, b) => b.reliability - a.reliability || b.samples - a.samples)
+        .slice(0, limit).map((item) => structuredClone(item));
+    },
+    getStepEstimate(input) {
+      const projectId = textValue(input.projectId, 'projectId');
+      const planId = textValue(input.planId, 'planId');
+      const stepId = textValue(input.stepId, 'stepId');
+      const item = allEstimates().find((entry) => entry.projectId === projectId && entry.planId === planId && entry.stepId === stepId);
+      return item ? structuredClone(item) : undefined;
+    },
+    pruneExpired() {
+      const cutoff = now() - MAX_AGE_MS;
+      let removed = 0;
+      for (const item of [...allWorkers(), ...allEstimates()]) if (item.updatedAt < cutoff) {
+        const collection = 'workerId' in item ? WORKERS : ESTIMATES;
+        try { options.store.delete(collection, item.id); removed++; } catch { /* concurrent deletion */ }
+      }
+      return removed;
+    },
+  };
+}
