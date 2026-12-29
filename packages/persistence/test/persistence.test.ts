@@ -31,6 +31,20 @@ describe('@virca/persistence - atomic record CAS', () => {
     }
   });
 
+  it('fails closed while another writer holds the collection lock', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-cas-lock-'));
+    try {
+      const store = createFileStore({ dir });
+      const lockPath = join(dir, 'cas.json.lock');
+      writeFileSync(lockPath, 'owned-by-another-writer', { flag: 'wx' });
+      assert.equal(store.compareAndSwap('cas', 'record', null, { revision: 1 }), false);
+      assert.equal(store.get('cas', 'record'), undefined);
+      assert.equal(store.compareAndSwap('cas', 'record', null, { revision: 1 }), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects revision jumps and malformed CAS values', () => {
     const store = createMemoryStore();
     assert.throws(() => store.compareAndSwap('cas', 'record', null, { revision: 2 }), /increment/);
