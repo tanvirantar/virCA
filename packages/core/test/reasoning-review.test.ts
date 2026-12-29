@@ -33,3 +33,25 @@ describe('reasoning review', () => {
     assert.equal(reviewReasoningDraft({ draft: '  ' }).acceptable, false);
   });
 });
+
+describe('reasoning quality controller', () => {
+  it('rejects unsupported test-pass claims without test evidence', () => {
+    const report = reviewReasoningQuality({ draft: 'All tests passed.' });
+    assert.equal(report.acceptable, false);
+    assert.equal(report.dimensions.completionClaims, false);
+  });
+  it('accepts test-pass claims when a successful test tool is recorded', () => {
+    const report = reviewReasoningQuality({ draft: 'All tests passed.', toolResults: [{ name: 'run_tests', result: { ok: true } }] });
+    assert.equal(report.acceptable, true);
+  });
+  it('reports explicitly supplied constraints that the answer omits', () => {
+    const report = reviewReasoningQuality({ draft: 'Implemented the parser.', requiredConstraints: ['preserve backward compatibility'] });
+    assert.equal(report.dimensions.constraintCoverage, false);
+    assert.deepEqual(report.missingConstraints, ['preserve backward compatibility']);
+  });
+  it('returns a bounded four-dimension quality score', () => {
+    const report = reviewReasoningQuality({ draft: 'The requested explanation is complete.' });
+    assert.ok(report.score >= 0 && report.score <= 100);
+    assert.equal(report.score % 25, 0);
+  });
+});
