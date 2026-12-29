@@ -51,3 +51,71 @@ export function adviseFailureRecovery(value: unknown): FailureRecoveryAdvice {
 }
 
 export const planFailureRecovery = adviseFailureRecovery;
+export interface RecoveryStrategyCandidate {
+  name: string;
+  description?: string;
+  readOnly?: boolean;
+  needsPermission?: boolean;
+  destructive?: boolean;
+}
+
+export interface RecoveryStrategySelection {
+  category: RecoveryCategory;
+  inspectFirst: true;
+  automaticExecutionAllowed: false;
+  alternatives: Array<{ name: string; reason: string }>;
+  blocked: Array<{ name: string; reason: string }>;
+}
+
+const CATEGORY_HINTS: Record<RecoveryCategory, string[]> = {
+  permission: ['inspect', 'read', 'list', 'status'],
+  not_found: ['list', 'glob', 'grep', 'read', 'search', 'inspect'],
+  conflict: ['read', 'status', 'diff', 'inspect', 'git'],
+  timeout: ['status', 'read', 'inspect'],
+  rate_limit: ['status', 'read', 'inspect'],
+  network: ['status', 'read', 'inspect'],
+  validation: ['read', 'inspect', 'schema', 'help'],
+  unknown: ['read', 'inspect', 'list', 'status'],
+};
+
+/**
+ * Ranks already-available alternatives for model consideration. It never
+ * executes a candidate, grants permission, or treats a write as a safe retry.
+ */
+export function selectRecoveryStrategies(
+  failure: unknown,
+  attemptedToolName: string,
+  candidates: readonly RecoveryStrategyCandidate[],
+): RecoveryStrategySelection {
+  const category = classifyFailure(failure);
+  const hints = CATEGORY_HINTS[category];
+  const alternatives: RecoveryStrategySelection['alternatives'] = [];
+  const blocked: RecoveryStrategySelection['blocked'] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const name = typeof candidate?.name === 'string' ? candidate.name.trim() : '';
+    if (!name || name === attemptedToolName || seen.has(name)) continue;
+    seen.add(name);
+    if (candidate.destructive) {
+      blocked.push({ name, reason: 'destructive alternatives are not suggested for automatic recovery' });
+      continue;
+    }
+    if (candidate.needsPermission) {
+      blocked.push({ name, reason: 'requires a fresh explicit permission decision' });
+      continue;
+    }
+    const searchable = (name + ' ' + String(candidate.description ?? '')).toLowerCase();
+    const matched = hints.filter((hint) => searchable.includes(hint));
+    if (candidate.readOnly === true && matched.length > 0) {
+      alternatives.push({ name, reason: 'read-only inspection relevant to ' + category + ' failure' });
+    }
+  }
+  alternatives.sort((a, b) => {
+    const aIndex = hints.findIndex((hint) => (a.name + ' ' + a.reason).toLowerCase().includes(hint));
+    const bIndex = hints.findIndex((hint) => (b.name + ' ' + b.reason).toLowerCase().includes(hint));
+    return aIndex - bIndex || a.name.localeCompare(b.name);
+  });
+  return { category, inspectFirst: true, automaticExecutionAllowed: false, alternatives: alternatives.slice(0, 5), blocked };
+}
+
+export const chooseRecoveryStrategy = selectRecoveryStrategies;
