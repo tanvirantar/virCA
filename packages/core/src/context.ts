@@ -78,6 +78,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
     .filter((message) => message.role === 'user' && message.metadata?.contextualReference !== true)
     .map((message) => messageText(message).trim())
     .filter(Boolean);
+  const correctionPattern = EXPLICIT_CORRECTION;
   let correctionIndex = -1;
   userRequests.forEach((request, index) => { if (correctionPattern.test(request)) correctionIndex = index; });
   const activeRequests = correctionIndex >= 0 ? userRequests.slice(correctionIndex) : userRequests;
