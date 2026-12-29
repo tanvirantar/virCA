@@ -518,6 +518,49 @@ export interface RuntimeBudgetUsage {
   consumedTokens: number;
 }
 
+export interface RuntimeWorkerMetric {
+  workerId: string;
+  status: 'success' | 'failure' | 'timeout' | 'cancelled';
+  durationMs: number;
+  tokensUsed?: number;
+}
+
+export interface RuntimeBudgetMonitor {
+  record: (metric: RuntimeWorkerMetric) => void;
+  usage: () => RuntimeBudgetUsage;
+  reallocate: (plan: Plan) => RuntimeBudgetReallocation;
+}
+
+/** Accumulates measured worker metrics and provides fresh remaining-budget schedules. */
+export function createRuntimeBudgetMonitor(
+  totalBudgetMs: number,
+  totalBudgetTokens: number,
+  options: Omit<ExecutionScheduleOptions, 'budgetMs' | 'budgetTokens'> = {},
+): RuntimeBudgetMonitor {
+  if (!Number.isFinite(totalBudgetMs) || totalBudgetMs < 0 ||
+      !Number.isFinite(totalBudgetTokens) || totalBudgetTokens < 0) {
+    throw new RangeError('runtime budgets must be non-negative finite numbers');
+  }
+  let consumedMs = 0;
+  let consumedTokens = 0;
+  return {
+    record(metric) {
+      if (!metric.workerId.trim() || !Number.isFinite(metric.durationMs) || metric.durationMs < 0 ||
+          (metric.tokensUsed !== undefined && (!Number.isFinite(metric.tokensUsed) || metric.tokensUsed < 0))) {
+        throw new RangeError('runtime worker metrics must be valid non-negative measurements');
+      }
+      consumedMs += metric.durationMs;
+      if (metric.tokensUsed !== undefined) consumedTokens += metric.tokensUsed;
+    },
+    usage() {
+      return { totalBudgetMs, totalBudgetTokens, consumedMs, consumedTokens };
+    },
+    reallocate(plan) {
+      return reallocateRuntimeBudget(plan, this.usage(), options);
+    },
+  };
+}
+
 export interface RuntimeBudgetReallocation {
   consumedMs: number;
   consumedTokens: number;
