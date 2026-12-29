@@ -142,9 +142,15 @@ function relevance(query: string, memory: MemoryRecord, timestamp: number, recen
   for (const term of queryTerms) if (memoryTerms.has(term)) overlap++;
   // Relevance is a hard gate; metadata cannot surface unrelated memories.
   if (overlap === 0) return 0;
-  // Only apply a polarity gate when the current query explicitly expresses
-  // negation; neutral questions must still be able to retrieve either fact.
-  if (hasNegation(query) && hasNegation(query) !== hasNegation(memory.content)) return 0;
+  // Filter contradictory preferences only when the query itself makes a
+  // preference assertion. Neutral topic queries may legitimately retrieve both.
+  const explicitPolarity = hasNegation(query) ||
+    /\\b(?:prefer|prefers|preferred|like|likes|want|wants|don't|doesn't|cannot)\\b/i.test(query) ||
+    /(?:পছন্দ|চাই|চায়|চায়|ভালো লাগে)/u.test(query);
+  if (explicitPolarity && hasNegation(query) !== hasNegation(memory.content)) return 0;
+  // Long, mixed-topic prompts should not retrieve a memory from one incidental
+  // shared word; short, focused queries remain eligible.
+  if (queryTerms.size >= 5 && overlap / queryTerms.size < 0.12) return 0;
   const lexical = overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size));
   const age = Math.max(0, timestamp - memory.updatedAt);
   const recency = Math.pow(0.5, age / recencyHalfLifeMs);
