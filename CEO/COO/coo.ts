@@ -1,4 +1,5 @@
 import { VirError } from '@virca/core';
+import type { Plan as CorePlan, RuntimeBudgetMonitor } from '@virca/core';
 import { validateCOOAssignment } from '@virca/contracts';
 
 export interface PlanPackage {
@@ -74,6 +75,9 @@ export function createCOO(options: {
   audit?: { record: (input: any) => any };
   clock?: () => number;
   concurrency?: number;
+  runtimeBudget?: RuntimeBudgetMonitor;
+  budgetPlan?: CorePlan;
+  packageBudgetStepByKey?: ReadonlyMap<string, string>;
 }): COO {
   const departments = options.departments;
   const audit = options.audit;
@@ -115,6 +119,9 @@ export function createCOO(options: {
         ...(audit ? { audit } : {}),
         clock,
         ...(signal ? { signal } : {}),
+        ...(options.runtimeBudget ? { runtimeBudget: options.runtimeBudget } : {}),
+        ...(options.budgetPlan ? { budgetPlan: options.budgetPlan } : {}),
+        ...(options.packageBudgetStepByKey ? { packageBudgetStepByKey: options.packageBudgetStepByKey } : {}),
       });
 
       const results = dispatchResult.results;
