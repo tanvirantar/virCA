@@ -175,14 +175,15 @@ export function createPersistentMemoryStore(options: {
   };
 
   const saveRevision = (previous: MemoryRecord, candidate: Omit<MemoryRecord, 'revision'> | MemoryRecord): MemoryRecord => {
-    const next = check({ ...candidate, revision: (previous.revision ?? 1) + 1 });
     const raw = options.store.get(COLLECTION, previous.id) as Record<string, unknown> | undefined;
     if (!raw) bad('MEMORY_NOT_FOUND', 'Memory not found');
-    // Legacy records without a revision are upgraded once; all newly written records use CAS.
-    const saved = raw.revision === undefined
-      ? (options.store.put(COLLECTION, previous.id, next, { replace: true }), true)
-      : options.store.compareAndSwap(COLLECTION, previous.id, previous.revision ?? 1, next);
-    if (!saved) bad('MEMORY_CONFLICT', 'Memory changed concurrently; reload before updating');
+    // Revision 0 denotes a legacy record with no stored revision. Both store
+    // backends upgrade it atomically to revision 1.
+    const expectedRevision = raw.revision === undefined ? 0 : previous.revision;
+    const next = check({ ...candidate, revision: expectedRevision + 1 });
+    if (!options.store.compareAndSwap(COLLECTION, previous.id, expectedRevision, next)) {
+      bad('MEMORY_CONFLICT', 'Memory changed concurrently; reload before updating');
+    }
     return structuredClone(next);
   };
 
@@ -386,11 +387,11 @@ export function createPersistentMemoryStore(options: {
         .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt)
         .slice(0, limit)
         .map(({ memory }) => {
-          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp, revision: memory.revision + 1 });
           const raw = options.store.get(COLLECTION, memory.id) as Record<string, unknown> | undefined;
-          if (raw && (raw.revision === undefined
-            ? (options.store.put(COLLECTION, memory.id, accessed, { replace: true }), true)
-            : options.store.compareAndSwap(COLLECTION, memory.id, memory.revision, accessed))) return structuredClone(accessed);
+          if (!raw) return structuredClone(memory);
+          const expectedRevision = raw.revision === undefined ? 0 : memory.revision;
+          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp, revision: expectedRevision + 1 });
+          if (options.store.compareAndSwap(COLLECTION, memory.id, expectedRevision, accessed)) return structuredClone(accessed);
           return structuredClone(memory);
         });
     },
