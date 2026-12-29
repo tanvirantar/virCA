@@ -45,6 +45,7 @@ export async function dispatchPlan(options: {
     const runtime = getDepartmentRuntime(departments, pkg.departmentId)!;
     let startedAt: number | undefined;
     let measuredStatus: 'success' | 'failure' | 'timeout' | 'cancelled' = 'failure';
+    let measuredTokens: number | undefined;
     try {
       if (signal?.aborted) throw new Error('Plan cancelled before department execution');
       if (runtimeBudget && budgetPlan) {
@@ -64,6 +65,7 @@ export async function dispatchPlan(options: {
       startedAt = clockFn();
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
       const status = res.status;
+      measuredTokens = res.metrics?.tokensUsed;
       measuredStatus = status === 'completed' || status === 'completed_with_warnings' ? 'success'
         : status === 'cancelled' ? 'cancelled' : 'failure';
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
@@ -91,6 +93,7 @@ export async function dispatchPlan(options: {
           workerId: pkg.departmentId,
           status: measuredStatus,
           durationMs: Math.max(0, clockFn() - startedAt),
+          ...(measuredTokens !== undefined ? { tokensUsed: measuredTokens } : {}),
         });
       }
     }
