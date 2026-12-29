@@ -89,6 +89,7 @@ export function createCOO(options: {
   const concurrency = options.concurrency ?? 4;
 
   let lastReports: unknown[] = [];
+  let recoveryInProgress = false;
 
   const coo: COO = {
     assign(plan: Plan) {
@@ -185,8 +186,15 @@ export function createCOO(options: {
       // Startup recovery belongs to the process bootstrap, before new dispatch begins.
       // Never invoke it here: recoverInterrupted may run while unrelated tasks are live,
       // and converting every running task to blocked would interrupt healthy work.
-      const recovered: Array<{ reservationId: string; taskId?: string; status: string }> = [];
-      for (const reservation of monitor.listReservations()) {
+      if (recoveryInProgress) {
+        throw new VirError('COO recovery is already running for this instance', {
+          code: 'RECOVERY_IN_PROGRESS', category: 'conflict', retryable: true,
+        });
+      }
+      recoveryInProgress = true;
+      try {
+        const recovered: Array<{ reservationId: string; taskId?: string; status: string }> = [];
+        for (const reservation of monitor.listReservations()) {
         if (reservation.state !== 'uncertain') continue;
         if (recoveryOptions.signal?.aborted) break;
         if (!reservation.taskId || !reservation.departmentId) {
@@ -260,8 +268,11 @@ export function createCOO(options: {
           reservation.estimatedTokens + resumedTokens,
         );
         recovered.push({ reservationId: reservation.id, taskId: task.id, status: result.status });
+        }
+        return Object.freeze(recovered.map((item) => Object.freeze(item)));
+      } finally {
+        recoveryInProgress = false;
       }
-      return Object.freeze(recovered.map((item) => Object.freeze(item)));
     },
     consolidate(input?: unknown) {
       const reports = Array.isArray(input) ? input : lastReports;
