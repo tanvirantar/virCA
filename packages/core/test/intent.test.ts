@@ -26,6 +26,24 @@ describe('conversation intent classification', () => {
     assert.ok(result.signals.includes('short follow-up inherits prior task context'));
   });
 
+  it('preserves delegated intent across consecutive short follow-ups', () => {
+    const result = classifyConversationIntent('do', [
+      { role: 'user', content: 'Implement persistent session recovery.' },
+      { role: 'assistant', content: 'I will inspect the session store.' },
+      { role: 'user', content: 'continue' },
+      { role: 'assistant', content: 'The recovery flow is being implemented.' },
+    ]);
+    assert.equal(result.intent, 'delegated_action');
+    assert.ok(result.signals.includes('short follow-up chain inherits the latest substantive task context'));
+  });
+
+  it('does not inherit task intent from contextual reference messages', () => {
+    const result = classifyConversationIntent('next', [
+      { role: 'user', content: 'Implement persistent session recovery.', metadata: { contextualReference: true } },
+    ]);
+    assert.equal(result.intent, 'uncertain');
+  });
+
   it('does not over-classify unclear turns or social greetings', () => {
     assert.equal(classifyConversationIntent('hello').intent, 'conversation');
     assert.equal(classifyConversationIntent('that one').intent, 'uncertain');
