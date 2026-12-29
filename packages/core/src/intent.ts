@@ -40,18 +40,23 @@ export function classifyConversationIntent(
 
   const shortFollowUp = /^(?:continue|go on|next|do|yes|ok|okay|why\??|how\??|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন\??|কিভাবে\??|হ্যাঁ|ঠিক আছে|হুম)$/i.test(current);
   if (shortFollowUp) {
-    const previous = [...history].reverse().find((message) =>
+    // Walk past a chain of short acknowledgements/follow-ups to recover the
+    // most recent substantive user request, rather than inspecting only the
+    // immediately preceding user turn ("do" -> "continue" -> original task).
+    const shortFollowUpPattern = /^(?:continue|go on|next|do|yes|ok|okay|why\\??|how\\??|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন\\??|কিভাবে\\??|হ্যাঁ|ঠিক আছে|হুম)$/i;
+    const previousSubstantive = [...history].reverse().find((message) =>
       message?.role === 'user' && message.metadata?.contextualReference !== true &&
-      typeof message.content === 'string' && message.content.trim(),
+      typeof message.content === 'string' && message.content.trim() &&
+      !shortFollowUpPattern.test(message.content.trim()),
     );
-    if (previous) {
-      const previousText = String(previous.content);
+    if (previousSubstantive) {
+      const previousText = String(previousSubstantive.content);
       const inherited = patterns
         .filter((item) => item.intent === 'delegated_action' && item.pattern.test(previousText))
         .map((item) => item.signal);
       if (inherited.length) {
         scores.set('delegated_action', Math.max(scores.get('delegated_action') ?? 0, 2));
-        evidence.set('delegated_action', [...(evidence.get('delegated_action') ?? []), 'short follow-up inherits prior task context']);
+        evidence.set('delegated_action', [...(evidence.get('delegated_action') ?? []), 'short follow-up chain inherits the latest substantive task context']);
       }
     }
   }
