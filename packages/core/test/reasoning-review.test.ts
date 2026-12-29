@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewReasoningDraft } from '../src/index.js';
+import { reviewReasoningDraft, reviewReasoningQuality } from '../src/index.js';
 
 describe('reasoning review', () => {
   it('rejects a success claim contradicted by a failed tool result', () => {
