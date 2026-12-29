@@ -261,3 +261,56 @@ export const contextManager = manageContext;
 export const trimContext = trimToolOutputs;
 export const compactContext = compactHistory;
 export const manage = manageContext;
+
+export interface LongHorizonState extends ConversationState {
+  completedWork: string[];
+  pendingWork: string[];
+  blockers: string[];
+  artifacts: string[];
+  latestEvidence: string[];
+}
+
+/** Builds a bounded, transcript-derived working ledger for long-running tasks. */
+export function trackLongHorizonState(messages: ContextMessage[]): LongHorizonState {
+  const base = trackConversationState(messages);
+  const completedWork: string[] = [];
+  const pendingWork: string[] = [];
+  const blockers: string[] = [];
+  const artifacts = new Set<string>();
+  const latestEvidence: string[] = [];
+  const addUnique = (list: string[], value: string, limit: number) => {
+    const clean = value.trim().replace(/\s+/g, ' ').slice(0, 260);
+    if (clean && !list.includes(clean)) list.push(clean);
+    if (list.length > limit) list.shift();
+  };
+  for (const message of messages) {
+    const content = messageText(message).trim();
+    if (!content) continue;
+    if (message.role === 'assistant') {
+      if (/\b(?:completed|finished|implemented|added|fixed|created|committed)\b|(?:সম্পন্ন|শেষ করেছি|যোগ করেছি|ঠিক করেছি)/i.test(content)) addUnique(completedWork, content, 10);
+      if (/\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
+    }
+    if (/\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/i.test(content)) addUnique(blockers, content, 8);
+    if (message.role === 'tool') addUnique(latestEvidence, content, 8);
+    const matches = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
+    for (const match of matches) { const value = match.trim(); if (value.length <= 180) artifacts.add(value); }
+  }
+  return { ...base, completedWork: completedWork.slice(-8), pendingWork: pendingWork.slice(-8), blockers: blockers.slice(-6), artifacts: [...artifacts].slice(-20), latestEvidence: latestEvidence.slice(-6) };
+}
+
+export function formatLongHorizonState(state: LongHorizonState): string {
+  const section = (label: string, values: string[]) => values.length ? label + ':\n' + values.map((value) => '- ' + value).join('\n') : '';
+  return [
+    'Long-horizon working ledger (transcript-derived; reconcile against actual evidence and latest user instructions):',
+    state.activeGoal ? 'Active goal: ' + state.activeGoal : '',
+    section('Constraints', state.constraints),
+    section('Decisions', state.decisions),
+    section('Corrections', state.corrections),
+    section('Completed work (claims, not independent verification)', state.completedWork),
+    section('Pending work', state.pendingWork),
+    section('Blockers and failures', state.blockers),
+    section('Referenced artifacts', state.artifacts),
+    section('Recent tool evidence', state.latestEvidence),
+    'Preserve unfinished work and dependencies across turns. Never treat assistant completion claims as verified facts. Newer explicit user corrections override older goals; do not silently discard non-conflicting constraints. If the ledger conflicts with tool evidence or the current request, prefer the latter and explain the discrepancy.',
+  ].filter(Boolean).join('\n\n');
+}
