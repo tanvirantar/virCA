@@ -61,6 +61,20 @@ describe('adaptive reasoning strategy', () => {
     const next = adaptReasoningStrategy({ current, latestUserMessage: 'Instead, compare the two architecture options and their trade-offs' });
     assert.equal(next.strategy, 'compare_options');
   });
+  it('recognizes Bangla and Banglish corrections when adapting strategy', () => {
+    const current = selectReasoningStrategy({ prompt: 'Explain the architecture' });
+    const bangla = adaptReasoningStrategy({
+      current,
+      latestUserMessage: 'না, আমি দুইটি architecture option তুলনা করতে বলেছি',
+    });
+    assert.equal(bangla.strategy, 'compare_options');
+
+    const banglish = adaptReasoningStrategy({
+      current,
+      latestUserMessage: 'Na, ami implementation plan ta compare korte bolechi',
+    });
+    assert.equal(banglish.strategy, 'compare_options');
+  });
   it('does not switch on irrelevant successful tool output', () => {
     const current = selectReasoningStrategy({ prompt: 'Implement the feature, update all modules', hasTools: true });
     const next = adaptReasoningStrategy({ current, latestToolOutcome: { toolName: 'read_file', result: { ok: true } } });
