@@ -151,32 +151,58 @@ export function createFileStore(options: { dir: string }): RecordStore {
     }
   }
 
-  function refreshCollection(collection: string): Map<string, unknown> {
+  function readCollection(collection: string): Map<string, unknown> {
     const destination = filePath(collection);
-    let latest = new Map<string, unknown>();
+    let fd: number | undefined;
     try {
-      const stat = fsSync.lstatSync(destination);
-      if (!stat.isFile() || stat.isSymbolicLink()) {
+      const before = fsSync.lstatSync(destination);
+      if (!before.isFile() || before.isSymbolicLink()) {
         throw new VirError('Store collection must be a regular file', {
           code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
         });
       }
-      const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
+      const noFollow = fsSync.constants.O_NOFOLLOW ?? 0;
+      fd = fsSync.openSync(destination, fsSync.constants.O_RDONLY | noFollow);
+      const opened = fsSync.fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+        throw new VirError('Store collection changed while opening', {
+          code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
+        });
+      }
+      const parsed: unknown = JSON.parse(fsSync.readFileSync(fd, 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new VirError('Invalid store collection data', {
           code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
         });
       }
-      latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [key, clone(value)]));
+      const latest = new Map<string, unknown>();
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!key.trim()) {
+          throw new VirError('Blank record id in store collection', {
+            code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
+          });
+        }
+        latest.set(key, clone(value));
+      }
+      return latest;
     } catch (error) {
-      if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
-        if (error instanceof VirError) throw error;
-        throw new VirError('Failed to refresh record-store collection', {
-          code: 'STORE_READ_FAILED', category: 'storage', retryable: true,
-          details: { collection }, cause: error,
-        });
+      if (error instanceof VirError) throw error;
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT') {
+        return new Map();
+      }
+      throw new VirError('Failed to read record-store collection', {
+        code: 'STORE_READ_FAILED', category: 'storage', retryable: true,
+        details: { collection }, cause: error,
+      });
+    } finally {
+      if (fd !== undefined) {
+        try { fsSync.closeSync(fd); } catch { /* best-effort descriptor cleanup */ }
       }
     }
+  }
+
+  function refreshCollection(collection: string): Map<string, unknown> {
+    const latest = readCollection(collection);
     data.set(collection, latest);
     return latest;
   }
@@ -196,20 +222,7 @@ export function createFileStore(options: { dir: string }): RecordStore {
       });
     }
     try {
-      let latest = new Map<string, unknown>();
-      try {
-        const stat = fsSync.lstatSync(destination);
-        if (!stat.isFile() || stat.isSymbolicLink()) {
-          throw new VirError('Store collection must be a regular file', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
-        }
-        const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new VirError('Invalid store collection data', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
-        }
-        latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [key, clone(value)]));
-      } catch (error) {
-        if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) throw error;
-      }
+      const latest = readCollection(collection);
       data.set(collection, latest);
       return operation(latest);
     } finally {
