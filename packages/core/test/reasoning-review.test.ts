@@ -12,6 +12,17 @@ describe('reasoning review', () => {
     assert.deepEqual(review.failedToolNames, ['write_file']);
   });
 
+  it('detects unsupported Bangla and Banglish success claims after tool failure', () => {
+    for (const draft of ['সব কাজ শেষ, সফলভাবে হয়েছে।', 'shob kaj sesh, successfully hoyeche']) {
+      const review = reviewReasoningDraft({
+        draft,
+        toolResults: [{ name: 'write_file', result: { ok: false, error: 'permission denied' } }],
+      });
+      assert.equal(review.acceptable, false, draft);
+      assert.deepEqual(review.failedToolNames, ['write_file']);
+    }
+  });
+
   it('allows an honest partial-result report after tool failure', () => {
     const review = reviewReasoningDraft({
       draft: 'The write was denied, so the file was not changed.',
@@ -39,6 +50,13 @@ describe('reasoning quality controller', () => {
     const report = reviewReasoningQuality({ draft: 'All tests passed.' });
     assert.equal(report.acceptable, false);
     assert.equal(report.dimensions.completionClaims, false);
+  });
+  it('detects Bangla and Banglish test, build, and verification claims without evidence', () => {
+    for (const draft of ['সব টেস্ট পাস করেছে।', 'shob test pass', 'বিল্ড সফলভাবে সম্পন্ন', 'verify hoyeche']) {
+      const report = reviewReasoningQuality({ draft });
+      assert.equal(report.acceptable, false, draft);
+      assert.equal(report.dimensions.completionClaims, false, draft);
+    }
   });
   it('accepts test-pass claims when a successful test tool is recorded', () => {
     const report = reviewReasoningQuality({ draft: 'All tests passed.', toolResults: [{ name: 'run_tests', result: { ok: true } }] });
