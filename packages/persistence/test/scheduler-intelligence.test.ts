@@ -1,0 +1,96 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createMemoryStore } from '../src/store.js';
+import { createPersistentSchedulerIntelligenceStore } from '../src/scheduler-intelligence.js';
+
+describe('persistent scheduler intelligence', () => {
+  it('persists learned step estimates and worker metrics across store instances', () => {
+    const store = createMemoryStore();
+    let now = 1000;
+    const first = createPersistentSchedulerIntelligenceStore({ store, now: () => now });
+    first.recordFeedback({
+      projectId: 'project-a', planId: 'plan-1', stepId: 'step-1',
+      outcome: 'completed', actualDurationMs: 1200, actualTokens: 800, workerId: 'worker-a',
+    });
+    now += 100;
+    first.recordFeedback({
+      projectId: 'project-a', planId: 'plan-1', stepId: 'step-1',
+      outcome: 'failed', actualDurationMs: 1800, actualTokens: 1000, workerId: 'worker-a',
+    });
+    const restarted = createPersistentSchedulerIntelligenceStore({ store, now: () => now });
+    const estimate = restarted.getStepEstimate({ projectId: 'project-a', planId: 'plan-1', stepId: 'step-1' });
+    const worker = restarted.getWorkerPerformance({ projectId: 'project-a', workerId: 'worker-a' });
+    assert.equal(estimate?.samples, 2);
+    assert.equal(estimate?.estimatedDurationMs, 1380);
+    assert.equal(estimate?.estimatedTokens, 860);
+    assert.equal(worker?.samples, 2);
+    assert.equal(worker?.successes, 1);
+    assert.equal(worker?.failures, 1);
+    assert.equal(worker?.reliability, 0.5);
+  });
+
+  it('isolates project metrics and returns sorted bounded worker summaries', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 5000 });
+    for (const workerId of ['worker-a', 'worker-b']) {
+      intelligence.recordFeedback({
+        projectId: 'project-a', planId: 'plan', stepId: workerId,
+        outcome: workerId === 'worker-a' ? 'failed' : 'completed',
+        actualDurationMs: 100, actualTokens: 20, workerId,
+      });
+    }
+    intelligence.recordFeedback({
+      projectId: 'project-b', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 10, actualTokens: 10, workerId: 'worker-c',
+    });
+    const listed = intelligence.listWorkerPerformance({ projectId: 'project-a' });
+    assert.deepEqual(listed.map((item) => item.workerId), ['worker-b', 'worker-a']);
+    assert.equal(intelligence.listWorkerPerformance({ projectId: 'project-a', limit: 1 }).length, 1);
+    assert.equal(intelligence.listWorkerPerformance({ projectId: 'project-b' }).length, 1);
+    assert.equal(intelligence.getWorkerPerformance({ projectId: 'project-a', workerId: 'worker-c' }), undefined);
+  });
+
+  it('does not retain prompts or task outputs in persistent scheduler records', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 5000 });
+    intelligence.recordFeedback({
+      projectId: 'project-a', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 10, actualTokens: 20, workerId: 'worker-a',
+    });
+    const serialized = JSON.stringify([
+      store.list('scheduler_worker_performance'),
+      store.list('scheduler_step_estimates'),
+    ]);
+    assert.equal(serialized.includes('prompt'), false);
+    assert.equal(serialized.includes('output'), false);
+    assert.equal(serialized.includes('secret'), false);
+  });
+
+  it('validates feedback, identities and list limits', () => {
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store: createMemoryStore(), now: () => 5000 });
+    assert.throws(() => intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: -1, actualTokens: 1,
+    }), /non-negative finite/);
+    assert.throws(() => intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 1, actualTokens: 1, alpha: 0,
+    }), /alpha/);
+    assert.throws(() => intelligence.listWorkerPerformance({ projectId: 'p', limit: 0 }), /limit/);
+    assert.throws(() => intelligence.getStepEstimate({ projectId: '', planId: 'plan', stepId: 'step' }), /projectId/);
+  });
+
+  it('prunes stale worker and step estimates', () => {
+    const store = createMemoryStore();
+    let now = 1000;
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => now });
+    intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 1, actualTokens: 1, workerId: 'w',
+    });
+    now += 91 * 24 * 60 * 60 * 1000;
+    assert.equal(intelligence.pruneExpired(), 2);
+    assert.equal(intelligence.getStepEstimate({ projectId: 'p', planId: 'plan', stepId: 'step' }), undefined);
+    assert.equal(intelligence.getWorkerPerformance({ projectId: 'p', workerId: 'w' }), undefined);
+  });
+});
