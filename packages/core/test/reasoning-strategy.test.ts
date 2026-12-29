@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { selectReasoningStrategy, formatReasoningStrategy } from '../src/index.js';
+import { selectReasoningStrategy, formatReasoningStrategy, adaptReasoningStrategy } from '../src/index.js';
 
 describe('reasoning strategy selection', () => {
   it('selects hypothesis-driven debugging for failures', () => {
@@ -74,6 +74,20 @@ describe('adaptive reasoning strategy', () => {
       latestUserMessage: 'Na, ami implementation plan ta compare korte bolechi',
     });
     assert.equal(banglish.strategy, 'compare_options');
+  });
+  it('uses ordinary question routing after a Bangla or Banglish correction', () => {
+    const current = selectReasoningStrategy({ prompt: 'Compare the architecture options' });
+    const bangla = adaptReasoningStrategy({
+      current,
+      latestUserMessage: 'না, আমি শুধু সংজ্ঞাটা জানতে চেয়েছি',
+    });
+    assert.equal(bangla.strategy, 'direct_answer');
+
+    const banglish = adaptReasoningStrategy({
+      current,
+      latestUserMessage: 'Na, ami sudhu meaning jante cheyechi',
+    });
+    assert.equal(banglish.strategy, 'direct_answer');
   });
   it('does not switch on irrelevant successful tool output', () => {
     const current = selectReasoningStrategy({ prompt: 'Implement the feature, update all modules', hasTools: true });
