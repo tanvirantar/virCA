@@ -52,7 +52,7 @@ function textValue(value: unknown, field: string): string {
   return value.trim();
 }
 function key(...parts: string[]): string {
-  return createHash('sha256').update(parts.join('\\0')).digest('hex');
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 function record(value: unknown, kind: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid ' + kind + ' record');
