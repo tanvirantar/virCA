@@ -108,6 +108,8 @@ describe('persistent scheduler intelligence', () => {
     store.compareAndDelete = (collection, id, expectedRevision) => {
       if (!injected && collection === 'scheduler_step_estimates') {
         injected = true;
+        const current = store.get(collection, id) as Record<string, unknown>;
+        assert.equal(store.compareAndSwap(collection, id, expectedRevision, { ...current, revision: expectedRevision + 1, updatedAt: now }), true);
         assert.equal(original(collection, id, expectedRevision), false);
         return false;
       }
