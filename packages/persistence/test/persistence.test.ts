@@ -15,6 +15,30 @@ import {
   createTaskStore,
 } from '../src/index.js';
 
+describe('@virca/persistence - atomic record CAS', () => {
+  it('allows only one file-store writer to advance a revision', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-cas-'));
+    try {
+      const first = createFileStore({ dir });
+      const second = createFileStore({ dir });
+      assert.equal(first.compareAndSwap('cas', 'record', null, { revision: 1, value: 'initial' }), true);
+      assert.equal(second.compareAndSwap('cas', 'record', 1, { revision: 2, value: 'writer-a' }), true);
+      assert.equal(first.compareAndSwap('cas', 'record', 1, { revision: 2, value: 'writer-b' }), false);
+      assert.deepEqual(first.get('cas', 'record'), { revision: 2, value: 'writer-a' });
+      assert.deepEqual(second.get('cas', 'record'), { revision: 1, value: 'initial' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects revision jumps and malformed CAS values', () => {
+    const store = createMemoryStore();
+    assert.throws(() => store.compareAndSwap('cas', 'record', null, { revision: 2 }), /increment/);
+    assert.equal(store.compareAndSwap('cas', 'record', null, { revision: 1 }), true);
+    assert.equal(store.compareAndSwap('cas', 'record', 1, { revision: 3 }), false);
+  });
+});
+
 describe('@virca/persistence - RecordStore', () => {
   it('CRUD and list', () => {
     const store = createMemoryStore();
