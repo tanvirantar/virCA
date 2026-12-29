@@ -456,6 +456,21 @@ describe('conversation quality routing', () => {
     assert.equal(recallOptions.scopeId, 'session-cedar-01');
   });
 
+  it('recalls both project and session memories for a session inside a project', async () => {
+    let recallOptions: any;
+    const provider = { invoke: async (request: any) => ({ modelId: request.modelId, text: 'Continuing.' }) };
+    await runAgentLoop({
+      provider, root: fs.mkdtempSync(path.join(os.tmpdir(), 'virca-project-session-memory-')),
+      prompt: 'Continue the Cedar parser recovery work.',
+      sessionId: 'session-cedar-02', memoryScopeId: 'project-cedar',
+      memoryStore: { recall: (_query: string, options?: any) => { recallOptions = options; return []; } },
+      maxSteps: 1,
+    });
+    assert.deepEqual(recallOptions.includeScopes, ['project', 'session']);
+    assert.equal(recallOptions.projectScopeId, 'project-cedar');
+    assert.equal(recallOptions.sessionScopeId, 'session-cedar-02');
+  });
+
   it('retrieves memories using recent conversation context and bounds untrusted memory payloads', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-memory-context-'));
     let recallQuery = '';
