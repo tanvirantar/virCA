@@ -123,8 +123,9 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     },
     release(reservationId) {
       refresh();
+      const reservation = record.reservations.find((item) => item.id === reservationId);
+      if (!reservation || reservation.state !== 'active') return false;
       const next = record.reservations.filter((item) => item.id !== reservationId);
-      if (next.length === record.reservations.length) return false;
       record = { ...record, reservations: next };
       save();
       return true;
@@ -132,7 +133,11 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     record(metric, reservationId) {
       refresh();
       validMetric(metric);
-      if (reservationId !== undefined && !record.reservations.some((item) => item.id === reservationId)) throw new Error('unknown budget reservation: ' + reservationId);
+      if (reservationId !== undefined) {
+        const reservation = record.reservations.find((item) => item.id === reservationId);
+        if (!reservation) throw new Error('unknown budget reservation: ' + reservationId);
+        if (reservation.state !== 'active') throw new Error('uncertain reservation requires explicit recovery: ' + reservationId);
+      }
       record = {
         ...record,
         consumedMs: record.consumedMs + metric.durationMs,
