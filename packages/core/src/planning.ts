@@ -6,6 +6,8 @@ export interface PlanStep {
   checks?: string[];
   risks?: string[];
   dependsOn?: string[];
+  /** Higher values are scheduled earlier; defaults to zero. */
+  priority?: number;
 }
 
 export interface Plan {
@@ -77,6 +79,7 @@ function normalizeProviderSteps(raw: unknown): PlanStep[] | undefined {
     steps.push({
       id: ids[index]!, title: title.slice(0, 500), status: 'pending',
       files: cleanStrings(source.files), checks: cleanStrings(source.checks), risks: cleanStrings(source.risks),
+      ...(typeof source.priority === 'number' && Number.isFinite(source.priority) ? { priority: Math.max(-100, Math.min(100, source.priority)) } : {}),
       ...(dependencies?.length ? { dependsOn: dependencies } : index > 0 ? { dependsOn: [ids[index - 1]!] } : {}),
     });
   }
@@ -199,6 +202,89 @@ export function getPlanProgress(plan: Plan): PlanProgress {
   const blockedReasons = { ...analysis.blockedReasons };
   if (!analysis.valid) for (const id of blockedStepIds) blockedReasons[id] = analysis.errors;
   return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, blockedStepIds, blockedReasons, dependencyLayers: analysis.valid ? analysis.layers : [], canComplete: analysis.valid && plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
+}
+
+
+export interface ExecutionScheduleOptions {
+  maxParallel?: number;
+  /** Penalize parallel steps that edit the same declared file. Defaults to true. */
+  avoidFileConflicts?: boolean;
+}
+
+export interface ExecutionScheduleBatch {
+  index: number;
+  stepIds: string[];
+  rationale: Record<string, string>;
+}
+
+export interface ExecutionSchedule {
+  valid: boolean;
+  errors: string[];
+  batches: ExecutionScheduleBatch[];
+  unscheduledStepIds: string[];
+}
+
+/**
+ * Produces deterministic ready-work batches. Higher explicit priority and
+ * greater downstream impact are scheduled first. Steps touching the same
+ * declared file are kept in separate batches to avoid concurrent write races.
+ * This is a schedule proposal only; it does not execute work.
+ */
+export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOptions = {}): ExecutionSchedule {
+  const maxParallel = options.maxParallel ?? 3;
+  if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 64) {
+    throw new RangeError('maxParallel must be an integer between 1 and 64');
+  }
+  const analysis = analyzePlanDependencies(plan);
+  if (!analysis.valid) return { valid: false, errors: analysis.errors, batches: [], unscheduledStepIds: plan.steps.filter((step) => step.status === 'pending').map((step) => step.id) };
+  const pending = new Set(plan.steps.filter((step) => step.status === 'pending').map((step) => step.id));
+  const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
+  const dependents = new Map<string, string[]>();
+  for (const step of plan.steps) for (const dependency of step.dependsOn ?? []) {
+    const list = dependents.get(dependency) ?? [];
+    list.push(step.id);
+    dependents.set(dependency, list);
+  }
+  const impact = (id: string): number => {
+    const visited = new Set<string>();
+    const stack = [...(dependents.get(id) ?? [])];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (visited.has(next)) continue;
+      visited.add(next);
+      stack.push(...(dependents.get(next) ?? []));
+    }
+    return visited.size;
+  };
+  const batches: ExecutionScheduleBatch[] = [];
+  const avoidFileConflicts = options.avoidFileConflicts !== false;
+  let guard = 0;
+  while (pending.size && guard++ <= plan.steps.length) {
+    const ready = plan.steps.filter((step) => pending.has(step.id) && (step.dependsOn ?? []).every((id) => completed.has(id)));
+    if (!ready.length) break;
+    const ranked = ready.map((step, index) => ({ step, index, impact: impact(step.id) }))
+      .sort((a, b) => (b.step.priority ?? 0) - (a.step.priority ?? 0) || b.impact - a.impact || a.index - b.index);
+    const selected: typeof ranked = [];
+    const claimedFiles = new Set<string>();
+    for (const candidate of ranked) {
+      if (selected.length >= maxParallel) break;
+      const files = (candidate.step.files ?? []).map((file) => file.replace(/\\/g, '/').toLowerCase());
+      if (avoidFileConflicts && files.some((file) => claimedFiles.has(file))) continue;
+      selected.push(candidate);
+      for (const file of files) claimedFiles.add(file);
+    }
+    if (!selected.length) break;
+    const stepIds = selected.map(({ step }) => step.id);
+    batches.push({
+      index: batches.length,
+      stepIds,
+      rationale: Object.fromEntries(selected.map(({ step, impact: downstream }) => [step.id,
+        'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + (step.files?.length ? ', declaredFiles=' + step.files.length : ', no declared file conflicts'),
+      ])),
+    });
+    for (const id of stepIds) { pending.delete(id); completed.add(id); }
+  }
+  return { valid: true, errors: [], batches, unscheduledStepIds: [...pending] };
 }
 
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
