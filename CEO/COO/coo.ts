@@ -210,6 +210,18 @@ export function createCOO(options: {
           recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'completed_reconciled_at_estimate' });
           continue;
         }
+        if (task.state === 'failed') {
+          if (recoveryOptions.authorizeRetry !== true) {
+            recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'failure_authorization_required' });
+            continue;
+          }
+          if (typeof options.tasks.authorizeRecoveryRetry !== 'function') {
+            throw new VirError('Task store does not support explicit failed-task retry authorization', {
+              code: 'RECOVERY_AUTHORIZATION_UNAVAILABLE', category: 'validation', retryable: false,
+            });
+          }
+          options.tasks.authorizeRecoveryRetry(task.id);
+        }
         if (task.state === 'blocked') {
           const recovery = task.resumeState && typeof task.resumeState === 'object'
             ? (task.resumeState as Record<string, any>).recovery : undefined;
