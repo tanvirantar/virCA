@@ -175,6 +175,19 @@ describe('persistent scheduler intelligence', () => {
     }), /Invalid worker performance fields/);
   });
 
+  it('rejects persisted metrics whose identity does not match their storage key', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 4000 });
+    const saved = intelligence.recordFeedback({
+      projectId: 'project-a', planId: 'plan-a', stepId: 'step-a',
+      outcome: 'completed', actualDurationMs: 12, actualTokens: 8, workerId: 'worker-a',
+    });
+    store.put('scheduler_worker_performance', saved.worker!.id, {
+      ...saved.worker!, workerId: 'worker-b', revision: saved.worker!.revision + 1,
+    }, { replace: true });
+    assert.throws(() => intelligence.listWorkerPerformance({ projectId: 'project-a' }), /Invalid worker performance fields/);
+  });
+
   it('rejects an invalid persistence clock before writing feedback', () => {
     const store = createMemoryStore();
     const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => Number.NaN });
