@@ -115,8 +115,23 @@ const RETRIEVAL_STOP_WORDS = new Set([
   'ami', 'amar', 'eta', 'ota', 'ki', 'kivabe', 'keno', 'kon', 'ebong', 'theke', 'jonno',
 ]);
 
+const CONCEPT_GROUPS: readonly string[][] = [
+  ['concise', 'brief', 'short', 'compact', 'সংক্ষিপ্ত', 'ছোট', 'short'],
+  ['detailed', 'thorough', 'comprehensive', 'বিস্তারিত', 'বিস্তর'],
+  ['error', 'bug', 'failure', 'ত্রুটি', 'সমস্যা', 'ভুল'],
+  ['build', 'create', 'make', 'implement', 'তৈরি', 'বানাও', 'নির্মাণ'],
+  ['continue', 'proceed', 'resume', 'চালিয়ে', 'এগিয়ে', 'অব্যাহত'],
+  ['compare', 'comparison', 'versus', 'তুলনা', 'পার্থক্য'],
+  ['memory', 'remember', 'recall', 'মনে', 'স্মৃতি'],
+];
+
 function retrievalTerms(value: string): Set<string> {
-  return new Set([...terms(value)].filter((term) => !RETRIEVAL_STOP_WORDS.has(term)));
+  const source = [...terms(value)].filter((term) => !RETRIEVAL_STOP_WORDS.has(term));
+  const expanded = new Set(source);
+  for (const group of CONCEPT_GROUPS) {
+    if (source.some((term) => group.includes(term))) for (const alias of group) expanded.add(alias);
+  }
+  return expanded;
 }
 
 function relevance(query: string, memory: MemoryRecord, timestamp: number, recencyHalfLifeMs: number): number {
@@ -127,6 +142,9 @@ function relevance(query: string, memory: MemoryRecord, timestamp: number, recen
   for (const term of queryTerms) if (memoryTerms.has(term)) overlap++;
   // Relevance is a hard gate; metadata cannot surface unrelated memories.
   if (overlap === 0) return 0;
+  // Only apply a polarity gate when the current query explicitly expresses
+  // negation; neutral questions must still be able to retrieve either fact.
+  if (hasNegation(query) && hasNegation(query) !== hasNegation(memory.content)) return 0;
   const lexical = overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size));
   const age = Math.max(0, timestamp - memory.updatedAt);
   const recency = Math.pow(0.5, age / recencyHalfLifeMs);
