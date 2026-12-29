@@ -114,8 +114,6 @@ describe('persistent scheduler intelligence', () => {
     assert.equal(plan.steps[0]?.estimatedDurationMs, 10);
   });
 });
-
-
   it('advances persisted revisions on every feedback update', () => {
     const store = createMemoryStore();
     const first = createPersistentSchedulerIntelligenceStore({ store, now: () => 1000 });
@@ -132,5 +130,7 @@ describe('persistent scheduler intelligence', () => {
     });
     assert.equal(updated.estimate.revision, 2);
     assert.equal(updated.worker?.revision, 2);
-    assert.equal(store.get('scheduler_step_estimates', updated.estimate.id) && (store.get('scheduler_step_estimates', updated.estimate.id) as { samples: number }).samples, 2);
+    const persisted = store.get('scheduler_step_estimates', updated.estimate.id) as { samples: number };
+    assert.equal(persisted.samples, 2);
   });
+});
