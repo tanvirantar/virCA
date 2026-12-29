@@ -31,6 +31,22 @@ describe('reasoning review', () => {
     assert.equal(review.acceptable, true);
   });
 
+  it('recognizes explicit failure status fields consistently', () => {
+    for (const result of [
+      { success: false },
+      { status: 'failed' },
+      { status: 'cancelled' },
+      { status: 'timeout' },
+    ]) {
+      const review = reviewReasoningDraft({
+        draft: 'Everything is done successfully.',
+        toolResults: [{ name: 'run_task', result }],
+      });
+      assert.equal(review.acceptable, false, JSON.stringify(result));
+      assert.deepEqual(review.failedToolNames, ['run_task']);
+    }
+  });
+
   it('does not infer failure from successful or opaque tool results', () => {
     const review = reviewReasoningDraft({
       draft: 'The operation completed.',
@@ -69,6 +85,16 @@ describe('reasoning quality controller', () => {
         toolResults: [{ name, result: { ok: true } }],
       });
       assert.equal(report.acceptable, true, name);
+    }
+  });
+  it('does not accept explicit failure statuses as successful test evidence', () => {
+    for (const result of [{ success: false }, { status: 'failed' }, { status: 'timeout' }]) {
+      const report = reviewReasoningQuality({
+        draft: 'All tests passed.',
+        toolResults: [{ name: 'run_tests', result }],
+      });
+      assert.equal(report.acceptable, false, JSON.stringify(result));
+      assert.equal(report.dimensions.completionClaims, false);
     }
   });
   it('reports explicitly supplied constraints that the answer omits', () => {
