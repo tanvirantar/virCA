@@ -218,6 +218,12 @@ export interface WorkerCapacity {
   available?: boolean;
   /** Historical execution quality; omitted metrics are treated as unknown, not perfect. */
   performance?: WorkerPerformance;
+  /** Estimated provider/worker cost per 1,000 tokens, in caller-defined currency units. */
+  costPer1kTokens?: number;
+  /** Expected queue-to-first-result latency in milliseconds. */
+  latencyMs?: number;
+  /** Maximum estimated token budget supported by this worker for one task. */
+  maxTokensPerTask?: number;
 }
 
 export interface ExecutionScheduleOptions {
@@ -281,6 +287,15 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
         !Number.isFinite(performance.averageDurationMs) || performance.averageDurationMs < 0 ||
         !Number.isFinite(performance.averageTokens) || performance.averageTokens < 0)) {
       throw new RangeError('worker performance must contain valid matching metrics');
+    }
+    for (const [name, value] of Object.entries({
+      costPer1kTokens: worker.costPer1kTokens,
+      latencyMs: worker.latencyMs,
+      maxTokensPerTask: worker.maxTokensPerTask,
+    })) {
+      if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+        throw new RangeError(name + ' must be a non-negative finite number');
+      }
     }
     workerIds.add(worker.workerId);
   }
@@ -367,7 +382,9 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     const assignments: Record<string, string> = {};
     if (workers.length) {
       for (const candidate of selected) {
-        const eligible = availableWorkers.filter((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < effectiveCapacity(item));
+        const eligible = availableWorkers.filter((item) =>
+          (mutableLoads.get(item.workerId) ?? item.capacity) < effectiveCapacity(item) &&
+          (item.maxTokensPerTask === undefined || tokens(candidate.step) <= item.maxTokensPerTask));
         const rankedWorkers = eligible.slice().sort((a, b) => {
           const ap = a.performance, bp = b.performance;
           // After at least three observations, prefer reliable workers; below the
@@ -379,8 +396,14 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
           const bDuration = bKnown ? bp.averageDurationMs : duration(candidate.step);
           const aTokens = aKnown ? ap.averageTokens : tokens(candidate.step);
           const bTokens = bKnown ? bp.averageTokens : tokens(candidate.step);
+          const aCost = (a.costPer1kTokens ?? 0) * tokens(candidate.step) / 1000;
+          const bCost = (b.costPer1kTokens ?? 0) * tokens(candidate.step) / 1000;
+          const aLatency = a.latencyMs ?? aDuration;
+          const bLatency = b.latencyMs ?? bDuration;
           return aRisk - bRisk ||
             (bKnown ? bp.reliability : -1) - (aKnown ? ap.reliability : -1) ||
+            aCost - bCost ||
+            aLatency - bLatency ||
             (aDuration / Math.max(1, duration(candidate.step))) - (bDuration / Math.max(1, duration(candidate.step))) ||
             (aTokens / Math.max(1, tokens(candidate.step))) - (bTokens / Math.max(1, tokens(candidate.step))) ||
             (mutableLoads.get(a.workerId)! / a.capacity) - (mutableLoads.get(b.workerId)! / b.capacity) ||
