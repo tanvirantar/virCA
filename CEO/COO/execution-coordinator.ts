@@ -17,6 +17,8 @@ export async function dispatchPlan(options: {
   /** Core execution plan whose step IDs correspond to packageBudgetStepByKey values. */
   budgetPlan?: CorePlan;
   packageBudgetStepByKey?: ReadonlyMap<string, string>;
+  /** Optional durable task association for crash recovery. */
+  runtimeBudget?: RuntimeBudgetMonitor & { attachTask?: (reservationId: string, input: { taskId: string; packageKey: string; departmentId: string }) => void };
 }): Promise<{
   results: Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>;
   approvals: any[];
@@ -81,7 +83,11 @@ export async function dispatchPlan(options: {
         activeBudgetSteps.add(stepId);
       }
       startedAt = clockFn();
-      const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
+      const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal, (task) => {
+        if (runtimeBudget?.attachTask && reservationHeld) {
+          runtimeBudget.attachTask(reservationId, { taskId: task.taskId, packageKey: nodeId, departmentId: task.departmentId });
+        }
+      });
       const status = res.status;
       measuredTokens = res.metrics?.tokensUsed;
       measuredStatus = status === 'completed' || status === 'completed_with_warnings' ? 'success'
