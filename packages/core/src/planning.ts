@@ -508,6 +508,58 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
 }
 
 
+export interface RuntimeBudgetUsage {
+  /** Original run-level time budget in milliseconds. */
+  totalBudgetMs: number;
+  /** Original run-level token budget. */
+  totalBudgetTokens: number;
+  /** Measured cumulative usage so far. */
+  consumedMs: number;
+  consumedTokens: number;
+}
+
+export interface RuntimeBudgetReallocation {
+  consumedMs: number;
+  consumedTokens: number;
+  remainingMs: number;
+  remainingTokens: number;
+  timeOverrunMs: number;
+  tokenOverrun: number;
+  /** Fresh schedule and per-step allocations for the remaining pending work. */
+  schedule: ExecutionSchedule;
+}
+
+/**
+ * Recomputes the remaining schedule from measured runtime usage. This is a
+ * planning snapshot only: callers must apply the returned schedule at a safe
+ * dispatch boundary and must continue enforcing hard runtime limits.
+ */
+export function reallocateRuntimeBudget(
+  plan: Plan,
+  usage: RuntimeBudgetUsage,
+  options: Omit<ExecutionScheduleOptions, 'budgetMs' | 'budgetTokens'> = {},
+): RuntimeBudgetReallocation {
+  for (const [name, value] of Object.entries(usage)) {
+    if (!Number.isFinite(value) || value < 0) throw new RangeError(name + ' must be a non-negative finite number');
+  }
+  const remainingMs = Math.max(0, usage.totalBudgetMs - usage.consumedMs);
+  const remainingTokens = Math.max(0, usage.totalBudgetTokens - usage.consumedTokens);
+  const schedule = createExecutionSchedule(plan, {
+    ...options,
+    budgetMs: remainingMs,
+    budgetTokens: remainingTokens,
+  });
+  return {
+    consumedMs: usage.consumedMs,
+    consumedTokens: usage.consumedTokens,
+    remainingMs,
+    remainingTokens,
+    timeOverrunMs: Math.max(0, usage.consumedMs - usage.totalBudgetMs),
+    tokenOverrun: Math.max(0, usage.consumedTokens - usage.totalBudgetTokens),
+    schedule,
+  };
+}
+
 export interface SchedulerFeedback {
   stepId: string;
   outcome: 'completed' | 'failed';
