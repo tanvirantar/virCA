@@ -232,87 +232,21 @@ export function createFileStore(options: { dir: string }): RecordStore {
     }
   }
 
-  // Synchronous load on construction
+  // Synchronous load on construction. All collection reads share the same
+  // regular-file and no-follow checks used by subsequent refreshes.
   (function loadSync() {
     try {
-      // read dir synchronously
       const entries = fsSync.readdirSync(dir);
       for (const entry of entries) {
         if (!entry.endsWith('.json')) continue;
         const collection = entry.slice(0, -5);
-        const full = path.join(dir, entry);
-        let raw: string;
-        try {
-          const fileStat = fsSync.lstatSync(full);
-          if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
-            throw new VirError('Record-store entries must be regular files, not symbolic links', {
-              code: 'INVALID_STORE_FILE',
-              category: 'validation',
-              retryable: false,
-            });
-          }
-          raw = fsSync.readFileSync(full, 'utf8');
-        } catch (error) {
-          if (error instanceof VirError) throw error;
-          throw new VirError('Failed to read record-store collection', {
-            code: 'STORE_READ_FAILED',
-            category: 'storage',
-            retryable: true,
-            details: { collection },
-            cause: error,
-          });
-        }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          throw new VirError(`Invalid JSON in store file: ${entry}`, {
-            code: 'INVALID_STORE_FILE',
-            category: 'validation',
-            retryable: false,
-          });
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new VirError(`Invalid collection data in store file: ${entry}`, {
-            code: 'INVALID_STORE_FILE',
-            category: 'validation',
-            retryable: false,
-          });
-        }
-        // Validate the filename-derived collection and every persisted record key
-        // before publishing any part of this collection into the live store.
-        try { filePath(collection); } catch (error) {
-          throw new VirError(`Invalid collection name in store file: ${entry}`, {
-            code: 'INVALID_STORE_FILE',
-            category: 'validation',
-            retryable: false,
-            cause: error,
-          });
-        }
-        const m = new Map<string, unknown>();
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          if (!k.trim()) {
-            throw new VirError(`Blank record id in store file: ${entry}`, {
-              code: 'INVALID_STORE_FILE',
-              category: 'validation',
-              retryable: false,
-            });
-          }
-          m.set(k, clone(v));
-        }
-        data.set(collection, m);
+        refreshCollection(collection);
       }
-    } catch (err) {
-      if (err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'ENOENT') {
-        // dir doesn't exist yet; fine
-        return;
-      }
-      if (err instanceof VirError) throw err;
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT') return;
+      if (error instanceof VirError) throw error;
       throw new VirError('Failed to read record-store directory', {
-        code: 'STORE_READ_FAILED',
-        category: 'storage',
-        retryable: true,
-        cause: err,
+        code: 'STORE_READ_FAILED', category: 'storage', retryable: true, cause: error,
       });
     }
   })();
