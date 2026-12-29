@@ -170,7 +170,7 @@ export function createCOO(options: {
       };
       return Object.freeze(consolidated) as ConsolidatedResult;
     },
-    async recoverInterrupted(recoveryOptions = {}) {
+    async recoverInterrupted(recoveryOptions: { authorizeRetry?: boolean; signal?: AbortSignal } = {}) {
       const monitor = options.runtimeBudget;
       if (!monitor?.listReservations || !monitor.recoverUncertain) {
         throw new VirError('Runtime budget monitor does not support durable recovery', {
@@ -223,6 +223,10 @@ export function createCOO(options: {
             recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'blocked_pending_resolution' });
             continue;
           }
+        }
+        if (task.state === 'queued') {
+          // Crash may occur after the task ID is attached but before normal dispatch marks it ready.
+          options.tasks.setState(task.id, 'ready');
         }
         const startedAt = clock();
         const result = await runtime.execute(task.id, undefined, undefined, recoveryOptions.signal);
