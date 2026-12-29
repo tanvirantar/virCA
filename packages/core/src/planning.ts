@@ -221,12 +221,70 @@ export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['sta
 
 export function replan(plan: Plan, reason: string): Plan {
   if (plan.replanCount >= plan.maxReplans) throw new Error('maximum replan attempts reached');
+  if (plan.steps.some((step) => step.status === 'active')) throw new Error('cannot replan while a step is active; stop or resolve active work first');
   const markerId = 'replan-' + (plan.replanCount + 1);
   if (plan.steps.some((step) => step.id === markerId)) throw new Error('replan marker already exists');
-  const steps = plan.steps.map((step) => step.status === 'failed' ? { ...step, status: 'pending' as const } : { ...step });
-  const unfinishedIds = steps.filter((step) => step.status !== 'done').map((step) => step.id);
-  steps.push({ id: markerId, title: 'Re-plan: ' + String(reason || 'adjust approach').slice(0, 400), status: 'pending', dependsOn: unfinishedIds });
-  return { ...plan, steps, replanCount: plan.replanCount + 1 };
+  const marker: PlanStep = { id: markerId, title: 'Re-plan checkpoint: ' + String(reason || 'adjust approach').slice(0, 400), status: 'pending' };
+  const steps = plan.steps.map((step) => step.status === 'failed'
+    ? { ...step, status: 'pending' as const, dependsOn: [...new Set([...(step.dependsOn ?? []), markerId])] }
+    : step.status === 'pending'
+      ? { ...step, dependsOn: [...new Set([...(step.dependsOn ?? []), markerId])] }
+      : { ...step });
+  steps.push(marker);
+  // Place the checkpoint before all reopened/pending work in the graph.
+  steps.unshift(steps.pop()!);
+  const updated = { ...plan, steps, replanCount: plan.replanCount + 1 };
+  const analysis = analyzePlanDependencies(updated);
+  if (!analysis.valid) throw new Error('replan produced an invalid dependency graph: ' + analysis.errors.join('; '));
+  return updated;
+}
+
+export interface RecoveryStepInput {
+  id: string;
+  title: string;
+  files?: string[];
+  checks?: string[];
+  risks?: string[];
+  dependsOn?: string[];
+}
+
+/**
+ * Replaces a failed step with a new recovery step while preserving completed
+ * work and redirecting downstream dependencies to the replacement.
+ */
+export function replanWithRecovery(plan: Plan, failedStepId: string, replacement: RecoveryStepInput, reason: string): Plan {
+  if (plan.replanCount >= plan.maxReplans) throw new Error('maximum replan attempts reached');
+  if (plan.steps.some((step) => step.status === 'active')) throw new Error('cannot replan while a step is active');
+  const failedIndex = plan.steps.findIndex((step) => step.id === failedStepId);
+  if (failedIndex < 0) throw new Error('unknown failed step: ' + failedStepId);
+  const failed = plan.steps[failedIndex]!;
+  if (failed.status !== 'failed') throw new Error('recovery target must be a failed step');
+  const id = String(replacement.id ?? '').trim();
+  const title = String(replacement.title ?? '').trim();
+  if (!id || !title || plan.steps.some((step) => step.id === id)) throw new Error('replacement requires a unique id and non-empty title');
+  const dependencies = [...new Set([...(failed.dependsOn ?? []), ...(replacement.dependsOn ?? [])])];
+  if (dependencies.includes(id) || dependencies.some((dep) => !plan.steps.some((step) => step.id === dep && step.status === 'done'))) {
+    throw new Error('recovery dependencies must reference completed existing steps and cannot reference the replacement');
+  }
+  const recovery: PlanStep = {
+    id, title: title.slice(0, 500), status: 'pending',
+    ...(replacement.files ? { files: cleanStrings(replacement.files) } : {}),
+    ...(replacement.checks ? { checks: cleanStrings(replacement.checks) } : {}),
+    ...(replacement.risks ? { risks: cleanStrings(replacement.risks) } : {}),
+    ...(dependencies.length ? { dependsOn: dependencies } : {}),
+  };
+  const steps = plan.steps.map((step) => {
+    if (step.id === failedStepId) return { ...step };
+    if ((step.dependsOn ?? []).includes(failedStepId)) {
+      return { ...step, dependsOn: [...new Set((step.dependsOn ?? []).map((dep) => dep === failedStepId ? id : dep))] };
+    }
+    return { ...step };
+  });
+  steps.splice(failedIndex + 1, 0, recovery);
+  const updated = { ...plan, steps, replanCount: plan.replanCount + 1 };
+  const analysis = analyzePlanDependencies(updated);
+  if (!analysis.valid) throw new Error('recovery plan has invalid dependencies: ' + analysis.errors.join('; '));
+  return updated;
 }
 
 export const planTask = createPlan;
