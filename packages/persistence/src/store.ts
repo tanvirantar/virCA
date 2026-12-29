@@ -397,6 +397,7 @@ export function createFileStore(options: { dir: string }): RecordStore {
       const present = new Set(names);
       for (const name of [...data.keys()]) if (!present.has(name)) data.delete(name);
       for (const name of names) refreshCollection(name);
-      return Object.freeze([...names]);
-    },  };
+      return Object.freeze([...names].sort());
+    },
+  };
 }
