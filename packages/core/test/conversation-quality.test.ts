@@ -407,4 +407,30 @@ describe('conversation quality routing', () => {
     assert.equal(invoked, false);
   });
 
+
+  it('includes constraint-ledger and conflict-resolution guidance', () => {
+    const prompt = buildAgentPrompt({ root: process.cwd() });
+    assert.match(prompt, /working constraint and decision ledger/);
+    assert.match(prompt, /distinguish hard requirements, preferences, assumptions, decisions, blockers, and completed steps/);
+    assert.match(prompt, /Never silently drop a constraint/);
+    assert.match(prompt, /casual suggestions into user requirements/);
+  });
+
+  it('includes explicit user constraints in compacted long-conversation context', () => {
+    const history = [
+      { role: 'user', content: 'Build a CLI. It must preserve existing config and never overwrite user files.' },
+      { role: 'assistant', content: 'Decision: we will use atomic writes.' },
+      ...Array.from({ length: 12 }, (_, index) => ({ role: 'assistant', content: 'Discussion turn ' + index })),
+      { role: 'user', content: 'Keep the command interface backward compatible and use JSON output only.' },
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /Explicit user constraints/);
+    assert.match(summary, /never overwrite user files/);
+    assert.match(summary, /backward compatible and use JSON output only/);
+    assert.match(summary, /atomic writes/);
+  });
+
 });
