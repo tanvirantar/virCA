@@ -1,7 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
-import { adviseFailureRecovery, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
+import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -734,12 +734,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         const recoveryKey = name + '::' + recovery.category;
         if (!recoveryGuidanceIssued.has(recoveryKey)) {
           recoveryGuidanceIssued.add(recoveryKey);
-          const strategy = selectRecoveryStrategies(result, name, tools.map((candidate) => ({
+          const baseStrategy = selectRecoveryStrategies(result, name, tools.map((candidate) => ({
             name: candidate.name,
             description: candidate.description,
             readOnly: candidate.readOnly === true,
             needsPermission: candidate.needsPermission === true,
           })));
+          const strategy = adaptRecoveryStrategies(baseStrategy, persistentRecoveryEntries);
           const alternatives = strategy.alternatives.length
             ? ' Read-only alternatives to consider after inspection: ' + strategy.alternatives.map((item) => item.name + ' (' + item.reason + ')').join('; ') + '.'
             : ' No suitable read-only alternative is currently available.';
