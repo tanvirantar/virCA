@@ -1,7 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
-import { adviseFailureRecovery } from './failure-recovery.js';
+import { adviseFailureRecovery, selectRecoveryStrategies } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -716,7 +716,19 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         const recoveryKey = name + '::' + recovery.category;
         if (!recoveryGuidanceIssued.has(recoveryKey)) {
           recoveryGuidanceIssued.add(recoveryKey);
-          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + ' Automatic retry is not authorized. Inspect state first, avoid repeating the same failed action, and request approval if required.';
+          const strategy = selectRecoveryStrategies(result, name, tools.map((candidate) => ({
+            name: candidate.name,
+            description: candidate.description,
+            readOnly: candidate.readOnly === true,
+            needsPermission: candidate.needsPermission === true,
+          })));
+          const alternatives = strategy.alternatives.length
+            ? ' Read-only alternatives to consider after inspection: ' + strategy.alternatives.map((item) => item.name + ' (' + item.reason + ')').join('; ') + '.'
+            : ' No suitable read-only alternative is currently available.';
+          const blocked = strategy.blocked.length
+            ? ' Blocked alternatives requiring separate authorization or posing destructive risk: ' + strategy.blocked.map((item) => item.name + ' (' + item.reason + ')').join('; ') + '.'
+            : '';
+          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
           messages.push({ role: 'system', content: guidance });
           transcript.push({ role: 'system', content: 'Failure recovery guidance added for ' + name + ' (' + recovery.category + ').' });
         }
