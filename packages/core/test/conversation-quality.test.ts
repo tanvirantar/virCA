@@ -75,6 +75,22 @@ describe('conversation quality routing', () => {
     assert.doesNotMatch(recentSection, /CSV files/);
   });
 
+  it('preserves earlier non-conflicting constraints after a later correction', () => {
+    const history = [
+      { role: 'user', content: 'Build a CSV exporter and preserve the original filenames exactly.' },
+      { role: 'assistant', content: 'I will plan the exporter.' },
+      { role: 'user', content: 'Actually, I meant a JSON exporter, not CSV.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Discussion ' + index })),
+    ];
+    const compacted = compactHistory(history, { keepLast: 2 });
+    const summary = compacted.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+    )?.content ?? '';
+    assert.match(summary, /JSON exporter, not CSV/);
+    assert.match(summary, /preserve the original filenames exactly/);
+    assert.match(summary, /newer corrections take precedence/);
+  });
+
   it('recognizes Bangla corrections as the active direction in compacted context', () => {
     const history = [
       { role: 'user', content: 'একটা CSV exporter বানাও।' },
