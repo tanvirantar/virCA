@@ -151,6 +151,36 @@ export function createFileStore(options: { dir: string }): RecordStore {
     }
   }
 
+  function refreshCollection(collection: string): Map<string, unknown> {
+    const destination = filePath(collection);
+    let latest = new Map<string, unknown>();
+    try {
+      const stat = fsSync.lstatSync(destination);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new VirError('Store collection must be a regular file', {
+          code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
+        });
+      }
+      const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new VirError('Invalid store collection data', {
+          code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
+        });
+      }
+      latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [key, clone(value)]));
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
+        if (error instanceof VirError) throw error;
+        throw new VirError('Failed to refresh record-store collection', {
+          code: 'STORE_READ_FAILED', category: 'storage', retryable: true,
+          details: { collection }, cause: error,
+        });
+      }
+    }
+    data.set(collection, latest);
+    return latest;
+  }
+
   function withCollectionLock<T>(collection: string, onBusy: () => T, operation: (latest: Map<string, unknown>) => T): T {
     const destination = filePath(collection);
     const lockPath = destination + '.lock';
@@ -278,8 +308,8 @@ export function createFileStore(options: { dir: string }): RecordStore {
     get(collection, id) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      const m = data.get(c);
-      if (!m || !m.has(i)) return undefined;
+      const m = refreshCollection(c);
+      if (!m.has(i)) return undefined;
       return clone(m.get(i));
     },
     put(collection, id, value, options) {
@@ -342,14 +372,12 @@ export function createFileStore(options: { dir: string }): RecordStore {
     },
     list(collection) {
       const c = nonBlank(collection, 'collection');
-      const m = data.get(c);
-      if (!m) return Object.freeze([]);
-      return Object.freeze([...m.values()].map((v) => clone(v)));
+      const m = refreshCollection(c);
+      return Object.freeze([...m.values()].map((value) => clone(value)));
     },
     ids(collection) {
       const c = nonBlank(collection, 'collection');
-      const m = data.get(c);
-      if (!m) return Object.freeze([]);
+      const m = refreshCollection(c);
       return Object.freeze([...m.keys()]);
     },
     collections() {
