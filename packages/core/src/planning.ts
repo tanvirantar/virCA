@@ -531,6 +531,7 @@ export interface RuntimeWorkerMetric {
 export interface RuntimeBudgetMonitor {
   /** Atomically holds estimated resources before an execution starts. */
   reserve: (reservationId: string, estimatedMs: number, estimatedTokens: number) => boolean;
+  release: (reservationId: string) => boolean;
   /** Settles a reservation and replaces its estimate with measured usage. */
   record: (metric: RuntimeWorkerMetric, reservationId?: string) => void;
   usage: () => RuntimeBudgetUsage;
@@ -560,6 +561,9 @@ export function createRuntimeBudgetMonitor(
       if (consumedMs + reservedMs + estimatedMs > totalBudgetMs || consumedTokens + reservedTokens + estimatedTokens > totalBudgetTokens) return false;
       reservations.set(reservationId, { ms: estimatedMs, tokens: estimatedTokens });
       return true;
+    },
+    release(reservationId) {
+      return reservations.delete(reservationId);
     },
     record(metric, reservationId) {
       if (!metric.workerId.trim() || !Number.isFinite(metric.durationMs) || metric.durationMs < 0 ||
