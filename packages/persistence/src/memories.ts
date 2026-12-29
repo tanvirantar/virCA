@@ -45,7 +45,7 @@ export interface MemoryStore {
   get(id: string): MemoryRecord | undefined;
   update(id: string, patch: Partial<Pick<MemoryRecord, 'content' | 'kind' | 'scope' | 'scopeId' | 'importance' | 'confidence' | 'tags' | 'expiresAt' | 'source'>>): MemoryRecord;
   forget(id: string): boolean;
-  recall(query: string, options?: { scopeId?: string; limit?: number; minImportance?: number }): readonly MemoryRecord[];
+  recall(query: string, options?: { scope?: MemoryScope; scopeId?: string; limit?: number; minImportance?: number; recencyHalfLifeMs?: number }): readonly MemoryRecord[];
   list(options?: { scopeId?: string; scope?: MemoryScope; limit?: number; includeExpired?: boolean; includeForgotten?: boolean }): readonly MemoryRecord[];
 }
 
@@ -119,17 +119,18 @@ function retrievalTerms(value: string): Set<string> {
   return new Set([...terms(value)].filter((term) => !RETRIEVAL_STOP_WORDS.has(term)));
 }
 
-function relevance(query: string, memory: MemoryRecord): number {
+function relevance(query: string, memory: MemoryRecord, timestamp: number, recencyHalfLifeMs: number): number {
   const queryTerms = retrievalTerms(query);
   if (queryTerms.size === 0) return 0;
   const memoryTerms = retrievalTerms(memory.content + ' ' + memory.tags.join(' '));
   let overlap = 0;
   for (const term of queryTerms) if (memoryTerms.has(term)) overlap++;
-  // Importance and confidence may rank a relevant memory, but must never
-  // make an unrelated memory eligible for retrieval.
+  // Relevance is a hard gate; metadata cannot surface unrelated memories.
   if (overlap === 0) return 0;
   const lexical = overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size));
-  return lexical * 0.8 + memory.importance * 0.12 + memory.confidence * 0.08;
+  const age = Math.max(0, timestamp - memory.updatedAt);
+  const recency = Math.pow(0.5, age / recencyHalfLifeMs);
+  return lexical * 0.72 + memory.importance * 0.1 + memory.confidence * 0.08 + recency * 0.1;
 }
 
 export function createPersistentMemoryStore(options: {
@@ -270,14 +271,21 @@ export function createPersistentMemoryStore(options: {
     recall(query, recallOptions = {}) {
       const timestamp = now();
       const limit = recallOptions.limit ?? 5;
+      const recencyHalfLifeMs = recallOptions.recencyHalfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
       if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Recall limit must be positive');
+      if (!Number.isFinite(recencyHalfLifeMs) || recencyHalfLifeMs <= 0) bad('INVALID_RECENCY_HALF_LIFE', 'recencyHalfLifeMs must be a positive finite number');
+      if (recallOptions.scopeId !== undefined && !recallOptions.scopeId.trim()) bad('INVALID_MEMORY_SCOPE', 'scopeId must be non-blank');
       return options.store.list(COLLECTION).map(check)
         .filter((memory) => memory.expiresAt === undefined || memory.expiresAt > timestamp)
         .filter((memory) => memory.forgottenAt === undefined)
         .filter((memory) => !memory.supersededBy)
-        .filter((memory) => memory.scope === 'global' || (recallOptions.scopeId !== undefined && memory.scopeId === recallOptions.scopeId))
+        .filter((memory) => {
+          if (recallOptions.scope !== undefined && memory.scope !== 'global' && memory.scope !== recallOptions.scope) return false;
+          if (memory.scope === 'global') return true;
+          return recallOptions.scopeId !== undefined && memory.scopeId === recallOptions.scopeId;
+        })
         .filter((memory) => memory.importance >= (recallOptions.minImportance ?? 0))
-        .map((memory) => ({ memory, score: relevance(query, memory) }))
+        .map((memory) => ({ memory, score: relevance(query, memory, timestamp, recencyHalfLifeMs) }))
         .filter((entry) => entry.score > 0.08)
         .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt)
         .slice(0, limit)
