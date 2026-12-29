@@ -330,4 +330,46 @@ describe('planning', () => {
     assert.throws(() => recommendWorkerCapacity(0), /configuredCapacity/);
     assert.throws(() => recommendWorkerCapacity(2, undefined, 2), /minimumReliability/);
   });
+
+  it('routes work toward reliable and faster workers using learned performance', () => {
+    const plan = {
+      id: 'predictive', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const, estimatedDurationMs: 1000, estimatedTokens: 500 }],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      workers: [
+        { workerId: 'unreliable', capacity: 1, inFlight: 0, performance: {
+          workerId: 'unreliable', samples: 5, successes: 1, failures: 4, averageDurationMs: 400, averageTokens: 200, reliability: 0.2,
+        } },
+        { workerId: 'reliable', capacity: 1, inFlight: 0, performance: {
+          workerId: 'reliable', samples: 5, successes: 5, failures: 0, averageDurationMs: 700, averageTokens: 300, reliability: 1,
+        } },
+      ],
+    });
+    assert.equal(schedule.batches[0]?.workerAssignments.a, 'reliable');
+    assert.match(schedule.batches[0]?.rationale.a ?? '', /predictiveWorker=reliable/);
+  });
+
+  it('uses performance only after a minimum sample floor and validates snapshots', () => {
+    const plan = {
+      id: 'predictive-floor', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    const provisional = createExecutionSchedule(plan, {
+      workers: [
+        { workerId: 'a-worker', capacity: 1, inFlight: 0, performance: {
+          workerId: 'a-worker', samples: 2, successes: 0, failures: 2, averageDurationMs: 1, averageTokens: 1, reliability: 0,
+        } },
+        { workerId: 'b-worker', capacity: 1, inFlight: 0 },
+      ],
+    });
+    assert.equal(provisional.batches[0]?.workerAssignments.a, 'a-worker');
+    assert.throws(() => createExecutionSchedule(plan, { minimumWorkerReliability: 2 }), /minimumWorkerReliability/);
+    assert.throws(() => createExecutionSchedule(plan, { workers: [{
+      workerId: 'bad', capacity: 1, inFlight: 0, performance: {
+        workerId: 'different', samples: 3, successes: 3, failures: 0, averageDurationMs: 1, averageTokens: 1, reliability: 1,
+      },
+    }] }), /matching metrics/);
+  });
+
 });
