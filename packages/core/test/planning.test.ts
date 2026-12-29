@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule, applySchedulerFeedback, recommendWorkerCapacity } from '../src/index.js';
+import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule, reallocateRuntimeBudget, applySchedulerFeedback, recommendWorkerCapacity } from '../src/index.js';
 
 describe('planning', () => {
   it('generates ordered steps and persists source fallback', async () => {
@@ -510,6 +510,56 @@ describe('planning', () => {
     assert.equal(schedule.budgetAllocations.large?.budgetTokens, 400);
     assert.equal(schedule.budgetAllocations.small?.budgetMs, 100);
     assert.equal(schedule.budgetAllocations.large?.budgetMs, 400);
+  });
+
+
+  it('reallocates only the remaining runtime budget after measured usage', () => {
+    const plan = {
+      id: 'runtime-reallocate', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'a', title: 'A', status: 'done' as const, estimatedTokens: 200, estimatedDurationMs: 100 },
+        { id: 'b', title: 'B', status: 'pending' as const, estimatedTokens: 500, estimatedDurationMs: 300, priority: 20 },
+        { id: 'c', title: 'C', status: 'pending' as const, estimatedTokens: 500, estimatedDurationMs: 300 },
+      ],
+    };
+    const result = reallocateRuntimeBudget(plan, {
+      totalBudgetMs: 1000, totalBudgetTokens: 1500, consumedMs: 400, consumedTokens: 600,
+    });
+    assert.equal(result.remainingMs, 600);
+    assert.equal(result.remainingTokens, 900);
+    assert.equal(result.timeOverrunMs, 0);
+    assert.equal(result.tokenOverrun, 0);
+    assert.deepEqual(result.schedule.unscheduledStepIds, []);
+    assert.equal(result.schedule.budgetAllocations.b?.budgetTokens! + result.schedule.budgetAllocations.c?.budgetTokens!, 900);
+  });
+
+  it('reports overruns and prevents further scheduling after a budget is exhausted', () => {
+    const plan = {
+      id: 'runtime-overrun', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'pending', title: 'Pending', status: 'pending' as const, estimatedTokens: 100 }],
+    };
+    const result = reallocateRuntimeBudget(plan, {
+      totalBudgetMs: 100, totalBudgetTokens: 100, consumedMs: 120, consumedTokens: 150,
+    });
+    assert.equal(result.remainingMs, 0);
+    assert.equal(result.remainingTokens, 0);
+    assert.equal(result.timeOverrunMs, 20);
+    assert.equal(result.tokenOverrun, 50);
+    assert.deepEqual(result.schedule.batches, []);
+    assert.deepEqual(result.schedule.unscheduledStepIds, ['pending']);
+  });
+
+  it('rejects invalid runtime usage snapshots', () => {
+    const plan = {
+      id: 'runtime-invalid', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    assert.throws(() => reallocateRuntimeBudget(plan, {
+      totalBudgetMs: 100, totalBudgetTokens: 100, consumedMs: -1, consumedTokens: 0,
+    }), /consumedMs/);
+    assert.throws(() => reallocateRuntimeBudget(plan, {
+      totalBudgetMs: Number.NaN, totalBudgetTokens: 100, consumedMs: 0, consumedTokens: 0,
+    }), /totalBudgetMs/);
   });
 
 });
