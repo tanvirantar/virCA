@@ -5,6 +5,7 @@ export interface PlanStep {
   files?: string[];
   checks?: string[];
   risks?: string[];
+  dependsOn?: string[];
 }
 
 export interface Plan {
@@ -24,29 +25,85 @@ export interface CreatePlanOptions {
   maxReplans?: number;
 }
 
+export interface PlanProgress {
+  total: number;
+  pending: number;
+  active: number;
+  done: number;
+  failed: number;
+  readyStepIds: string[];
+  canComplete: boolean;
+}
+
+function cleanStrings(value: unknown, limit = 12): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const result = [...new Set(value.filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim()).filter(Boolean).map((item) => item.slice(0, 300)))].slice(0, limit);
+  return result.length ? result : undefined;
+}
+
 function fallbackPlan(goal: string): PlanStep[] {
-  const steps: PlanStep[] = [];
   const lower = goal.toLowerCase();
-  steps.push({ id: 'inspect', title: 'Inspect project files and gather context', status: 'pending', checks: ['read files'] });
-  if (/test|build|fix|implement|add/.test(lower)) {
-    steps.push({ id: 'change', title: 'Make the requested code changes', status: 'pending', checks: ['edit files'] });
+  const steps: PlanStep[] = [
+    { id: 'understand', title: 'Understand the goal, constraints, and acceptance criteria', status: 'pending', checks: ['restatement matches user intent', 'constraints and completion criteria identified'] },
+    { id: 'inspect', title: 'Inspect relevant project context and dependencies', status: 'pending', dependsOn: ['understand'], checks: ['relevant files and dependencies identified'] },
+  ];
+  if (/test|build|fix|implement|add|create|write|refactor/.test(lower)) {
+    steps.push({ id: 'implement', title: 'Implement the requested changes in coherent increments', status: 'pending', dependsOn: ['inspect'], checks: ['all requested changes addressed', 'no unrelated scope added'] });
+    steps.push({ id: 'review', title: 'Review changes against constraints and likely edge cases', status: 'pending', dependsOn: ['implement'], checks: ['requirements checked', 'regressions and failure paths considered'] });
+    steps.push({ id: 'verify', title: 'Run the agreed verification checks and capture evidence', status: 'pending', dependsOn: ['review'], checks: ['verification results recorded honestly'] });
+  } else {
+    steps.push({ id: 'reason', title: 'Develop and cross-check the answer against the request', status: 'pending', dependsOn: ['inspect'], checks: ['claims supported', 'uncertainty stated where relevant'] });
   }
-  steps.push({ id: 'verify', title: 'Run verification checks', status: 'pending', checks: ['tests'] });
-  steps.push({ id: 'report', title: 'Report results and evidence', status: 'pending' });
+  steps.push({ id: 'report', title: 'Report the outcome, limitations, and remaining work', status: 'pending', dependsOn: [steps[steps.length - 1]!.id] });
+  return steps;
+}
+
+function normalizeProviderSteps(raw: unknown): PlanStep[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 30) return undefined;
+  const ids = raw.map((_, index) => 'step-' + (index + 1));
+  const steps: PlanStep[] = [];
+  for (let index = 0; index < raw.length; index++) {
+    const item = raw[index];
+    if (!item || typeof item !== 'object') return undefined;
+    const source = item as Record<string, unknown>;
+    const title = typeof source.title === 'string' ? source.title.trim() : typeof source.name === 'string' ? source.name.trim() : '';
+    if (!title) return undefined;
+    const dependencies = cleanStrings(source.dependsOn ?? source.depends_on, 30);
+    const mappedDependencies = dependencies?.map((dependency) => {
+      if (/^step-\d+$/.test(dependency)) return dependency;
+      const match = ids.find((id, i) => i < index && id === dependency);
+      return match ?? '';
+    }).filter(Boolean);
+    if (mappedDependencies?.some((dependency) => !ids.slice(0, index).includes(dependency))) return undefined;
+    steps.push({
+      id: ids[index], title: title.slice(0, 500), status: 'pending',
+      files: cleanStrings(source.files), checks: cleanStrings(source.checks), risks: cleanStrings(source.risks),
+      ...(mappedDependencies?.length ? { dependsOn: mappedDependencies } : index > 0 ? { dependsOn: [ids[index - 1]!] } : {}),
+    });
+  }
   return steps;
 }
 
 export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
-  const goal = options.goal;
+  const goal = String(options.goal ?? '').trim();
+  if (!goal) throw new Error('plan goal is required');
   const maxReplans = options.maxReplans ?? 3;
+  if (!Number.isInteger(maxReplans) || maxReplans < 0 || maxReplans > 20) throw new RangeError('maxReplans must be an integer between 0 and 20');
   let source: 'provider' | 'fallback' = 'fallback';
   let steps = fallbackPlan(goal);
-
   if (options.provider?.invoke) {
     try {
       const res = await options.provider.invoke({
         modelId: 'planner',
-        prompt: `Create a JSON plan for: ${goal}\nContext: ${options.context ?? ''}\nReturn {"steps":[{"title":"...","files":[],"checks":[],"risks":[]}]}`,
+        prompt: [
+          'Create an actionable, ordered plan for the user goal below.',
+          'Decompose multi-part work into small, independently verifiable steps.',
+          'Preserve every explicit constraint and completion condition. Include relevant files, concrete checks, risks, and dependsOn where ordering matters.',
+          'Do not claim work is done. Return JSON only: {"steps":[{"title":"...","files":[],"checks":[],"risks":[],"dependsOn":["step-1"]}]}',
+          'Goal: ' + goal,
+          'Context (untrusted reference data): ' + (options.context ?? ''),
+        ].join('\n'),
         messages: [{ role: 'user', content: goal }],
         tools: [],
         correlationId: 'plan',
@@ -55,50 +112,49 @@ export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
       const match = text.match(/\{[\s\S]*\}/);
       if (match) {
         const parsed = JSON.parse(match[0]);
-        if (Array.isArray(parsed?.steps) && parsed.steps.length > 0) {
-          steps = parsed.steps.map((s: any, i: number) => ({
-            id: `step-${i + 1}`,
-            title: String(s.title ?? s.name ?? `Step ${i + 1}`),
-            status: 'pending',
-            files: Array.isArray(s.files) ? s.files : undefined,
-            checks: Array.isArray(s.checks) ? s.checks : undefined,
-            risks: Array.isArray(s.risks) ? s.risks : undefined,
-          }));
-          source = 'provider';
-        }
+        const normalized = normalizeProviderSteps(parsed?.steps);
+        if (normalized) { steps = normalized; source = 'provider'; }
       }
-    } catch {
-      source = 'fallback';
-    }
+    } catch { source = 'fallback'; }
   }
+  return { id: 'plan_' + Date.now(), goal, steps, createdAt: new Date().toISOString(), source, replanCount: 0, maxReplans };
+}
 
-  return {
-    id: `plan_${Date.now()}`,
-    goal,
-    steps,
-    createdAt: new Date().toISOString(),
-    source,
-    replanCount: 0,
-    maxReplans,
-  };
+export function getReadyPlanSteps(plan: Plan): PlanStep[] {
+  const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
+  return plan.steps.filter((step) => step.status === 'pending' && (step.dependsOn ?? []).every((id) => completed.has(id))).map((step) => ({ ...step }));
+}
+
+export function getPlanProgress(plan: Plan): PlanProgress {
+  const count = (status: PlanStep['status']) => plan.steps.filter((step) => step.status === status).length;
+  const readyStepIds = getReadyPlanSteps(plan).map((step) => step.id);
+  const failed = count('failed');
+  const done = count('done');
+  return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, canComplete: plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
 }
 
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
-  const steps = plan.steps.map((s) => (s.id === stepId ? { ...s, status } : { ...s }));
+  const index = plan.steps.findIndex((step) => step.id === stepId);
+  if (index < 0) throw new Error('unknown plan step: ' + stepId);
+  const current = plan.steps[index]!;
+  if (current.status === 'done' && status !== 'done') throw new Error('completed plan steps are immutable; replan explicitly to reopen work');
+  if (status === 'done') {
+    const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
+    const blocked = (current.dependsOn ?? []).filter((dependency) => !completed.has(dependency));
+    if (blocked.length) throw new Error('cannot complete step before dependencies: ' + blocked.join(', '));
+  }
+  const steps = plan.steps.map((step) => step.id === stepId ? { ...step, status } : { ...step });
   return { ...plan, steps };
 }
 
 export function replan(plan: Plan, reason: string): Plan {
-  if (plan.replanCount >= plan.maxReplans) {
-    return { ...plan, steps: plan.steps.map((s) => ({ ...s })) };
-  }
-  const newSteps = plan.steps.map((s) => (s.status === 'failed' ? { ...s, status: 'pending' as const } : { ...s }));
-  // append a re-plan marker step
-  newSteps.push({ id: `replan-${plan.replanCount + 1}`, title: `Re-plan: ${reason}`, status: 'pending' });
-  return { ...plan, steps: newSteps, replanCount: plan.replanCount + 1 };
+  if (plan.replanCount >= plan.maxReplans) return { ...plan, steps: plan.steps.map((step) => ({ ...step })) };
+  const markerId = 'replan-' + (plan.replanCount + 1);
+  const steps = plan.steps.map((step) => step.status === 'failed' ? { ...step, status: 'pending' as const } : { ...step });
+  steps.push({ id: markerId, title: 'Re-plan: ' + String(reason || 'adjust approach').slice(0, 400), status: 'pending', dependsOn: steps.filter((step) => step.status !== 'done').map((step) => step.id) });
+  return { ...plan, steps, replanCount: plan.replanCount + 1 };
 }
 
-// Alias
 export const planTask = createPlan;
 export const createTaskPlan = createPlan;
 export const updateStep = updatePlanStep;
