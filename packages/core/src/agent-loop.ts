@@ -510,7 +510,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         maxToolOutputChars: 4000,
       });
       const longHorizonContext = formatLongHorizonState(trackLongHorizonState(messages));
-      if (longHorizonContext.trim()) requestMessages.push({ role: 'system', content: longHorizonContext });
+      if (longHorizonContext.trim()) requestMessages.push({ role: 'user', content: longHorizonContext });
       resp = await provider.invoke({ modelId, prompt: '', messages: requestMessages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
     } catch (e: any) {
       if (timedOut) { reason = 'timeout'; break; }
