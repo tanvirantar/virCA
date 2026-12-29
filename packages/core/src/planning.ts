@@ -373,6 +373,105 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   };
 }
 
+
+export interface SchedulerFeedback {
+  stepId: string;
+  outcome: 'completed' | 'failed';
+  actualDurationMs: number;
+  actualTokens: number;
+  workerId?: string;
+}
+
+export interface WorkerPerformance {
+  workerId: string;
+  samples: number;
+  successes: number;
+  failures: number;
+  averageDurationMs: number;
+  averageTokens: number;
+  reliability: number;
+}
+
+export interface SchedulerFeedbackState {
+  workers: Record<string, WorkerPerformance>;
+  observations: number;
+}
+
+export interface SchedulerFeedbackResult {
+  plan: Plan;
+  state: SchedulerFeedbackState;
+}
+
+/**
+ * Incorporates one measured execution into future planning estimates.
+ * Uses a bounded EWMA so recent observations matter without allowing one
+ * outlier to completely replace the prior estimate. This is in-memory state;
+ * callers decide how and where to persist it.
+ */
+export function applySchedulerFeedback(
+  plan: Plan,
+  feedback: SchedulerFeedback,
+  previous: SchedulerFeedbackState = { workers: {}, observations: 0 },
+  alpha = 0.3,
+): SchedulerFeedbackResult {
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) throw new RangeError('alpha must be greater than 0 and at most 1');
+  if (!Number.isFinite(feedback.actualDurationMs) || feedback.actualDurationMs < 0 ||
+      !Number.isFinite(feedback.actualTokens) || feedback.actualTokens < 0) {
+    throw new RangeError('actual duration and token usage must be non-negative finite numbers');
+  }
+  const stepIndex = plan.steps.findIndex((step) => step.id === feedback.stepId);
+  if (stepIndex < 0) throw new Error('unknown plan step: ' + feedback.stepId);
+  const step = plan.steps[stepIndex]!;
+  if (step.status !== 'active' && step.status !== 'done' && step.status !== 'failed') {
+    throw new Error('scheduler feedback requires an active or terminal step');
+  }
+  const blend = (prior: number | undefined, actual: number) =>
+    Math.max(0, Math.round(prior === undefined ? actual : prior * (1 - alpha) + actual * alpha));
+  const updatedStep: PlanStep = {
+    ...step,
+    estimatedDurationMs: blend(step.estimatedDurationMs, feedback.actualDurationMs),
+    estimatedTokens: blend(step.estimatedTokens, feedback.actualTokens),
+  };
+  const updatedPlan = { ...plan, steps: plan.steps.map((item, index) => index === stepIndex ? updatedStep : { ...item }) };
+  const workers = { ...previous.workers };
+  if (feedback.workerId?.trim()) {
+    const old = workers[feedback.workerId];
+    const samples = (old?.samples ?? 0) + 1;
+    const successes = (old?.successes ?? 0) + (feedback.outcome === 'completed' ? 1 : 0);
+    const failures = (old?.failures ?? 0) + (feedback.outcome === 'failed' ? 1 : 0);
+    workers[feedback.workerId] = {
+      workerId: feedback.workerId,
+      samples,
+      successes,
+      failures,
+      averageDurationMs: blend(old?.averageDurationMs, feedback.actualDurationMs),
+      averageTokens: blend(old?.averageTokens, feedback.actualTokens),
+      reliability: successes / samples,
+    };
+  }
+  return {
+    plan: updatedPlan,
+    state: { workers, observations: previous.observations + 1 },
+  };
+}
+
+/** Returns a conservative capacity recommendation based on observed reliability. */
+export function recommendWorkerCapacity(
+  configuredCapacity: number,
+  performance?: WorkerPerformance,
+  minimumReliability = 0.5,
+): number {
+  if (!Number.isInteger(configuredCapacity) || configuredCapacity < 1 || configuredCapacity > 64) {
+    throw new RangeError('configuredCapacity must be an integer between 1 and 64');
+  }
+  if (!Number.isFinite(minimumReliability) || minimumReliability < 0 || minimumReliability > 1) {
+    throw new RangeError('minimumReliability must be between 0 and 1');
+  }
+  if (!performance || performance.samples < 3) return configuredCapacity;
+  if (performance.reliability < minimumReliability) return Math.max(1, Math.floor(configuredCapacity / 2));
+  return configuredCapacity;
+}
+
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
   const index = plan.steps.findIndex((step) => step.id === stepId);
   if (index < 0) throw new Error('unknown plan step: ' + stepId);
