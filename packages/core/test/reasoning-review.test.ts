@@ -27,6 +27,8 @@ describe('reasoning review', () => {
     for (const draft of [
       'The operation did not complete successfully.',
       'Tests did not pass, so verification remains pending.',
+      'Not all tests passed; verification remains pending.',
+      'The feature is not yet verified successfully.',
       'সব কাজ শেষ হয়নি।',
       'shob kaj sesh hoyni.',
     ]) {
