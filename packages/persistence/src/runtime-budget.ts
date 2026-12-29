@@ -1,0 +1,153 @@
+import { createHash } from 'node:crypto';
+import { reallocateRuntimeBudget } from '@virca/core';
+import type { ExecutionScheduleOptions, Plan, RuntimeBudgetMonitor, RuntimeBudgetReallocation, RuntimeBudgetUsage, RuntimeWorkerMetric } from '@virca/core';
+import type { RecordStore } from './store.js';
+
+const COLLECTION = 'runtime_budget_runs';
+
+interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; }
+interface BudgetRecord {
+  id: string;
+  runId: string;
+  totalBudgetMs: number;
+  totalBudgetTokens: number;
+  consumedMs: number;
+  consumedTokens: number;
+  reservations: Reservation[];
+  updatedAt: number;
+  revision: number;
+}
+export interface PersistentRuntimeBudgetMonitor extends RuntimeBudgetMonitor {
+  recoverUncertain: (reservationId: string, actualMs: number, actualTokens: number) => void;
+  snapshot: () => Readonly<BudgetRecord>;
+}
+export interface PersistentRuntimeBudgetOptions {
+  store: RecordStore;
+  runId: string;
+  totalBudgetMs: number;
+  totalBudgetTokens: number;
+  scheduleOptions?: Omit<ExecutionScheduleOptions, 'budgetMs' | 'budgetTokens'>;
+  now?: () => number;
+}
+function key(runId: string): string {
+  return 'budget_' + createHash('sha256').update(runId).digest('hex');
+}
+function validMetric(metric: RuntimeWorkerMetric): void {
+  if (!metric || typeof metric.workerId !== 'string' || !metric.workerId.trim() ||
+      !['success', 'failure', 'timeout', 'cancelled'].includes(metric.status) ||
+      !Number.isFinite(metric.durationMs) || metric.durationMs < 0 ||
+      (metric.tokensUsed !== undefined && (!Number.isFinite(metric.tokensUsed) || metric.tokensUsed < 0))) {
+    throw new RangeError('runtime worker metrics must be valid non-negative measurements');
+  }
+}
+function validateRecord(value: unknown): BudgetRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid persisted runtime budget');
+  const item = value as Record<string, unknown>;
+  if (typeof item.id !== 'string' || typeof item.runId !== 'string' ||
+      !Number.isFinite(item.totalBudgetMs) || (item.totalBudgetMs as number) < 0 ||
+      !Number.isFinite(item.totalBudgetTokens) || (item.totalBudgetTokens as number) < 0 ||
+      !Number.isFinite(item.consumedMs) || (item.consumedMs as number) < 0 ||
+      !Number.isFinite(item.consumedTokens) || (item.consumedTokens as number) < 0 ||
+      !Array.isArray(item.reservations) || !Number.isFinite(item.updatedAt) ||
+      !Number.isInteger(item.revision) || (item.revision as number) < 1) {
+    throw new Error('Invalid persisted runtime budget fields');
+  }
+  for (const reservation of item.reservations) {
+    if (!reservation || typeof reservation.id !== 'string' || !reservation.id.trim() ||
+        !Number.isFinite(reservation.estimatedMs) || reservation.estimatedMs < 0 ||
+        !Number.isFinite(reservation.estimatedTokens) || reservation.estimatedTokens < 0 ||
+        !['active', 'uncertain'].includes(reservation.state)) throw new Error('Invalid persisted budget reservation');
+  }
+  return structuredClone(item) as unknown as BudgetRecord;
+}
+/**
+ * Durable run-level budget monitor. A reservation surviving process restart is
+ * conservatively treated as uncertain and remains charged at its estimate until
+ * recoverUncertain supplies measured usage; this avoids accidental overspend.
+ */
+export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeBudgetOptions): PersistentRuntimeBudgetMonitor {
+  if (!options || !options.store || typeof options.runId !== 'string' || !options.runId.trim() ||
+      !Number.isFinite(options.totalBudgetMs) || options.totalBudgetMs < 0 ||
+      !Number.isFinite(options.totalBudgetTokens) || options.totalBudgetTokens < 0) {
+    throw new RangeError('persistent runtime budget requires a store, run ID and valid budgets');
+  }
+  const now = options.now ?? Date.now;
+  const id = key(options.runId);
+  const existing = options.store.get(COLLECTION, id);
+  let record: BudgetRecord;
+  if (existing === undefined) {
+    record = { id, runId: options.runId, totalBudgetMs: options.totalBudgetMs, totalBudgetTokens: options.totalBudgetTokens,
+      consumedMs: 0, consumedTokens: 0, reservations: [], updatedAt: now(), revision: 1 };
+    options.store.put(COLLECTION, id, record);
+  } else {
+    record = validateRecord(existing);
+    if (record.runId !== options.runId || record.totalBudgetMs !== options.totalBudgetMs || record.totalBudgetTokens !== options.totalBudgetTokens) {
+      throw new Error('Persistent runtime budget identity or limits do not match');
+    }
+    let changed = false;
+    record = { ...record, reservations: record.reservations.map((reservation) => {
+      if (reservation.state === 'active') { changed = true; return { ...reservation, state: 'uncertain' as const }; }
+      return reservation;
+    }) };
+    if (changed) save();
+  }
+  function save(): void {
+    record = { ...record, updatedAt: now(), revision: record.revision + 1 };
+    options.store.put(COLLECTION, id, record, { replace: true });
+  }
+  function reserved(): { ms: number; tokens: number } {
+    return record.reservations.reduce((sum, item) => ({ ms: sum.ms + item.estimatedMs, tokens: sum.tokens + item.estimatedTokens }), { ms: 0, tokens: 0 });
+  }
+  return {
+    reserve(reservationId, estimatedMs, estimatedTokens) {
+      if (typeof reservationId !== 'string' || !reservationId.trim() || record.reservations.some((item) => item.id === reservationId) ||
+          !Number.isFinite(estimatedMs) || estimatedMs < 0 || !Number.isFinite(estimatedTokens) || estimatedTokens < 0) {
+        throw new RangeError('budget reservation requires a unique ID and valid non-negative estimates');
+      }
+      const held = reserved();
+      if (record.consumedMs + held.ms + estimatedMs > record.totalBudgetMs ||
+          record.consumedTokens + held.tokens + estimatedTokens > record.totalBudgetTokens) return false;
+      record = { ...record, reservations: [...record.reservations, { id: reservationId, estimatedMs, estimatedTokens, state: 'active' }] };
+      save();
+      return true;
+    },
+    release(reservationId) {
+      const next = record.reservations.filter((item) => item.id !== reservationId);
+      if (next.length === record.reservations.length) return false;
+      record = { ...record, reservations: next };
+      save();
+      return true;
+    },
+    record(metric, reservationId) {
+      validMetric(metric);
+      if (reservationId !== undefined && !record.reservations.some((item) => item.id === reservationId)) throw new Error('unknown budget reservation: ' + reservationId);
+      record = {
+        ...record,
+        consumedMs: record.consumedMs + metric.durationMs,
+        consumedTokens: record.consumedTokens + (metric.tokensUsed ?? 0),
+        reservations: reservationId === undefined ? record.reservations : record.reservations.filter((item) => item.id !== reservationId),
+      };
+      save();
+    },
+    usage(): RuntimeBudgetUsage {
+      const held = reserved();
+      return { totalBudgetMs: record.totalBudgetMs, totalBudgetTokens: record.totalBudgetTokens,
+        consumedMs: record.consumedMs, consumedTokens: record.consumedTokens,
+        reservedMs: held.ms, reservedTokens: held.tokens };
+    },
+    reallocate(plan: Plan): RuntimeBudgetReallocation {
+      return reallocateRuntimeBudget(plan, this.usage(), options.scheduleOptions);
+    },
+    recoverUncertain(reservationId, actualMs, actualTokens) {
+      if (!Number.isFinite(actualMs) || actualMs < 0 || !Number.isFinite(actualTokens) || actualTokens < 0) {
+        throw new RangeError('recovered usage must be non-negative finite measurements');
+      }
+      const reservation = record.reservations.find((item) => item.id === reservationId && item.state === 'uncertain');
+      if (!reservation) throw new Error('unknown uncertain reservation: ' + reservationId);
+      record = { ...record, consumedMs: record.consumedMs + actualMs, consumedTokens: record.consumedTokens + actualTokens,
+        reservations: record.reservations.filter((item) => item.id !== reservationId) };
+      save();
+    },
+    snapshot() { return Object.freeze(structuredClone(record)); },
+  };
+}
