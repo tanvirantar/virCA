@@ -23,6 +23,8 @@ export interface MemoryRecord {
   supersedes?: string;
   supersededBy?: string;
   forgottenAt?: number;
+  /** Monotonic revision for atomic updates; legacy records are treated as revision 1. */
+  revision?: number;
 }
 
 export interface CreateMemoryInput {
@@ -93,13 +95,16 @@ function check(value: unknown): MemoryRecord {
   if (memory.expiresAt !== undefined && (typeof memory.expiresAt !== 'number' || !Number.isFinite(memory.expiresAt))) {
     bad('INVALID_MEMORY', 'expiresAt must be a finite timestamp');
   }
+  if (memory.revision !== undefined && (!Number.isSafeInteger(memory.revision) || Number(memory.revision) < 1)) {
+    bad('INVALID_MEMORY', 'Memory revision must be a positive safe integer');
+  }
   if (memory.forgottenAt !== undefined && (typeof memory.forgottenAt !== 'number' || !Number.isFinite(memory.forgottenAt))) {
     bad('INVALID_MEMORY', 'forgottenAt must be a finite timestamp');
   }
   if (typeof memory.accessCount !== 'number' || memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && (typeof memory.lastAccessedAt !== 'number' || !Number.isFinite(memory.lastAccessedAt)))) {
     bad('INVALID_MEMORY', 'Invalid memory access metadata');
   }
-  return structuredClone(memory) as unknown as MemoryRecord;
+  return structuredClone({ ...memory, revision: memory.revision ?? 1 }) as unknown as MemoryRecord;
 }
 
 function terms(value: string): Set<string> {
@@ -169,16 +174,27 @@ export function createPersistentMemoryStore(options: {
     return value === undefined ? undefined : check(value);
   };
 
+  const saveRevision = (previous: MemoryRecord, candidate: Omit<MemoryRecord, 'revision'> | MemoryRecord): MemoryRecord => {
+    const next = check({ ...candidate, revision: (previous.revision ?? 1) + 1 });
+    const raw = options.store.get(COLLECTION, previous.id) as Record<string, unknown> | undefined;
+    if (!raw) bad('MEMORY_NOT_FOUND', 'Memory not found');
+    // Legacy records without a revision are upgraded once; all newly written records use CAS.
+    const saved = raw.revision === undefined
+      ? (options.store.put(COLLECTION, previous.id, next, { replace: true }), true)
+      : options.store.compareAndSwap(COLLECTION, previous.id, previous.revision ?? 1, next);
+    if (!saved) bad('MEMORY_CONFLICT', 'Memory changed concurrently; reload before updating');
+    return structuredClone(next);
+  };
+
   const update = (id: string, patch: Parameters<MemoryStore['update']>[1]): MemoryRecord => {
     const previous = get(id);
     if (!previous) bad('MEMORY_NOT_FOUND', 'Memory not found');
+    if (previous.supersededBy) bad('MEMORY_SUPERSEDED', 'A superseded memory is immutable');
     if ((patch.scope !== undefined && patch.scope !== previous.scope) ||
         (patch.scopeId !== undefined && patch.scopeId !== previous.scopeId)) {
       bad('MEMORY_SCOPE_IMMUTABLE', 'Memory scope cannot be changed after creation');
     }
-    const next = check({ ...previous, ...patch, updatedAt: now() });
-    options.store.put(COLLECTION, id, next, { replace: true });
-    return structuredClone(next);
+    return saveRevision(previous, { ...previous, ...patch, updatedAt: now() });
   };
 
   const create = (input: CreateMemoryInput): MemoryRecord => {
@@ -196,11 +212,13 @@ export function createPersistentMemoryStore(options: {
       updatedAt: timestamp,
       expiresAt: input.expiresAt,
       accessCount: 0,
+      revision: 1,
       source: input.source,
       supersedes: input.supersedes,
     });
     if (options.store.get(COLLECTION, memory.id) !== undefined) bad('MEMORY_CONFLICT', 'Memory already exists');
 
+    let previous: MemoryRecord | undefined;
     let previous: MemoryRecord | undefined;
     if (memory.supersedes) {
       previous = get(memory.supersedes);
@@ -210,17 +228,22 @@ export function createPersistentMemoryStore(options: {
         bad('INVALID_MEMORY_SCOPE', 'A memory can only supersede a memory in the same scope');
       }
       if (previous.id === memory.id) bad('INVALID_MEMORY', 'A memory cannot supersede itself');
+      if (previous.forgottenAt !== undefined || (previous.expiresAt !== undefined && previous.expiresAt <= timestamp)) {
+        bad('MEMORY_CONFLICT', 'An expired or forgotten memory cannot be superseded');
+      }
     }
 
     options.store.put(COLLECTION, memory.id, memory);
     if (previous) {
       try {
-        options.store.put(COLLECTION, previous.id, check({ ...previous, supersededBy: memory.id, updatedAt: timestamp }), { replace: true });
+        saveRevision(previous, { ...previous, supersededBy: memory.id, updatedAt: timestamp });
       } catch (error) {
+        // CAS makes only one concurrent successor authoritative. Remove this
+        // candidate only if it is still the exact revision created above.
         try {
-          options.store.delete(COLLECTION, memory.id);
+          options.store.compareAndDelete(COLLECTION, memory.id, 1);
         } catch (rollbackError) {
-          throw new VirError('Memory supersession failed and rollback could not remove the new record', {
+          throw new VirError('Memory supersession failed and rollback could not remove the candidate', {
             code: 'MEMORY_SUPERSESSION_ROLLBACK_FAILED',
             category: 'storage',
             retryable: false,
@@ -287,8 +310,7 @@ export function createPersistentMemoryStore(options: {
       const memory = get(id);
       if (!memory || memory.forgottenAt !== undefined) return false;
       const timestamp = now();
-      const forgotten = check({ ...memory, forgottenAt: timestamp, updatedAt: timestamp });
-      options.store.put(COLLECTION, id, forgotten, { replace: true });
+      saveRevision(memory, { ...memory, forgottenAt: timestamp, updatedAt: timestamp });
       return true;
     },
     list,
@@ -305,10 +327,26 @@ export function createPersistentMemoryStore(options: {
            recallOptions.minImportance < 0 || recallOptions.minImportance > 1)) {
         bad('INVALID_MEMORY_IMPORTANCE', 'minImportance must be between 0 and 1');
       }
-      return options.store.list(COLLECTION).map(check)
+      const all = options.store.list(COLLECTION).map(check);
+      const successors = new Map<string, MemoryRecord[]>();
+      for (const candidate of all) {
+        if (!candidate.supersedes) continue;
+        const group = successors.get(candidate.supersedes) ?? [];
+        group.push(candidate);
+        successors.set(candidate.supersedes, group);
+      }
+      const supersededIds = new Set<string>();
+      for (const [previousId, candidates] of successors) {
+        const previous = all.find((item) => item.id === previousId);
+        const linked = previous?.supersededBy ? candidates.find((item) => item.id === previous.supersededBy) : undefined;
+        const winner = linked ?? [...candidates].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+        for (const candidate of candidates) if (candidate.id !== winner?.id) supersededIds.add(candidate.id);
+        if (winner) supersededIds.add(previousId);
+      }
+      return all
         .filter((memory) => memory.expiresAt === undefined || memory.expiresAt > timestamp)
         .filter((memory) => memory.forgottenAt === undefined)
-        .filter((memory) => !memory.supersededBy)
+        .filter((memory) => !memory.supersededBy && !supersededIds.has(memory.id))
         .filter((memory) => {
           if (recallOptions.scope !== undefined && memory.scope !== 'global' && memory.scope !== recallOptions.scope) return false;
           if (memory.scope === 'global') return true;
@@ -320,9 +358,12 @@ export function createPersistentMemoryStore(options: {
         .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt)
         .slice(0, limit)
         .map(({ memory }) => {
-          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp });
-          options.store.put(COLLECTION, memory.id, accessed, { replace: true });
-          return structuredClone(accessed);
+          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp, revision: memory.revision + 1 });
+          const raw = options.store.get(COLLECTION, memory.id) as Record<string, unknown> | undefined;
+          if (raw && (raw.revision === undefined
+            ? (options.store.put(COLLECTION, memory.id, accessed, { replace: true }), true)
+            : options.store.compareAndSwap(COLLECTION, memory.id, memory.revision, accessed))) return structuredClone(accessed);
+          return structuredClone(memory);
         });
     },
   };
