@@ -443,3 +443,26 @@ describe('conversation quality routing', () => {
   });
 
 });
+
+describe('long-horizon working state', () => {
+  it('tracks goal, constraints, completed and pending work, blockers, and artifacts', () => {
+    const state = trackLongHorizonState([
+      { role: 'user', content: 'Build the feature. Must preserve the public API.' },
+      { role: 'assistant', content: 'Implemented the parser in packages/core/src/parser.ts. Next step: add regression tests.' },
+      { role: 'tool', content: 'permission denied while writing output' },
+    ] as any);
+    assert.match(state.activeGoal ?? '', /Build the feature/);
+    assert.ok(state.constraints.some((value) => value.includes('Must preserve')));
+    assert.ok(state.completedWork.some((value) => value.includes('Implemented')));
+    assert.ok(state.pendingWork.some((value) => value.includes('regression tests')));
+    assert.ok(state.blockers.some((value) => value.includes('permission denied')));
+    assert.ok(state.artifacts.includes('packages/core/src/parser.ts'));
+  });
+  it('bounds the ledger and formats evidence caveats', () => {
+    const messages = Array.from({ length: 30 }, (_, index) => ({ role: 'assistant', content: 'Completed item ' + index + '. Next step: item ' + (index + 1) }));
+    const state = trackLongHorizonState(messages as any);
+    assert.ok(state.completedWork.length <= 8);
+    assert.ok(state.pendingWork.length <= 8);
+    assert.match(formatLongHorizonState(state), /not independent verification/);
+  });
+});
