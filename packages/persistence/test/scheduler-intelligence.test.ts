@@ -133,4 +133,31 @@ describe('persistent scheduler intelligence', () => {
     const persisted = store.get('scheduler_step_estimates', updated.estimate.id) as { samples: number };
     assert.equal(persisted.samples, 2);
   });
+
+  it('retries a feedback update after a competing CAS writer wins', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 3000 });
+    intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 100, actualTokens: 50,
+    });
+    const originalCas = store.compareAndSwap.bind(store);
+    let injected = false;
+    store.compareAndSwap = (collection, id, expectedRevision, value) => {
+      if (!injected && collection === 'scheduler_step_estimates' && expectedRevision === 1) {
+        injected = true;
+        const current = store.get(collection, id) as Record<string, unknown>;
+        assert.equal(originalCas(collection, id, 1, { ...current, revision: 2, samples: 2 }), true);
+        return false;
+      }
+      return originalCas(collection, id, expectedRevision, value);
+    };
+    const updated = intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'failed', actualDurationMs: 200, actualTokens: 100,
+    });
+    assert.equal(injected, true);
+    assert.equal(updated.estimate.revision, 3);
+    assert.equal(updated.estimate.samples, 3);
+  });
 });
