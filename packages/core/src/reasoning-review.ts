@@ -83,7 +83,7 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   const claimsTestsPassed = TEST_PASS_CLAIM.test(draft);
   const claimsBuildPassed = BUILD_PASS_CLAIM.test(draft);
   const claimsVerified = VERIFIED_CLAIM.test(draft);
-  const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:test|tests|vitest|jest|pytest|check)(?:$|[_-])/i);
+  const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:run[_-]?)?(?:test|tests|vitest|jest|pytest|check)(?:s)?(?:$|[_-])/i);
   const buildEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:build|compile|typecheck)(?:$|[_-])/i);
   const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build)/i);
   if (claimsTestsPassed && !testsEvidence) issues.push('The response claims tests passed, but no successful test-tool result is recorded.');
