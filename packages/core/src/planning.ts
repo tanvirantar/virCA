@@ -211,8 +211,16 @@ export function getPlanProgress(plan: Plan): PlanProgress {
 }
 
 
+export interface WorkerCapacity {
+  workerId: string;
+  capacity: number;
+  inFlight: number;
+  available?: boolean;
+}
+
 export interface ExecutionScheduleOptions {
   maxParallel?: number;
+  workers?: WorkerCapacity[];
   /** Total estimated wall-clock budget across scheduled batches. */
   budgetMs?: number;
   /** Total estimated token budget across scheduled batches. */
@@ -228,6 +236,7 @@ export interface ExecutionScheduleBatch {
   stepIds: string[];
   estimatedDurationMs: number;
   estimatedTokens: number;
+  workerAssignments: Record<string, string>;
   rationale: Record<string, string>;
 }
 
@@ -239,6 +248,8 @@ export interface ExecutionSchedule {
   budgetBlockedReasons: Record<string, string[]>;
   estimatedDurationMs: number;
   estimatedTokens: number;
+  effectiveParallelCapacity: number;
+  workerLoads: Record<string, number>;
 }
 
 /**
@@ -248,6 +259,18 @@ export interface ExecutionSchedule {
  */
 export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOptions = {}): ExecutionSchedule {
   const maxParallel = options.maxParallel ?? 3;
+  const workers = options.workers ?? [];
+  const workerIds = new Set<string>();
+  for (const worker of workers) {
+    if (!worker.workerId.trim() || workerIds.has(worker.workerId) || !Number.isInteger(worker.capacity) || worker.capacity < 1 || !Number.isInteger(worker.inFlight) || worker.inFlight < 0 || worker.inFlight > worker.capacity) {
+      throw new RangeError('workers require unique IDs and valid capacity/inFlight values');
+    }
+    workerIds.add(worker.workerId);
+  }
+  const workerLoads = Object.fromEntries(workers.map((worker) => [worker.workerId, worker.inFlight]));
+  const availableWorkers = workers.filter((worker) => worker.available !== false && worker.inFlight < worker.capacity);
+  const freeWorkerSlots = availableWorkers.reduce((sum, worker) => sum + worker.capacity - worker.inFlight, 0);
+  const effectiveParallelCapacity = workers.length ? Math.min(maxParallel, freeWorkerSlots) : maxParallel;
   const budgetMs = options.budgetMs ?? Number.POSITIVE_INFINITY;
   const budgetTokens = options.budgetTokens ?? Number.POSITIVE_INFINITY;
   const defaultStepDurationMs = options.defaultStepDurationMs ?? 60_000;
@@ -260,7 +283,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   if (!analysis.valid) return {
     valid: false, errors: analysis.errors, batches: [],
     unscheduledStepIds: plan.steps.filter((step) => step.status === 'pending').map((step) => step.id),
-    budgetBlockedReasons: {}, estimatedDurationMs: 0, estimatedTokens: 0,
+    budgetBlockedReasons: {}, estimatedDurationMs: 0, estimatedTokens: 0, effectiveParallelCapacity, workerLoads,
   };
   const pending = new Set(plan.steps.filter((step) => step.status === 'pending').map((step) => step.id));
   const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
@@ -284,6 +307,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   const duration = (step: PlanStep) => step.estimatedDurationMs ?? defaultStepDurationMs;
   const tokens = (step: PlanStep) => step.estimatedTokens ?? defaultStepTokens;
   const batches: ExecutionScheduleBatch[] = [];
+  const mutableLoads = new Map(workers.map((worker) => [worker.workerId, worker.inFlight]));
   const budgetBlockedReasons: Record<string, string[]> = {};
   const avoidFileConflicts = options.avoidFileConflicts !== false;
   let consumedMs = 0, consumedTokens = 0, guard = 0;
@@ -296,7 +320,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     const claimedFiles = new Set<string>();
     let batchMs = 0, batchTokens = 0;
     for (const candidate of ranked) {
-      if (selected.length >= maxParallel) break;
+      if (selected.length >= effectiveParallelCapacity) break;
       const files = (candidate.step.files ?? []).map((file) => file.replace(/\\/g, '/').toLowerCase());
       if (avoidFileConflicts && files.some((file) => claimedFiles.has(file))) continue;
       const nextMs = Math.max(batchMs, duration(candidate.step));
@@ -311,9 +335,22 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
       for (const file of files) claimedFiles.add(file);
     }
     if (!selected.length) break;
+    const assignments: Record<string, string> = {};
+    if (workers.length) {
+      const orderedWorkers = availableWorkers.slice().sort((a, b) =>
+        (mutableLoads.get(a.workerId)! / a.capacity) - (mutableLoads.get(b.workerId)! / b.capacity) ||
+        (mutableLoads.get(a.workerId)! - mutableLoads.get(b.workerId)!) ||
+        a.workerId.localeCompare(b.workerId));
+      for (const candidate of selected) {
+        const worker = orderedWorkers.find((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < item.capacity);
+        if (!worker) throw new Error('internal scheduling capacity mismatch');
+        assignments[candidate.step.id] = worker.workerId;
+        mutableLoads.set(worker.workerId, mutableLoads.get(worker.workerId)! + 1);
+      }
+    }
     const stepIds = selected.map(({ step }) => step.id);
     batches.push({
-      index: batches.length, stepIds, estimatedDurationMs: batchMs, estimatedTokens: batchTokens,
+      index: batches.length, stepIds, estimatedDurationMs: batchMs, estimatedTokens: batchTokens, workerAssignments: assignments,
       rationale: Object.fromEntries(selected.map(({ step, impact: downstream }) => [step.id,
         'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + ', estimatedMs=' + duration(step) + ', estimatedTokens=' + tokens(step),
       ])),
@@ -325,6 +362,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   return {
     valid: true, errors: [], batches, unscheduledStepIds: [...pending],
     budgetBlockedReasons, estimatedDurationMs: consumedMs, estimatedTokens: consumedTokens,
+    effectiveParallelCapacity, workerLoads: Object.fromEntries(mutableLoads),
   };
 }
 
