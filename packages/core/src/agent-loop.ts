@@ -365,10 +365,20 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       } catch { /* Best-effort capture must not block the agent. */ }
     }
   }
-  const strategyPrompt = options.prompt ?? [...(options.messages ?? options.transcript ?? [])].reverse().find((message: any) => message?.role === 'user' && typeof message?.content === 'string')?.content ?? '';
+  // A resumed session may be the only source of prior turns (for example, a
+  // one-word "do" confirmation sent after process restart). Resolve routing
+  // context from the same durable history that will populate the model request.
+  const suppliedReasoningHistory = options.messages ?? options.transcript ?? [];
+  const persistedReasoningHistory = options.sessionStore && options.sessionId
+    ? options.sessionStore.get(options.sessionId)?.messages ?? []
+    : [];
+  const reasoningHistory = suppliedReasoningHistory.length > 0
+    ? suppliedReasoningHistory
+    : persistedReasoningHistory;
+  const strategyPrompt = options.prompt ?? [...reasoningHistory].reverse().find((message: any) => message?.role === 'user' && typeof message?.content === 'string')?.content ?? '';
   let activeReasoningStrategy = selectReasoningStrategy({
     prompt: String(strategyPrompt),
-    history: (options.messages ?? options.transcript ?? []).map((message: any) => ({ role: message?.role, content: typeof message?.content === 'string' ? message.content : '' })),
+    history: reasoningHistory.map((message: any) => ({ role: message?.role, content: typeof message?.content === 'string' ? message.content : '' })),
     hasTools: tools.length > 0,
   });
   if (String(strategyPrompt).trim()) sysParts.push(formatReasoningStrategy(activeReasoningStrategy));
