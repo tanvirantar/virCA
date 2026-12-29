@@ -93,6 +93,33 @@ describe('persistent runtime budget', () => {
     assert.throws(() => first.recoverUncertain('missing', 1, 1), /uncertain reservation/);
   });
 
+  it('rejects persisted budget records with mismatched identity or duplicate reservations', () => {
+    const store = createMemoryStore();
+    const monitor = createPersistentRuntimeBudgetMonitor({ store, runId: 'identity-run', totalBudgetMs: 500, totalBudgetTokens: 500 });
+    assert.equal(monitor.reserve('job', 50, 60), true);
+    const snapshot = monitor.snapshot();
+    store.put('runtime_budget_runs', snapshot.id, {
+      ...snapshot,
+      reservations: [...snapshot.reservations, { ...snapshot.reservations[0] }],
+    }, { replace: true });
+    assert.throws(() => monitor.snapshot(), /Invalid persisted budget reservation/);
+    store.put('runtime_budget_runs', snapshot.id, { ...snapshot, runId: 'different-run' }, { replace: true });
+    assert.throws(() => monitor.snapshot(), /Invalid persisted runtime budget fields/);
+  });
+
+  it('rejects an invalid clock before initializing or updating a budget', () => {
+    const store = createMemoryStore();
+    assert.throws(() => createPersistentRuntimeBudgetMonitor({
+      store, runId: 'bad-clock', totalBudgetMs: 100, totalBudgetTokens: 100, now: () => Number.NaN,
+    }), /clock/);
+    assert.deepEqual(store.ids('runtime_budget_runs'), []);
+    const monitor = createPersistentRuntimeBudgetMonitor({ store, runId: 'good-clock', totalBudgetMs: 100, totalBudgetTokens: 100 });
+    assert.throws(() => createPersistentRuntimeBudgetMonitor({
+      store, runId: 'good-clock', totalBudgetMs: 100, totalBudgetTokens: 100, now: () => -1,
+    }).reserve('job', 1, 1), /clock/);
+    assert.equal(monitor.usage().reservedMs, 0);
+  });
+
   it('keeps persistent budget accounting after file-store recreation', async () => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
