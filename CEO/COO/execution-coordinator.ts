@@ -46,6 +46,8 @@ export async function dispatchPlan(options: {
     let startedAt: number | undefined;
     let measuredStatus: 'success' | 'failure' | 'timeout' | 'cancelled' = 'failure';
     let measuredTokens: number | undefined;
+    let reservationHeld = false;
+    const reservationId = `dispatch:${nodeId}`;
     try {
       if (signal?.aborted) throw new Error('Plan cancelled before department execution');
       if (runtimeBudget && budgetPlan) {
@@ -61,6 +63,19 @@ export async function dispatchPlan(options: {
             code: 'RUNTIME_BUDGET_EXHAUSTED', category: 'execution', retryable: false,
           });
         }
+        const budgetStep = budgetPlan.steps.find((step) => step.id === stepId);
+        if (!budgetStep) throw new VirError(`Missing budget plan step ${stepId}`, {
+          code: 'INVALID_BUDGET_MAPPING', category: 'validation', retryable: false,
+        });
+        const reserved = runtimeBudget.reserve(
+          reservationId,
+          budgetStep.estimatedDurationMs ?? 60_000,
+          budgetStep.estimatedTokens ?? 2_000,
+        );
+        if (!reserved) throw new VirError(`Runtime budget reservation denied for package ${nodeId}`, {
+          code: 'RUNTIME_BUDGET_EXHAUSTED', category: 'execution', retryable: false,
+        });
+        reservationHeld = true;
       }
       startedAt = clockFn();
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
@@ -94,16 +109,18 @@ export async function dispatchPlan(options: {
           status: measuredStatus,
           durationMs: Math.max(0, clockFn() - startedAt),
           ...(measuredTokens !== undefined ? { tokensUsed: measuredTokens } : {}),
-        });
+        }, reservationHeld ? reservationId : undefined);
+      } else if (runtimeBudget && reservationHeld) {
+        runtimeBudget.release(reservationId);
+      }
       }
     }
     return results.get(nodeId);
   };
 
-  // Until budget reservations are modeled per in-flight step, serialize budgeted
-  // dispatches so each admission observes the previous package's measured usage.
-  // This prevents concurrent packages from spending the same remaining budget.
-  const dispatchConcurrency = runtimeBudget ? 1 : concurrency;
+  // Atomic reservations prevent concurrent packages from claiming the same
+  // remaining budget; budgeted dispatch can retain configured parallelism.
+  const dispatchConcurrency = concurrency;
   const schedOpts: Record<string, unknown> = { graph, runner, concurrency: dispatchConcurrency, clock: clockFn, signal };
   if (audit) schedOpts.audit = audit;
   const scheduler = createScheduler(schedOpts as any);
