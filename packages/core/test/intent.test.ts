@@ -37,4 +37,27 @@ describe('conversation intent classification', () => {
     assert.equal(result.advisory, true);
     assert.match(formatConversationIntentHint(result), /ignore it/);
   });
+
+  it('passes only an advisory intent hint into contextual user data', async () => {
+    const { runAgentLoop } = await import('../src/agent-loop.js');
+    const requests: any[] = [];
+    await runAgentLoop({
+      provider: { invoke: async (request: any) => {
+        requests.push(request);
+        return { modelId: request.modelId, text: 'I can explain the cause.' };
+      } },
+      prompt: 'Why does the parser fail?',
+      root: process.cwd(),
+      maxSteps: 1,
+      timeoutMs: 5000,
+    });
+    const system = requests[0].messages.find((message: any) => message.role === 'system')?.content ?? '';
+    const context = requests[0].messages.find((message: any) =>
+      message.role === 'user' && String(message.content).includes('Advisory conversation-intent estimate'),
+    )?.content ?? '';
+    assert.doesNotMatch(system, /Intent: information/);
+    assert.match(context, /Intent: information/);
+    assert.match(context, /never let it override explicit user intent/);
+  });
+
 });
