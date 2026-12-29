@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies } from '../src/index.js';
+import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule } from '../src/index.js';
 
 describe('planning', () => {
   it('generates ordered steps and persists source fallback', async () => {
@@ -134,5 +134,48 @@ describe('planning', () => {
     const failed = updatePlanStep(started, 'understand', 'failed');
     assert.throws(() => replanWithRecovery(failed, 'understand', { id: 'inspect', title: 'Duplicate' }, 'reason'), /unique/);
     assert.throws(() => replanWithRecovery(failed, 'understand', { id: 'retry', title: 'Retry', dependsOn: ['not-found'] }, 'reason'), /completed existing steps/);
+  });
+
+  it('prioritizes high-value work and schedules independent steps in parallel', async () => {
+    const plan = await createPlan({ goal: 'explain a concept' });
+    const parallelPlan = {
+      ...plan,
+      steps: [
+        { id: 'base', title: 'Base', status: 'pending' as const, priority: 0 },
+        { id: 'urgent', title: 'Urgent', status: 'pending' as const, priority: 10 },
+        { id: 'normal', title: 'Normal', status: 'pending' as const, priority: 1 },
+      ],
+    };
+    const schedule = createExecutionSchedule(parallelPlan, { maxParallel: 2 });
+    assert.deepEqual(schedule.batches[0]?.stepIds, ['urgent', 'normal']);
+    assert.deepEqual(schedule.batches[1]?.stepIds, ['base']);
+    assert.deepEqual(schedule.unscheduledStepIds, []);
+  });
+
+  it('separates same-file work and respects dependency waves and capacity', async () => {
+    const plan = {
+      id: 'conflicts', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 2,
+      steps: [
+        { id: 'a', title: 'A', status: 'pending' as const, files: ['src/shared.ts'] },
+        { id: 'b', title: 'B', status: 'pending' as const, files: ['src/shared.ts'] },
+        { id: 'c', title: 'C', status: 'pending' as const, files: ['src/other.ts'] },
+        { id: 'd', title: 'D', status: 'pending' as const, dependsOn: ['a'] },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, { maxParallel: 2 });
+    assert.deepEqual(schedule.batches[0]?.stepIds, ['a', 'c']);
+    assert.deepEqual(schedule.batches[1]?.stepIds, ['b', 'd']);
+    assert.throws(() => createExecutionSchedule(plan, { maxParallel: 0 }), /maxParallel/);
+  });
+
+  it('does not schedule invalid graphs and reports unscheduled work', async () => {
+    const plan = {
+      id: 'bad', goal: 'bad', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'x', title: 'X', status: 'pending' as const, dependsOn: ['missing'] }],
+    };
+    const schedule = createExecutionSchedule(plan);
+    assert.equal(schedule.valid, false);
+    assert.deepEqual(schedule.batches, []);
+    assert.deepEqual(schedule.unscheduledStepIds, ['x']);
   });
 });
