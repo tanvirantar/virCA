@@ -43,3 +43,5 @@ export * from './permissions.js';
 export * from './permission-gate.js';
 
 export * from './reasoning-review.js';
+
+export * from './failure-recovery.js';
