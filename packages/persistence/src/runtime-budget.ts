@@ -85,7 +85,14 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
   if (existing === undefined) {
     record = { id, runId: options.runId, totalBudgetMs: options.totalBudgetMs, totalBudgetTokens: options.totalBudgetTokens,
       consumedMs: 0, consumedTokens: 0, reservations: [], updatedAt: now(), revision: 1 };
-    options.store.put(COLLECTION, id, record);
+    if (!options.store.compareAndSwap(COLLECTION, id, null, record)) {
+      const raced = options.store.get(COLLECTION, id);
+      if (raced === undefined) throw new Error('Persistent runtime budget initialization conflicted without a readable record');
+      record = validateRecord(raced);
+      if (record.runId !== options.runId || record.totalBudgetMs !== options.totalBudgetMs || record.totalBudgetTokens !== options.totalBudgetTokens) {
+        throw new Error('Persistent runtime budget identity or limits do not match');
+      }
+    }
   } else {
     record = validateRecord(existing);
     if (record.runId !== options.runId || record.totalBudgetMs !== options.totalBudgetMs || record.totalBudgetTokens !== options.totalBudgetTokens) {
@@ -104,12 +111,13 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     record = validateRecord(latest);
   }
   function save(): void {
-    const latest = options.store.get(COLLECTION, id);
-    if (latest === undefined || validateRecord(latest).revision !== record.revision) {
-      throw new Error('Persistent runtime budget changed concurrently; reload before updating');
+    const expectedRevision = record.revision;
+    const next = { ...record, updatedAt: now(), revision: expectedRevision + 1 };
+    if (!options.store.compareAndSwap(COLLECTION, id, expectedRevision, next)) {
+      refresh();
+      throw new Error('Persistent runtime budget changed concurrently; reload and retry the operation');
     }
-    record = { ...record, updatedAt: now(), revision: record.revision + 1 };
-    options.store.put(COLLECTION, id, record, { replace: true });
+    record = next;
   }
   function reserved(): { ms: number; tokens: number } {
     return record.reservations.reduce((sum, item) => ({ ms: sum.ms + item.estimatedMs, tokens: sum.tokens + item.estimatedTokens }), { ms: 0, tokens: 0 });
