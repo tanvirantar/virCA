@@ -454,4 +454,46 @@ describe('planning', () => {
     ] }), /maxTokensPerTask/);
   });
 
+
+  it('allocates constrained budgets by priority and downstream impact', () => {
+    const plan = {
+      id: 'dynamic-budget', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'critical', title: 'Critical', status: 'pending' as const, priority: 50, estimatedTokens: 600, estimatedDurationMs: 600 },
+        { id: 'ordinary', title: 'Ordinary', status: 'pending' as const, priority: 0, estimatedTokens: 600, estimatedDurationMs: 600 },
+        { id: 'dependent', title: 'Dependent', status: 'pending' as const, priority: 0, dependsOn: ['ordinary'], estimatedTokens: 600, estimatedDurationMs: 600 },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, { budgetTokens: 900, budgetMs: 900 });
+    const allocations = schedule.budgetAllocations;
+    assert.ok(allocations.critical!.budgetTokens > allocations.ordinary!.budgetTokens);
+    assert.ok(allocations.ordinary!.budgetTokens > 0);
+    assert.equal(Object.values(allocations).reduce((sum, item) => sum + item.budgetTokens, 0), 900);
+    assert.equal(Object.values(allocations).reduce((sum, item) => sum + item.budgetMs, 0), 900);
+  });
+
+  it('caps dynamic allocations at demand when the global budget is sufficient', () => {
+    const plan = {
+      id: 'budget-surplus', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'a', title: 'A', status: 'pending' as const, estimatedTokens: 100, estimatedDurationMs: 50 },
+        { id: 'b', title: 'B', status: 'pending' as const, estimatedTokens: 200, estimatedDurationMs: 80 },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, { budgetTokens: 1000, budgetMs: 1000 });
+    assert.equal(schedule.budgetAllocations.a?.budgetTokens, 100);
+    assert.equal(schedule.budgetAllocations.b?.budgetTokens, 200);
+    assert.equal(schedule.budgetAllocations.a?.budgetMs, 50);
+    assert.equal(schedule.budgetAllocations.b?.budgetMs, 80);
+  });
+
+  it('returns no allocations for an invalid dependency graph', () => {
+    const plan = {
+      id: 'invalid-budget-graph', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const, dependsOn: ['missing'] }],
+    };
+    const schedule = createExecutionSchedule(plan);
+    assert.deepEqual(schedule.budgetAllocations, {});
+  });
+
 });
