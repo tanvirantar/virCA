@@ -19,6 +19,16 @@ describe('persistent runtime budget', () => {
     assert.equal(restarted.reserve('pkg-c', 500, 500), false);
   });
 
+  it('does not mistake another monitor in the same process for a restart', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'same-process', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.equal(first.reserve('live', 200, 200), true);
+    const second = createPersistentRuntimeBudgetMonitor({ store, runId: 'same-process', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.equal(second.listReservations()[0]?.state, 'active');
+    first.record({ workerId: 'w', status: 'success', durationMs: 100, tokensUsed: 120 }, 'live');
+    assert.equal(second.usage().consumedTokens, 120);
+  });
+
   it('conservatively recovers uncertain work using measured usage', () => {
     const store = createMemoryStore();
     const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-b', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
