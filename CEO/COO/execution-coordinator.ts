@@ -38,6 +38,7 @@ export async function dispatchPlan(options: {
 
   const results = new Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>();
   const completedBudgetSteps = new Set<string>();
+  const activeBudgetSteps = new Set<string>();
 
   const runner = async (nodeId: string, ctx: { signal: AbortSignal }) => {
     const pkg = plan.packages.find((p) => p.key === nodeId)!;
@@ -54,7 +55,8 @@ export async function dispatchPlan(options: {
         const stepId = packageBudgetStepByKey!.get(nodeId)!;
         const currentBudgetPlan: CorePlan = {
           ...budgetPlan,
-          steps: budgetPlan.steps.map((step) => completedBudgetSteps.has(step.id) ? { ...step, status: 'done' as const } : step),
+          steps: budgetPlan.steps.map((step) => completedBudgetSteps.has(step.id) ? { ...step, status: 'done' as const }
+            : activeBudgetSteps.has(step.id) ? { ...step, status: 'active' as const } : step),
         };
         const proposal = runtimeBudget.reallocate(currentBudgetPlan);
         const admitted = proposal.schedule.batches.some((batch) => batch.stepIds.includes(stepId));
@@ -76,6 +78,7 @@ export async function dispatchPlan(options: {
           code: 'RUNTIME_BUDGET_EXHAUSTED', category: 'execution', retryable: false,
         });
         reservationHeld = true;
+        activeBudgetSteps.add(stepId);
       }
       startedAt = clockFn();
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
@@ -104,6 +107,8 @@ export async function dispatchPlan(options: {
       throw err;
     } finally {
       if (runtimeBudget && startedAt !== undefined) {
+        const budgetStepId = packageBudgetStepByKey?.get(nodeId);
+        if (budgetStepId) activeBudgetSteps.delete(budgetStepId);
         runtimeBudget.record({
           workerId: pkg.departmentId,
           status: measuredStatus,
@@ -111,6 +116,8 @@ export async function dispatchPlan(options: {
           ...(measuredTokens !== undefined ? { tokensUsed: measuredTokens } : {}),
         }, reservationHeld ? reservationId : undefined);
       } else if (runtimeBudget && reservationHeld) {
+        const budgetStepId = packageBudgetStepByKey?.get(nodeId);
+        if (budgetStepId) activeBudgetSteps.delete(budgetStepId);
         runtimeBudget.release(reservationId);
       }
       }
