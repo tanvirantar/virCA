@@ -9,10 +9,10 @@ export interface ReasoningReview {
   failedToolNames: string[];
 }
 
-const SUCCESS_CLAIM = /\\b(?:completed successfully|successfully completed|all done|everything is done|fully implemented|fixed it|created successfully|tests? (?:all )?passed|build passed|verified successfully)\\b|(?:সব\\s*(?:কাজ|কিছু|টেস্ট|পরীক্ষা).{0,45}(?:শেষ|সম্পন্ন|পাস)|(?:কাজ|সবকিছু).{0,35}সফলভাবে\\s*(?:হয়েছে|সম্পন্ন)|যাচাই.{0,30}(?:সম্পন্ন|পাস))|\\b(?:shob\\s*(?:kaj|kichu|test).{0,45}(?:sesh|complete|pass)|(?:kaj|shobkichu).{0,35}safolbhabe\\s*(?:hoyeche|complete)|verify\\s*(?:hoyeche|complete|passed))\\b/i;
-const TEST_PASS_CLAIM = /\\b(?:tests? (?:all )?passed|test suite passed|all tests are green)\\b|(?:সব\\s*(?:টেস্ট|পরীক্ষা).{0,25}পাস|সব\\s*test.{0,25}pass)|\\b(?:shob\\s*(?:test|tests).{0,25}pass)\\b/i;
-const BUILD_PASS_CLAIM = /\\b(?:build passed|build is successful|built successfully)\\b|(?:বিল্ড.{0,25}(?:পাস|সফল|সম্পন্ন))|\\bbuild.{0,25}(?:pass|successful|complete)\\b/i;
-const VERIFIED_CLAIM = /\\b(?:verified successfully|verification passed|independently verified)\\b|(?:যাচাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস)|ভেরিফাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস))|\\b(?:verify|verification).{0,30}(?:hoyeche|complete|passed)\\b/i;
+const SUCCESS_CLAIM = /\b(?:completed successfully|successfully completed|all done|everything is done|fully implemented|fixed it|created successfully|tests? (?:all )?passed|build passed|verified successfully)\b|(?:সব\s*(?:কাজ|কিছু|টেস্ট|পরীক্ষা).{0,45}(?:শেষ|সম্পন্ন|পাস)|(?:কাজ|সবকিছু).{0,35}সফলভাবে\s*(?:হয়েছে|সম্পন্ন)|যাচাই.{0,30}(?:সম্পন্ন|পাস))|\b(?:shob\s*(?:kaj|kichu|test).{0,45}(?:sesh|complete|pass)|(?:kaj|shobkichu).{0,35}safolbhabe\s*(?:hoyeche|complete)|verify\s*(?:hoyeche|complete|passed))\b/i;
+const TEST_PASS_CLAIM = /\b(?:tests? (?:all )?passed|test suite passed|all tests are green)\b|(?:সব\s*(?:টেস্ট|পরীক্ষা).{0,25}পাস|সব\s*test.{0,25}pass)|\b(?:shob\s*(?:test|tests).{0,25}pass)\b/i;
+const BUILD_PASS_CLAIM = /\b(?:build passed|build is successful|built successfully)\b|(?:বিল্ড.{0,25}(?:পাস|সফল|সম্পন্ন))|\bbuild.{0,25}(?:pass|successful|complete)\b/i;
+const VERIFIED_CLAIM = /\b(?:verified successfully|verification passed|independently verified)\b|(?:যাচাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস)|ভেরিফাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস))|\b(?:verify|verification).{0,30}(?:hoyeche|complete|passed)\b/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -36,7 +36,7 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   }
   const issues: string[] = [];
   if (!draft) issues.push('The final response is empty.');
-  const claimsSuccess = /\b(?:completed successfully|successfully completed|all done|everything is done|fully implemented|fixed it|created successfully|tests? (?:all )?passed|build passed|verified successfully)\b/i.test(draft);
+  const claimsSuccess = SUCCESS_CLAIM.test(draft);
   if (failedToolNames.length && claimsSuccess) {
     issues.push('The draft claims success even though one or more tool operations reported failure, denial, or cancellation.');
   }
@@ -80,9 +80,9 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
     return value.length > 0 && !lowerDraft.includes(value);
   });
   if (missingConstraints.length) issues.push('The response does not explicitly address all supplied constraints: ' + missingConstraints.join('; ') + '.');
-  const claimsTestsPassed = /\b(?:tests? (?:all )?passed|test suite passed|all tests are green)\b/i.test(draft);
-  const claimsBuildPassed = /\b(?:build passed|build is successful|built successfully)\b/i.test(draft);
-  const claimsVerified = /\b(?:verified successfully|verification passed|independently verified)\b/i.test(draft);
+  const claimsTestsPassed = TEST_PASS_CLAIM.test(draft);
+  const claimsBuildPassed = BUILD_PASS_CLAIM.test(draft);
+  const claimsVerified = VERIFIED_CLAIM.test(draft);
   const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:test|tests|vitest|jest|pytest|check)(?:$|[_-])/i);
   const buildEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:build|compile|typecheck)(?:$|[_-])/i);
   const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build)/i);
@@ -93,7 +93,7 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   if (!responseClarity && draft) issues.push('The response contains an unusually repeated character sequence and may be malformed.');
   const uniqueIssues = [...new Set(issues)];
   const dimensions = {
-    evidenceConsistency: base.failedToolNames.length === 0 || !/\b(?:completed successfully|successfully completed|all done|fully implemented|fixed it|created successfully)\b/i.test(draft),
+    evidenceConsistency: base.failedToolNames.length === 0 || !SUCCESS_CLAIM.test(draft),
     completionClaims: !(claimsTestsPassed && !testsEvidence) && !(claimsBuildPassed && !buildEvidence) && !(claimsVerified && !verificationEvidence),
     constraintCoverage: missingConstraints.length === 0,
     responseClarity,
