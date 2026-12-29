@@ -1,5 +1,6 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
+import { reviewReasoningDraft } from './reasoning-review.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -461,6 +462,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const seenFailures = new Map<string, number>();
   let retried = false;
   let pushbackCount = 0;
+  let reasoningReviewRetried = false;
 
   while (steps < maxSteps) {
     persistNewMessages();
@@ -539,7 +541,18 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         transcript.push({ role: 'system', content: nudge });
         continue;
       }
-      finalTextHolder.text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<tool[\s\S]*?<\/tool>/g, '').trim();
+      const candidateFinalText = text.replace(/<tool_call>[\\s\\S]*?<\\/tool_call>/g, '').replace(/<tool[\\s\\S]*?<\\/tool>/g, '').trim();
+      const reasoningReview = reviewReasoningDraft({
+        draft: candidateFinalText,
+        toolResults: toolCalls.map((call: any) => ({ name: call.name, result: call.result })),
+      });
+      if (!reasoningReview.acceptable && !reasoningReviewRetried && !signal.aborted) {
+        reasoningReviewRetried = true;
+        messages.push({ role: 'system', content: 'Self-review found a consistency issue: ' + reasoningReview.issues.join(' ') + ' Reconcile the response with actual tool outcomes. Do not claim success for failed, denied, or cancelled operations. State what remains incomplete, then provide a corrected final response without repeating side effects.' });
+        transcript.push({ role: 'system', content: 'Self-review requested a correction because the draft conflicts with observed tool outcomes.' });
+        continue;
+      }
+      finalTextHolder.text = candidateFinalText;
       if (finalTextHolder.text) messages.push({ role: 'assistant', content: finalTextHolder.text });
       reason = 'completed';
       break;
