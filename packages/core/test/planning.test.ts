@@ -408,4 +408,50 @@ describe('planning', () => {
     assert.equal(schedule.effectiveParallelCapacity, 2);
   });
 
+
+  it('selects workers using cost and latency after reliability, and respects token capability', () => {
+    const plan = {
+      id: 'cost-aware', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'large', title: 'Large task', status: 'pending' as const, estimatedDurationMs: 1000, estimatedTokens: 4000 }],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      workers: [
+        { workerId: 'cheap-slow', capacity: 1, inFlight: 0, costPer1kTokens: 0.1, latencyMs: 900, maxTokensPerTask: 5000 },
+        { workerId: 'fast-expensive', capacity: 1, inFlight: 0, costPer1kTokens: 0.8, latencyMs: 100, maxTokensPerTask: 5000 },
+        { workerId: 'too-small', capacity: 1, inFlight: 0, costPer1kTokens: 0.01, latencyMs: 10, maxTokensPerTask: 1000 },
+      ],
+    });
+    assert.equal(schedule.batches[0]?.workerAssignments.large, 'cheap-slow');
+    assert.equal(schedule.unscheduledStepIds.length, 0);
+  });
+
+  it('leaves tasks unscheduled when no worker can meet their token requirement', () => {
+    const plan = {
+      id: 'token-capability', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'huge', title: 'Huge task', status: 'pending' as const, estimatedTokens: 9000 }],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      workers: [{ workerId: 'small-context', capacity: 2, inFlight: 0, maxTokensPerTask: 4000 }],
+    });
+    assert.deepEqual(schedule.batches, []);
+    assert.deepEqual(schedule.unscheduledStepIds, ['huge']);
+    assert.match(schedule.budgetBlockedReasons.huge?.[0] ?? '', /token requirement/);
+  });
+
+  it('rejects invalid worker cost, latency and token capability metadata', () => {
+    const plan = {
+      id: 'worker-cost-validation', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    assert.throws(() => createExecutionSchedule(plan, { workers: [
+      { workerId: 'bad-cost', capacity: 1, inFlight: 0, costPer1kTokens: -1 },
+    ] }), /costPer1kTokens/);
+    assert.throws(() => createExecutionSchedule(plan, { workers: [
+      { workerId: 'bad-latency', capacity: 1, inFlight: 0, latencyMs: Number.NaN },
+    ] }), /latencyMs/);
+    assert.throws(() => createExecutionSchedule(plan, { workers: [
+      { workerId: 'bad-context', capacity: 1, inFlight: 0, maxTokensPerTask: -10 },
+    ] }), /maxTokensPerTask/);
+  });
+
 });
