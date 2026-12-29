@@ -62,6 +62,15 @@ describe('reasoning quality controller', () => {
     const report = reviewReasoningQuality({ draft: 'All tests passed.', toolResults: [{ name: 'run_tests', result: { ok: true } }] });
     assert.equal(report.acceptable, true);
   });
+  it('recognizes common test runner tool names as successful test evidence', () => {
+    for (const name of ['run_tests', 'npm_test', 'pnpm-test', 'vitest', 'jest', 'pytest']) {
+      const report = reviewReasoningQuality({
+        draft: 'All tests passed.',
+        toolResults: [{ name, result: { ok: true } }],
+      });
+      assert.equal(report.acceptable, true, name);
+    }
+  });
   it('reports explicitly supplied constraints that the answer omits', () => {
     const report = reviewReasoningQuality({ draft: 'Implemented the parser.', requiredConstraints: ['preserve backward compatibility'] });
     assert.equal(report.dimensions.constraintCoverage, false);
