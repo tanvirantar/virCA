@@ -63,10 +63,12 @@ function validateWorker(value: unknown): PersistentWorkerPerformance {
   const item = record(value, 'worker performance');
   if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.workerId !== 'string' ||
       !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
-      !Number.isInteger(item.successes) || !Number.isInteger(item.failures) ||
+      !Number.isInteger(item.successes) || (item.successes as number) < 0 ||
+      !Number.isInteger(item.failures) || (item.failures as number) < 0 ||
       (item.successes as number) + (item.failures as number) !== item.samples ||
       !finite(item.averageDurationMs) || !finite(item.averageTokens) ||
-      typeof item.reliability !== 'number' || item.reliability < 0 || item.reliability > 1 ||
+      typeof item.reliability !== 'number' || !Number.isFinite(item.reliability) || item.reliability < 0 || item.reliability > 1 ||
+      Math.abs(item.reliability - (item.successes as number) / (item.samples as number)) > 1e-9 ||
       !finite(item.updatedAt) || !Number.isInteger(item.revision) || (item.revision as number) < 1) throw new Error('Invalid worker performance fields');
   return structuredClone(item) as unknown as PersistentWorkerPerformance;
 }
@@ -85,12 +87,13 @@ function updateRecord<T extends { id: string; revision: number }>(
   collection: string,
   id: string,
   build: (current: T | undefined) => T,
+  validate: (value: unknown) => T,
 ): T {
   // CAS retries prevent independent scheduler instances from silently losing
   // feedback when they update the same worker or step estimate concurrently.
   for (let attempt = 0; attempt < 8; attempt++) {
     const raw = store.get(collection, id);
-    const current = raw === undefined ? undefined : raw as T;
+    const current = raw === undefined ? undefined : validate(raw);
     if (current !== undefined && (!Number.isInteger(current.revision) || current.revision < 1)) {
       throw new Error('Legacy scheduler record requires explicit migration before concurrent updates');
     }
@@ -119,6 +122,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       const alpha = input.alpha ?? 0.3;
       if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) throw new RangeError('alpha must be greater than 0 and at most 1');
       const timestamp = now();
+      if (!finite(timestamp)) throw new Error('scheduler intelligence clock must return a non-negative finite timestamp');
       const estimateId = 'estimate_' + key(projectId, planId, stepId);
       const blend = (prior: number | undefined, actual: number) => Math.max(0, Math.round(prior === undefined ? actual : prior * (1 - alpha) + actual * alpha));
       const estimate = updateRecord<PersistentStepEstimate>(options.store, ESTIMATES, estimateId, (oldEstimate) => ({
@@ -126,7 +130,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
         estimatedDurationMs: blend(oldEstimate?.estimatedDurationMs, input.actualDurationMs),
         estimatedTokens: blend(oldEstimate?.estimatedTokens, input.actualTokens),
         updatedAt: timestamp, revision: oldEstimate?.revision ?? 0,
-      }));
+      }), validateEstimate);
       let worker: PersistentWorkerPerformance | undefined;
       if (workerId) {
         const workerKey = 'worker_' + key(projectId, workerId);
@@ -140,7 +144,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
             averageTokens: blend(previous?.averageTokens, input.actualTokens),
             reliability: successes / samples, updatedAt: timestamp, revision: previous?.revision ?? 0,
           };
-        });
+        }, validateWorker);
       }
       return { ...(worker ? { worker: structuredClone(worker) } : {}), estimate: structuredClone(estimate) };
     },
