@@ -46,24 +46,26 @@ function validMetric(metric: RuntimeWorkerMetric): void {
 function validateRecord(value: unknown): BudgetRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid persisted runtime budget');
   const item = value as Record<string, unknown>;
-  if (typeof item.id !== 'string' || typeof item.runId !== 'string' ||
+  if (typeof item.id !== 'string' || typeof item.runId !== 'string' || !item.runId.trim() || item.runId.length > 500 || item.id !== key(item.runId) ||
       !Number.isFinite(item.totalBudgetMs) || (item.totalBudgetMs as number) < 0 ||
       !Number.isFinite(item.totalBudgetTokens) || (item.totalBudgetTokens as number) < 0 ||
       !Number.isFinite(item.consumedMs) || (item.consumedMs as number) < 0 ||
       !Number.isFinite(item.consumedTokens) || (item.consumedTokens as number) < 0 ||
-      !Array.isArray(item.reservations) || !Number.isFinite(item.updatedAt) ||
+      !Array.isArray(item.reservations) || !Number.isFinite(item.updatedAt) || (item.updatedAt as number) < 0 ||
       !Number.isInteger(item.revision) || (item.revision as number) < 1) {
     throw new Error('Invalid persisted runtime budget fields');
   }
+  const reservationIds = new Set<string>();
   for (const reservation of item.reservations) {
     if (!reservation || typeof reservation.id !== 'string' || !reservation.id.trim() ||
         !Number.isFinite(reservation.estimatedMs) || reservation.estimatedMs < 0 ||
         !Number.isFinite(reservation.estimatedTokens) || reservation.estimatedTokens < 0 ||
-        !['active', 'uncertain'].includes(reservation.state) ||
+        !['active', 'uncertain'].includes(reservation.state) || reservationIds.has(reservation.id) ||
         (reservation.taskId !== undefined && (typeof reservation.taskId !== 'string' || !reservation.taskId.trim())) ||
         (reservation.packageKey !== undefined && (typeof reservation.packageKey !== 'string' || !reservation.packageKey.trim())) ||
         (reservation.departmentId !== undefined && (typeof reservation.departmentId !== 'string' || !reservation.departmentId.trim())) ||
         (reservation.ownerId !== undefined && (typeof reservation.ownerId !== 'string' || !reservation.ownerId.trim()))) throw new Error('Invalid persisted budget reservation');
+    reservationIds.add(reservation.id);
   }
   return structuredClone(item) as unknown as BudgetRecord;
 }
@@ -78,13 +80,16 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       !Number.isFinite(options.totalBudgetTokens) || options.totalBudgetTokens < 0) {
     throw new RangeError('persistent runtime budget requires a store, run ID and valid budgets');
   }
+  if (options.runId.length > 500) throw new RangeError('runId must not exceed 500 characters');
   const now = options.now ?? Date.now;
+  const timestamp = now();
+  if (!Number.isFinite(timestamp) || timestamp < 0) throw new RangeError('persistent runtime budget clock must return a non-negative finite timestamp');
   const id = key(options.runId);
   const existing = options.store.get(COLLECTION, id);
   let record: BudgetRecord;
   if (existing === undefined) {
     record = { id, runId: options.runId, totalBudgetMs: options.totalBudgetMs, totalBudgetTokens: options.totalBudgetTokens,
-      consumedMs: 0, consumedTokens: 0, reservations: [], updatedAt: now(), revision: 1 };
+      consumedMs: 0, consumedTokens: 0, reservations: [], updatedAt: timestamp, revision: 1 };
     if (!options.store.compareAndSwap(COLLECTION, id, null, record)) {
       const raced = options.store.get(COLLECTION, id);
       if (raced === undefined) throw new Error('Persistent runtime budget initialization conflicted without a readable record');
@@ -112,7 +117,9 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
   }
   function save(): void {
     const expectedRevision = record.revision;
-    const next = { ...record, updatedAt: now(), revision: expectedRevision + 1 };
+    const timestamp = now();
+    if (!Number.isFinite(timestamp) || timestamp < 0) throw new RangeError('persistent runtime budget clock must return a non-negative finite timestamp');
+    const next = { ...record, updatedAt: timestamp, revision: expectedRevision + 1 };
     if (!options.store.compareAndSwap(COLLECTION, id, expectedRevision, next)) {
       refresh();
       throw new Error('Persistent runtime budget changed concurrently; reload and retry the operation');
