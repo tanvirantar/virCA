@@ -48,3 +48,28 @@ describe('reasoning strategy selection', () => {
     assert.ok(formatted.includes('Reassess the approach'));
   });
 });
+
+describe('adaptive reasoning strategy', () => {
+  it('switches to debugging after a tool failure', () => {
+    const current = selectReasoningStrategy({ prompt: 'Implement a small feature', hasTools: true });
+    const next = adaptReasoningStrategy({ current, latestToolOutcome: { toolName: 'write_file', result: { ok: false, error: 'permission denied' } } });
+    assert.equal(next.strategy, 'debug_hypotheses');
+    assert.match(next.rationale, /tool outcome failed/i);
+  });
+  it('re-evaluates the strategy when the user redirects the task', () => {
+    const current = selectReasoningStrategy({ prompt: 'Explain the architecture' });
+    const next = adaptReasoningStrategy({ current, latestUserMessage: 'Instead, compare the two architecture options and their trade-offs' });
+    assert.equal(next.strategy, 'compare_options');
+  });
+  it('does not switch on irrelevant successful tool output', () => {
+    const current = selectReasoningStrategy({ prompt: 'Implement the feature, update all modules', hasTools: true });
+    const next = adaptReasoningStrategy({ current, latestToolOutcome: { toolName: 'read_file', result: { ok: true } } });
+    assert.equal(next, current);
+  });
+  it('retains verification mode when new evidence arrives', () => {
+    const current = selectReasoningStrategy({ prompt: 'Find the latest release and verify the date' });
+    const next = adaptReasoningStrategy({ current, newEvidence: true });
+    assert.equal(next.strategy, 'retrieve_and_verify');
+    assert.ok(next.confidence >= current.confidence);
+  });
+});
