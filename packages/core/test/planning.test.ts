@@ -14,7 +14,9 @@ describe('planning', () => {
   it('updates step status and exposes progress only when dependencies are complete', async () => {
     const plan = await createPlan({ goal: 'add feature' });
     assert.throws(() => updatePlanStep(plan, 'inspect', 'done'), /dependencies/);
-    const understood = updatePlanStep(plan, 'understand', 'done');
+    const started = updatePlanStep(plan, 'understand', 'active');
+    assert.deepEqual(getReadyPlanSteps(started).map((step) => step.id), []);
+    const understood = updatePlanStep(started, 'understand', 'done');
     assert.deepEqual(getReadyPlanSteps(understood).map((step) => step.id), ['inspect']);
     const inspected = updatePlanStep(understood, 'inspect', 'done');
     assert.equal(getPlanProgress(inspected).done, 2);
@@ -53,13 +55,31 @@ describe('planning', () => {
     await assert.rejects(() => createPlan({ goal: 'x', maxReplans: -1 }), /maxReplans/);
   });
 
-  it('re-plans on failure with a cap', async () => {
+  it('re-plans on failure with a cap and explicitly rejects exceeding it', async () => {
     let plan = await createPlan({ goal: 'x', maxReplans: 1 });
-    const failed = { ...plan, steps: plan.steps.map((step) => ({ ...step, status: 'failed' as const })) };
-    const r1 = replan(failed, 'step failed');
-    assert.equal(r1.replanCount, 1);
-    assert.equal(r1.steps.at(-1)?.id, 'replan-1');
-    const r2 = replan(r1, 'again');
-    assert.equal(r2.replanCount, 1);
+    plan = updatePlanStep(plan, 'understand', 'active');
+    plan = updatePlanStep(plan, 'understand', 'failed');
+    const next = replan(plan, 'step failed');
+    assert.equal(next.replanCount, 1);
+    assert.equal(next.steps.at(-1)?.id, 'replan-1');
+    assert.equal(next.steps[0]?.status, 'pending');
+    assert.throws(() => replan(next, 'again'), /maximum replan/);
+  });
+
+  it('reports blocked steps separately from ready steps', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    const progress = getPlanProgress(plan);
+    assert.deepEqual(progress.readyStepIds, ['understand']);
+    assert.ok(progress.blockedStepIds.includes('inspect'));
+    assert.equal(progress.canComplete, false);
+  });
+
+  it('does not allow an active step to bypass dependencies or silently reset', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    assert.throws(() => updatePlanStep(plan, 'inspect', 'active'), /dependencies/);
+    const active = updatePlanStep(plan, 'understand', 'active');
+    assert.throws(() => updatePlanStep(active, 'understand', 'pending'), /cannot return to pending/);
+    const failed = updatePlanStep(active, 'understand', 'failed');
+    assert.throws(() => updatePlanStep(failed, 'understand', 'active'), /explicit replan/);
   });
 });
