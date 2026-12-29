@@ -437,6 +437,25 @@ describe('conversation quality routing', () => {
     assert.equal(captured[0].scopeId, 'virca-repo');
   });
 
+  it('uses session identity to isolate session memories when no project scope is supplied', async () => {
+    const captured: any[] = [];
+    let recallOptions: any;
+    const provider = { invoke: async (request: any) => ({ modelId: request.modelId, text: 'Continuing.' }) };
+    const memoryStore = {
+      recall: (_query: string, options?: any) => { recallOptions = options; return []; },
+      remember: (input: any) => { captured.push(input); return { memory: {}, created: true }; },
+    };
+    await runAgentLoop({
+      provider, root: fs.mkdtempSync(path.join(os.tmpdir(), 'virca-session-memory-')),
+      prompt: 'Remember this session uses the Cedar parser design for recovery.',
+      sessionId: 'session-cedar-01', memoryStore, maxSteps: 1,
+    });
+    assert.equal(captured[0].scope, 'session');
+    assert.equal(captured[0].scopeId, 'session-cedar-01');
+    assert.equal(recallOptions.scope, 'session');
+    assert.equal(recallOptions.scopeId, 'session-cedar-01');
+  });
+
   it('retrieves memories using recent conversation context and bounds untrusted memory payloads', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-memory-context-'));
     let recallQuery = '';
