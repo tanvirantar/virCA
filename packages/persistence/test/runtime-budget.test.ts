@@ -33,6 +33,22 @@ describe('persistent runtime budget', () => {
     assert.equal(restarted.reserve('next', 700, 700), true);
   });
 
+  it('persists department task linkage for COO restart recovery', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'recoverable-run', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.equal(first.reserve('dispatch:pkg-1', 400, 500), true);
+    first.attachTask('dispatch:pkg-1', { taskId: 'task-77', packageKey: 'pkg-1', departmentId: 'dept_engineering' });
+    const restarted = createPersistentRuntimeBudgetMonitor({ store, runId: 'recoverable-run', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    const reservation = restarted.listReservations()[0];
+    assert.equal(reservation?.state, 'uncertain');
+    assert.equal(reservation?.taskId, 'task-77');
+    assert.equal(reservation?.packageKey, 'pkg-1');
+    assert.equal(reservation?.departmentId, 'dept_engineering');
+    restarted.recoverUncertain('dispatch:pkg-1', 450, 550);
+    assert.equal(restarted.listReservations().length, 0);
+    assert.equal(restarted.usage().consumedMs, 450);
+  });
+
   it('isolates run IDs and rejects mismatched limits or invalid persisted data', () => {
     const store = createMemoryStore();
     const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-c', totalBudgetMs: 100, totalBudgetTokens: 200 });
