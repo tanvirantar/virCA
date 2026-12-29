@@ -139,12 +139,25 @@ export interface AdaptiveReasoningInput {
   newEvidence?: boolean;
 }
 
+function isFailedOutcome(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const outcome = value as Record<string, unknown>;
+  const status = typeof outcome.status === 'string' ? outcome.status.trim().toLowerCase() : '';
+  return Boolean(
+    outcome.error ||
+    outcome.ok === false ||
+    outcome.success === false ||
+    outcome.denied === true ||
+    outcome.cancelled === true ||
+    outcome.failed === true ||
+    ['error', 'failed', 'failure', 'cancelled', 'canceled', 'denied', 'timeout', 'timed_out'].includes(status)
+  );
+}
+
 export function adaptReasoningStrategy(input: AdaptiveReasoningInput): ReasoningStrategySelection {
   const current = input.current;
   const latestUserMessage = String(input.latestUserMessage ?? '').trim();
-  const outcome = input.latestToolOutcome?.result as any;
-  const failed = !!outcome && typeof outcome === 'object' &&
-    (outcome.error != null || outcome.ok === false || outcome.denied === true || outcome.cancelled === true || outcome.failed === true);
+  const failed = isFailedOutcome(input.latestToolOutcome?.result);
   const correction = /\b(actually|instead|correction|change of plan|not that|I meant|rather)\b|(?:না\s*[,،:-].{0,180}(?:বলতে চেয়েছি|বলেছি|বলতে চেয়েছিলাম|জানতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে).{0,120}(?:বলতে চেয়েছি|বলেছি|জানতে চেয়েছি|ভুল হয়েছে)|সংশোধন|ভুল হয়েছে)|\b(?:na[, :-].{0,180}(?:bolte cheyechi|bolechi|amar mane|meant)|ashole.{0,120}(?:bolte cheyechi|bolechi|jante cheyechi|vul hoyeche)|amar mane.{0,120}(?:bolte cheyechi|bolechi|jante cheyechi)|na[, :-].{0,180}(?:jante cheyechi|sudhu.{0,80}meaning))\b/i.test(latestUserMessage);
   let next = current;
   let reason = '';
