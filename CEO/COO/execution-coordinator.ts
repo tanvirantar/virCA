@@ -48,6 +48,8 @@ export async function dispatchPlan(options: {
     let measuredStatus: 'success' | 'failure' | 'timeout' | 'cancelled' = 'failure';
     let measuredTokens: number | undefined;
     let reservationHeld = false;
+    let retainReservation = false;
+    let releaseWithoutCharge = false;
     const reservationId = `dispatch:${nodeId}`;
     try {
       if (signal?.aborted) throw new Error('Plan cancelled before department execution');
@@ -87,6 +89,8 @@ export async function dispatchPlan(options: {
         }
       });
       const status = res.status;
+      retainReservation = status === 'awaiting_approval' || status === 'recovery_required';
+      releaseWithoutCharge = status === 'denied';
       measuredTokens = res.metrics?.tokensUsed;
       measuredStatus = status === 'completed' || status === 'completed_with_warnings' ? 'success'
         : status === 'cancelled' ? 'cancelled' : 'failure';
@@ -110,9 +114,13 @@ export async function dispatchPlan(options: {
       if (!results.has(nodeId)) results.set(nodeId, { status: measuredStatus === 'cancelled' ? 'cancelled' : 'failed', report: null });
       throw err;
     } finally {
-      if (runtimeBudget && startedAt !== undefined) {
-        const budgetStepId = packageBudgetStepByKey?.get(nodeId);
-        if (budgetStepId) activeBudgetSteps.delete(budgetStepId);
+      const budgetStepId = packageBudgetStepByKey?.get(nodeId);
+      if (budgetStepId) activeBudgetSteps.delete(budgetStepId);
+      if (runtimeBudget && reservationHeld && retainReservation) {
+        // Keep approval/interruption reservations attached to their durable task.
+      } else if (runtimeBudget && reservationHeld && releaseWithoutCharge) {
+        runtimeBudget.release(reservationId);
+      } else if (runtimeBudget && startedAt !== undefined) {
         runtimeBudget.record({
           workerId: pkg.departmentId,
           status: measuredStatus,
@@ -120,10 +128,7 @@ export async function dispatchPlan(options: {
           ...(measuredTokens !== undefined ? { tokensUsed: measuredTokens } : {}),
         }, reservationHeld ? reservationId : undefined);
       } else if (runtimeBudget && reservationHeld) {
-        const budgetStepId = packageBudgetStepByKey?.get(nodeId);
-        if (budgetStepId) activeBudgetSteps.delete(budgetStepId);
         runtimeBudget.release(reservationId);
-      }
       }
     }
     return results.get(nodeId);
