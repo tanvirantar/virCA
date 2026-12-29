@@ -8,3 +8,5 @@ export * from './tasks.js';
 export * from './recovery-memory.js';
 
 export * from './scheduler-intelligence.js';
+
+export * from './runtime-budget.js';
