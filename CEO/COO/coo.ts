@@ -182,9 +182,9 @@ export function createCOO(options: {
           code: 'TASK_STORE_REQUIRED', category: 'validation', retryable: false,
         });
       }
-      // Run the task-store crash transition before reconciling budget reservations.
-      // This turns persisted running tasks into blocked/interrupted tasks; no task is retried here.
-      if (typeof options.tasks.recoverOnStartup === 'function') options.tasks.recoverOnStartup();
+      // Startup recovery belongs to the process bootstrap, before new dispatch begins.
+      // Never invoke it here: recoverInterrupted may run while unrelated tasks are live,
+      // and converting every running task to blocked would interrupt healthy work.
       const recovered: Array<{ reservationId: string; taskId?: string; status: string }> = [];
       for (const reservation of monitor.listReservations()) {
         if (reservation.state !== 'uncertain') continue;
@@ -197,6 +197,10 @@ export function createCOO(options: {
         const task = options.tasks.get(reservation.taskId);
         if (!runtime || !task) {
           recovered.push({ reservationId: reservation.id, taskId: reservation.taskId, status: 'task_or_department_missing' });
+          continue;
+        }
+        if (task.state === 'running') {
+          recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'startup_recovery_required' });
           continue;
         }
         if (task.state === 'completed') {
