@@ -63,7 +63,7 @@ export function createMemoryStore(): RecordStore {
       const i = nonBlank(id, 'id');
       const m = collectionMap(c);
       const current = m.get(i) as { revision?: unknown } | undefined;
-      if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
+      if (expectedRevision === null ? current !== undefined : !current || (expectedRevision === 0 ? current.revision !== undefined : current.revision !== expectedRevision)) return false;
       const next = clone(value) as { revision?: unknown };
       if (!Number.isInteger(next.revision) || (next.revision as number) !== (expectedRevision ?? 0) + 1) {
         fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
