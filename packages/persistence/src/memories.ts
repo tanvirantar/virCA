@@ -47,7 +47,7 @@ export interface MemoryStore {
   get(id: string): MemoryRecord | undefined;
   update(id: string, patch: Partial<Pick<MemoryRecord, 'content' | 'kind' | 'scope' | 'scopeId' | 'importance' | 'confidence' | 'tags' | 'expiresAt' | 'source'>>): MemoryRecord;
   forget(id: string): boolean;
-  recall(query: string, options?: { scope?: MemoryScope; scopeId?: string; limit?: number; minImportance?: number; recencyHalfLifeMs?: number }): readonly MemoryRecord[];
+  recall(query: string, options?: { scope?: MemoryScope; scopeId?: string; projectScopeId?: string; sessionScopeId?: string; includeScopes?: MemoryScope[]; limit?: number; minImportance?: number; recencyHalfLifeMs?: number }): readonly MemoryRecord[];
   list(options?: { scopeId?: string; scope?: MemoryScope; limit?: number; includeExpired?: boolean; includeForgotten?: boolean }): readonly MemoryRecord[];
 }
 
@@ -339,6 +339,12 @@ export function createPersistentMemoryStore(options: {
       if (!Number.isFinite(recencyHalfLifeMs) || recencyHalfLifeMs <= 0) bad('INVALID_RECENCY_HALF_LIFE', 'recencyHalfLifeMs must be a positive finite number');
       if (recallOptions.scope !== undefined && !SCOPES.includes(recallOptions.scope)) bad('INVALID_MEMORY_SCOPE', 'Invalid memory scope');
       if (recallOptions.scopeId !== undefined && (typeof recallOptions.scopeId !== 'string' || !recallOptions.scopeId.trim())) bad('INVALID_MEMORY_SCOPE', 'scopeId must be a non-blank string');
+      for (const [name, value] of [['projectScopeId', recallOptions.projectScopeId], ['sessionScopeId', recallOptions.sessionScopeId]] as const) {
+        if (value !== undefined && (typeof value !== 'string' || !value.trim())) bad('INVALID_MEMORY_SCOPE', name + ' must be a non-blank string');
+      }
+      if (recallOptions.includeScopes !== undefined && (!Array.isArray(recallOptions.includeScopes) || recallOptions.includeScopes.some((scope) => !SCOPES.includes(scope)))) {
+        bad('INVALID_MEMORY_SCOPE', 'includeScopes must contain only valid memory scopes');
+      }
       if (recallOptions.minImportance !== undefined &&
           (typeof recallOptions.minImportance !== 'number' || !Number.isFinite(recallOptions.minImportance) ||
            recallOptions.minImportance < 0 || recallOptions.minImportance > 1)) {
@@ -365,8 +371,14 @@ export function createPersistentMemoryStore(options: {
         .filter((memory) => memory.forgottenAt === undefined)
         .filter((memory) => !memory.supersededBy && !supersededIds.has(memory.id))
         .filter((memory) => {
-          if (recallOptions.scope !== undefined && memory.scope !== 'global' && memory.scope !== recallOptions.scope) return false;
           if (memory.scope === 'global') return true;
+          if (recallOptions.includeScopes !== undefined) {
+            if (!recallOptions.includeScopes.includes(memory.scope)) return false;
+            if (memory.scope === 'project') return recallOptions.projectScopeId !== undefined && memory.scopeId === recallOptions.projectScopeId;
+            if (memory.scope === 'session') return recallOptions.sessionScopeId !== undefined && memory.scopeId === recallOptions.sessionScopeId;
+            return false;
+          }
+          if (recallOptions.scope !== undefined && memory.scope !== recallOptions.scope) return false;
           return recallOptions.scopeId !== undefined && memory.scopeId === recallOptions.scopeId;
         })
         .filter((memory) => memory.importance >= (recallOptions.minImportance ?? 0))
