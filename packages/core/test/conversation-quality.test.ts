@@ -433,4 +433,13 @@ describe('conversation quality routing', () => {
     assert.match(summary, /atomic writes/);
   });
 
+  it('includes dependency-aware multi-step reasoning and evidence-based completion guidance', () => {
+    const prompt = buildAgentPrompt({ root: process.cwd() });
+    assert.match(prompt, /compact internal checklist/);
+    assert.match(prompt, /do not start a dependent step until its prerequisites are complete/);
+    assert.match(prompt, /planned, attempted, completed, failed, and verified/);
+    assert.match(prompt, /Do not stop after the first deliverable/);
+    assert.match(prompt, /full checklist/);
+  });
+
 });
