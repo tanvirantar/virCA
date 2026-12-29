@@ -155,7 +155,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
             estimatedTokens: estimate.estimatedTokens,
           } : { ...step };
         }),
-      };
+      } as T;
     },
     pruneExpired() {
       const cutoff = now() - MAX_AGE_MS;
