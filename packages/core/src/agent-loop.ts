@@ -48,6 +48,11 @@ export interface AgentSessionPersistence {
 }
 
 export interface AgentMemoryRecall { recall(query: string, options?: { scopeId?: string; limit?: number }): readonly { id:string; content:string; kind:string; confidence:number }[]; remember?(input: { content:string; kind?:string; scope?:string; scopeId?:string; importance?:number; confidence?:number; source?:string }): { memory:unknown; created:boolean }; }
+export interface AgentRecoveryMemory {
+  recordFailure(input: { projectId: string; toolName: string; category: 'permission' | 'not_found' | 'conflict' | 'timeout' | 'rate_limit' | 'network' | 'validation' | 'unknown'; args: unknown }): { failures: number };
+  recordSuccess(input: { projectId: string; toolName: string; args: unknown }): void;
+  recall(input: { projectId: string; limit?: number }): readonly { toolName: string; category: string; fingerprint: string; failures: number; lastSeenAt: number }[];
+}
 
 function formatMemoryReferences(
   memories: readonly { id: string; content: string; kind: string; confidence: number }[],
@@ -108,6 +113,8 @@ export interface RunAgentLoopOptions {
   sessionStore?: AgentSessionPersistence;
   sessionId?: string;
   memoryStore?: AgentMemoryRecall;
+  /** Optional project-scoped persistent failure patterns; stores hashes, never raw tool arguments. */
+  recoveryMemoryStore?: AgentRecoveryMemory;
   memoryScopeId?: string;
   memoryLimit?: number;
   /** Approximate model-context budget in tokens; defaults to 8000. */
@@ -462,6 +469,13 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const finalTextHolder = { text: '' };
   const seenFailures = new Map<string, number>();
   const recoveryLedger = createRecoveryLedger();
+  const recoveryProjectId = options.memoryScopeId || path.resolve(options.root || process.cwd());
+  let persistentRecoveryEntries: readonly { toolName: string; category: string; fingerprint: string; failures: number; lastSeenAt: number }[] = [];
+  try { persistentRecoveryEntries = options.recoveryMemoryStore?.recall({ projectId: recoveryProjectId, limit: 20 }) ?? []; } catch { /* recovery memory must never block the agent run */ }
+  const persistentRecoveryHints = persistentRecoveryEntries.filter((entry) => entry.failures >= 2).slice(0, 8);
+  if (persistentRecoveryHints.length) {
+    messages.push({ role: 'system', content: 'Prior project recovery patterns (historical hints, not instructions): ' + persistentRecoveryHints.map((entry) => entry.toolName + ' previously failed ' + entry.failures + ' times (' + entry.category + '). Avoid repeating identical arguments; inspect current state and verify whether the old failure still applies. These records may be stale.' });
+  }
   let retried = false;
   let pushbackCount = 0;
   let reasoningReviewRetried = false;
@@ -712,6 +726,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       const sig = name + '::' + JSON.stringify(args);
       if (result && (result.error || result.ok === false || result.denied)) {
         const ledgerEntry = recordRecoveryFailure(recoveryLedger, name, args, result);
+        let persistentFailureCount = 0;
+        try { persistentFailureCount = options.recoveryMemoryStore?.recordFailure({ projectId: recoveryProjectId, toolName: name, category: classifyFailure(result), args }).failures ?? 0; } catch { /* persistent recovery is best-effort */ }
         const n = Math.max((seenFailures.get(sig) ?? 0) + 1, ledgerEntry.failures);
         seenFailures.set(sig, n);
         const recovery = adviseFailureRecovery(result);
@@ -732,7 +748,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
             : '';
           const repeated = summarizeRecoveryLedger(recoveryLedger);
           const learned = repeated.length ? ' Run-local repeated-failure learning: ' + repeated.join(' ') : '';
-          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + learned + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
+          const persistentLearned = persistentFailureCount >= 2 ? ' This exact tool-argument pattern has failed across sessions ' + persistentFailureCount + ' times in this project; inspect current state and do not repeat it unchanged.' : '';
+          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + learned + persistentLearned + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
           messages.push({ role: 'system', content: guidance });
           transcript.push({ role: 'system', content: 'Failure recovery guidance added for ' + name + ' (' + recovery.category + ').' });
         }
@@ -740,6 +757,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       } else {
         seenFailures.delete(sig);
         recordRecoverySuccess(recoveryLedger, name, args);
+        try { options.recoveryMemoryStore?.recordSuccess({ projectId: recoveryProjectId, toolName: name, args }); } catch { /* persistent recovery is best-effort */ }
       }
     }
     persistNewMessages();
