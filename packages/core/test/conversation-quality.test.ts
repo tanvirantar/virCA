@@ -414,6 +414,29 @@ describe('conversation quality routing', () => {
   });
 
 
+  it('captures explicit Bangla memory requests with the configured scope but ignores negative remember requests', async () => {
+    const captured: any[] = [];
+    const provider = { invoke: async (request: any) => ({ modelId: request.modelId, text: 'Understood.' }) };
+    const memoryStore = {
+      recall: () => [],
+      remember: (input: any) => { captured.push(input); return { memory: {}, created: true }; },
+    };
+    await runAgentLoop({
+      provider, root: fs.mkdtempSync(path.join(os.tmpdir(), 'virca-bangla-memory-')),
+      prompt: 'মনে রেখো virCA project uses durable session recovery.',
+      memoryScopeId: 'virca-repo', memoryStore, maxSteps: 1,
+    });
+    await runAgentLoop({
+      provider, root: fs.mkdtempSync(path.join(os.tmpdir(), 'virca-no-memory-')),
+      prompt: "Please don't remember my temporary draft details.",
+      memoryStore, maxSteps: 1,
+    });
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].content, 'virCA project uses durable session recovery.');
+    assert.equal(captured[0].scope, 'project');
+    assert.equal(captured[0].scopeId, 'virca-repo');
+  });
+
   it('retrieves memories using recent conversation context and bounds untrusted memory payloads', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-memory-context-'));
     let recallQuery = '';
