@@ -24,6 +24,16 @@ describe('persistent runtime budget', () => {
     assert.equal(restarted.reserve('pkg-c', 500, 500), false);
   });
 
+  it('rejects stale cross-instance budget writes using atomic revision CAS', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'cas-run', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    const second = createPersistentRuntimeBudgetMonitor({ store, runId: 'cas-run', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.equal(first.reserve('first', 600, 600), true);
+    assert.equal(second.reserve('second', 500, 500), false);
+    assert.equal(second.usage().reservedMs, 600);
+    assert.equal(second.reserve('second', 400, 400), true);
+  });
+
   it('charges the reserved token estimate when provider usage is unavailable', () => {
     const monitor = createPersistentRuntimeBudgetMonitor({ store: createMemoryStore(), runId: 'unknown-usage', totalBudgetMs: 500, totalBudgetTokens: 600 });
     assert.equal(monitor.reserve('job', 100, 240), true);
