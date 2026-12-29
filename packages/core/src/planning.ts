@@ -365,6 +365,11 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
       const nextMs = Math.max(batchMs, duration(candidate.step));
       const nextTokens = batchTokens + tokens(candidate.step);
       const reasons: string[] = [];
+      if (workers.length && !availableWorkers.some((worker) =>
+        (mutableLoads.get(worker.workerId) ?? worker.capacity) < effectiveCapacity(worker) &&
+        (worker.maxTokensPerTask === undefined || tokens(candidate.step) <= worker.maxTokensPerTask))) {
+        reasons.push('no available worker supports the estimated token requirement');
+      }
       if (consumedMs + nextMs > budgetMs) reasons.push('estimated duration exceeds remaining time budget');
       if (consumedTokens + nextTokens > budgetTokens) reasons.push('estimated tokens exceed remaining token budget');
       if (reasons.length) { budgetBlockedReasons[candidate.step.id] = reasons; continue; }
