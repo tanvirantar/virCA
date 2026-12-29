@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule, reallocateRuntimeBudget, applySchedulerFeedback, recommendWorkerCapacity } from '../src/index.js';
+import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule, createRuntimeBudgetMonitor, reallocateRuntimeBudget, applySchedulerFeedback, recommendWorkerCapacity } from '../src/index.js';
 
 describe('planning', () => {
   it('generates ordered steps and persists source fallback', async () => {
@@ -560,6 +560,32 @@ describe('planning', () => {
     assert.throws(() => reallocateRuntimeBudget(plan, {
       totalBudgetMs: Number.NaN, totalBudgetTokens: 100, consumedMs: 0, consumedTokens: 0,
     }), /totalBudgetMs/);
+  });
+
+
+  it('feeds measured worker telemetry into live remaining-budget schedules', () => {
+    const monitor = createRuntimeBudgetMonitor(1000, 2000);
+    monitor.record({ workerId: 'worker-a', status: 'success', durationMs: 250, tokensUsed: 400 });
+    monitor.record({ workerId: 'worker-b', status: 'failure', durationMs: 150, tokensUsed: 100 });
+    const usage = monitor.usage();
+    assert.equal(usage.consumedMs, 400);
+    assert.equal(usage.consumedTokens, 500);
+    const plan = {
+      id: 'live-monitor', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'remaining', title: 'Remaining', status: 'pending' as const, estimatedDurationMs: 300, estimatedTokens: 700 }],
+    };
+    const result = monitor.reallocate(plan);
+    assert.equal(result.remainingMs, 600);
+    assert.equal(result.remainingTokens, 1500);
+    assert.equal(result.schedule.budgetAllocations.remaining?.budgetTokens, 700);
+  });
+
+  it('rejects invalid telemetry and invalid initial runtime budgets', () => {
+    assert.throws(() => createRuntimeBudgetMonitor(-1, 100), /runtime budgets/);
+    const monitor = createRuntimeBudgetMonitor(100, 100);
+    assert.throws(() => monitor.record({ workerId: '', status: 'success', durationMs: 1 }), /runtime worker metrics/);
+    assert.throws(() => monitor.record({ workerId: 'w', status: 'success', durationMs: Number.NaN }), /runtime worker metrics/);
+    assert.throws(() => monitor.record({ workerId: 'w', status: 'success', durationMs: 1, tokensUsed: -2 }), /runtime worker metrics/);
   });
 
 });
