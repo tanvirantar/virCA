@@ -1,6 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
+import { adviseFailureRecovery } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -463,6 +464,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   let retried = false;
   let pushbackCount = 0;
   let reasoningReviewRetried = false;
+  const recoveryGuidanceIssued = new Set<string>();
 
   while (steps < maxSteps) {
     persistNewMessages();
@@ -710,6 +712,14 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       if (result && (result.error || result.ok === false || result.denied)) {
         const n = (seenFailures.get(sig) ?? 0) + 1;
         seenFailures.set(sig, n);
+        const recovery = adviseFailureRecovery(result);
+        const recoveryKey = name + '::' + recovery.category;
+        if (!recoveryGuidanceIssued.has(recoveryKey)) {
+          recoveryGuidanceIssued.add(recoveryKey);
+          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + ' Automatic retry is not authorized. Inspect state first, avoid repeating the same failed action, and request approval if required.';
+          messages.push({ role: 'system', content: guidance });
+          transcript.push({ role: 'system', content: 'Failure recovery guidance added for ' + name + ' (' + recovery.category + ').' });
+        }
         if (n >= 3) { reason = 'repeated_failures'; break; }
       } else {
         seenFailures.delete(sig);
