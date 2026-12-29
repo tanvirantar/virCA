@@ -6,6 +6,8 @@ export interface ContextMessage {
   [key: string]: any;
 }
 
+const EXPLICIT_CORRECTION = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)|(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b|(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/i;
+
 function positiveInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isFinite(value) || !Number.isInteger(value) || value <= 0) {
@@ -76,7 +78,6 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
     .filter((message) => message.role === 'user' && message.metadata?.contextualReference !== true)
     .map((message) => messageText(message).trim())
     .filter(Boolean);
-  const correctionPattern = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)|(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b|(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/i;
   let correctionIndex = -1;
   userRequests.forEach((request, index) => { if (correctionPattern.test(request)) correctionIndex = index; });
   const activeRequests = correctionIndex >= 0 ? userRequests.slice(correctionIndex) : userRequests;
@@ -141,12 +142,7 @@ function summarizeMessages(messages: ContextMessage[]): string {
     }
   }
 
-  const isExplicitCorrection = (request: string): boolean => {
-    const englishCorrection = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)/i;
-    const banglishCorrection = /(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b/i;
-    const banglaCorrection = /(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/;
-    return englishCorrection.test(request) || banglishCorrection.test(request) || banglaCorrection.test(request);
-  };
+  const isExplicitCorrection = (request: string): boolean => EXPLICIT_CORRECTION.test(request);
   const correctionIndex = requests.reduce((latest, request, index) =>
     isExplicitCorrection(request) ? index : latest, -1);
   const hasSupersedingCorrection = correctionIndex > 0;
