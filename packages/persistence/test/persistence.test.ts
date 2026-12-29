@@ -45,6 +45,25 @@ describe('@virca/persistence - atomic record CAS', () => {
     }
   });
 
+  it('atomically upgrades legacy records with an absent revision', () => {
+    const memory = createMemoryStore();
+    memory.put('legacy', 'record', { value: 'old' });
+    assert.equal(memory.compareAndSwap('legacy', 'record', 0, { revision: 1, value: 'upgraded' }), true);
+    assert.deepEqual(memory.get('legacy', 'record'), { revision: 1, value: 'upgraded' });
+    assert.equal(memory.compareAndSwap('legacy', 'record', 0, { revision: 1, value: 'stale' }), false);
+
+    const dir = mkdtempSync(join(tmpdir(), 'virca-legacy-cas-'));
+    try {
+      const fileStore = createFileStore({ dir });
+      fileStore.put('legacy', 'record', { value: 'old' });
+      assert.equal(fileStore.compareAndSwap('legacy', 'record', 0, { revision: 1, value: 'upgraded' }), true);
+      assert.deepEqual(fileStore.get('legacy', 'record'), { revision: 1, value: 'upgraded' });
+      assert.equal(fileStore.compareAndSwap('legacy', 'record', 0, { revision: 1, value: 'stale' }), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects revision jumps and malformed CAS values', () => {
     const store = createMemoryStore();
     assert.throws(() => store.compareAndSwap('cas', 'record', null, { revision: 2 }), /increment/);
