@@ -113,7 +113,7 @@ describe('persistent scheduler intelligence', () => {
     assert.equal(hydrated.steps[1]?.estimatedDurationMs, undefined);
     assert.equal(plan.steps[0]?.estimatedDurationMs, 10);
   });
-});
+
   it('advances persisted revisions on every feedback update', () => {
     const store = createMemoryStore();
     const first = createPersistentSchedulerIntelligenceStore({ store, now: () => 1000 });
