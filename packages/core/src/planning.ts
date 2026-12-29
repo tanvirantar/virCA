@@ -334,7 +334,12 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
       batchTokens = nextTokens;
       for (const file of files) claimedFiles.add(file);
     }
-    if (!selected.length) break;
+    if (!selected.length) {
+      if (workers.length && effectiveParallelCapacity === 0) {
+        for (const id of ready.map((step) => step.id)) budgetBlockedReasons[id] = ['no available worker capacity'];
+      }
+      break;
+    }
     const assignments: Record<string, string> = {};
     if (workers.length) {
       const orderedWorkers = availableWorkers.slice().sort((a, b) =>
@@ -358,6 +363,8 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     consumedMs += batchMs;
     consumedTokens += batchTokens;
     for (const id of stepIds) { pending.delete(id); completed.add(id); }
+    // Batches are sequential execution waves; worker slots are reusable after a wave.
+    for (const worker of workers) mutableLoads.set(worker.workerId, worker.inFlight);
   }
   return {
     valid: true, errors: [], batches, unscheduledStepIds: [...pending],
