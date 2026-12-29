@@ -61,7 +61,9 @@ function record(value: unknown, kind: string): Record<string, unknown> {
 function finite(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
 function validateWorker(value: unknown): PersistentWorkerPerformance {
   const item = record(value, 'worker performance');
-  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.workerId !== 'string' ||
+  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || !item.projectId.trim() || item.projectId.length > 200 ||
+      typeof item.workerId !== 'string' || !item.workerId.trim() || item.workerId.length > 200 ||
+      item.id !== 'worker_' + key(item.projectId, item.workerId) ||
       !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
       !Number.isInteger(item.successes) || (item.successes as number) < 0 ||
       !Number.isInteger(item.failures) || (item.failures as number) < 0 ||
@@ -74,8 +76,10 @@ function validateWorker(value: unknown): PersistentWorkerPerformance {
 }
 function validateEstimate(value: unknown): PersistentStepEstimate {
   const item = record(value, 'step estimate');
-  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.planId !== 'string' ||
-      typeof item.stepId !== 'string' || !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
+  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || !item.projectId.trim() || item.projectId.length > 200 ||
+      typeof item.planId !== 'string' || !item.planId.trim() || item.planId.length > 200 ||
+      typeof item.stepId !== 'string' || !item.stepId.trim() || item.stepId.length > 200 ||
+      item.id !== 'estimate_' + key(item.projectId, item.planId, item.stepId) || !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
       !finite(item.estimatedDurationMs) || !finite(item.estimatedTokens) || !finite(item.updatedAt) ||
       !Number.isInteger(item.revision) || (item.revision as number) < 1) {
     throw new Error('Invalid step estimate fields');
