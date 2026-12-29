@@ -216,10 +216,14 @@ export interface WorkerCapacity {
   capacity: number;
   inFlight: number;
   available?: boolean;
+  /** Historical execution quality; omitted metrics are treated as unknown, not perfect. */
+  performance?: WorkerPerformance;
 }
 
 export interface ExecutionScheduleOptions {
   maxParallel?: number;
+  /** Reliability floor used to flag risky workers; does not silently remove all capacity. */
+  minimumWorkerReliability?: number;
   workers?: WorkerCapacity[];
   /** Total estimated wall-clock budget across scheduled batches. */
   budgetMs?: number;
@@ -261,9 +265,22 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   const maxParallel = options.maxParallel ?? 3;
   const workers = options.workers ?? [];
   const workerIds = new Set<string>();
+  const minimumWorkerReliability = options.minimumWorkerReliability ?? 0.5;
+  if (!Number.isFinite(minimumWorkerReliability) || minimumWorkerReliability < 0 || minimumWorkerReliability > 1) {
+    throw new RangeError('minimumWorkerReliability must be between 0 and 1');
+  }
   for (const worker of workers) {
     if (!worker.workerId.trim() || workerIds.has(worker.workerId) || !Number.isInteger(worker.capacity) || worker.capacity < 1 || !Number.isInteger(worker.inFlight) || worker.inFlight < 0 || worker.inFlight > worker.capacity) {
       throw new RangeError('workers require unique IDs and valid capacity/inFlight values');
+    }
+    const performance = worker.performance;
+    if (performance && (performance.workerId !== worker.workerId || !Number.isInteger(performance.samples) || performance.samples < 0 ||
+        !Number.isInteger(performance.successes) || performance.successes < 0 || !Number.isInteger(performance.failures) || performance.failures < 0 ||
+        performance.successes + performance.failures !== performance.samples ||
+        !Number.isFinite(performance.reliability) || performance.reliability < 0 || performance.reliability > 1 ||
+        !Number.isFinite(performance.averageDurationMs) || performance.averageDurationMs < 0 ||
+        !Number.isFinite(performance.averageTokens) || performance.averageTokens < 0)) {
+      throw new RangeError('worker performance must contain valid matching metrics');
     }
     workerIds.add(worker.workerId);
   }
@@ -342,12 +359,28 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     }
     const assignments: Record<string, string> = {};
     if (workers.length) {
-      const orderedWorkers = availableWorkers.slice().sort((a, b) =>
-        (mutableLoads.get(a.workerId)! / a.capacity) - (mutableLoads.get(b.workerId)! / b.capacity) ||
-        (mutableLoads.get(a.workerId)! - mutableLoads.get(b.workerId)!) ||
-        a.workerId.localeCompare(b.workerId));
       for (const candidate of selected) {
-        const worker = orderedWorkers.find((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < item.capacity);
+        const eligible = availableWorkers.filter((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < item.capacity);
+        const rankedWorkers = eligible.slice().sort((a, b) => {
+          const ap = a.performance, bp = b.performance;
+          // After at least three observations, prefer reliable workers; below the
+          // sample floor, historical metrics are deliberately treated as provisional.
+          const aKnown = !!ap && ap.samples >= 3, bKnown = !!bp && bp.samples >= 3;
+          const aRisk = aKnown && ap.reliability < minimumWorkerReliability ? 1 : 0;
+          const bRisk = bKnown && bp.reliability < minimumWorkerReliability ? 1 : 0;
+          const aDuration = aKnown ? ap.averageDurationMs : duration(candidate.step);
+          const bDuration = bKnown ? bp.averageDurationMs : duration(candidate.step);
+          const aTokens = aKnown ? ap.averageTokens : tokens(candidate.step);
+          const bTokens = bKnown ? bp.averageTokens : tokens(candidate.step);
+          return aRisk - bRisk ||
+            (bKnown ? bp.reliability : -1) - (aKnown ? ap.reliability : -1) ||
+            (aDuration / Math.max(1, duration(candidate.step))) - (bDuration / Math.max(1, duration(candidate.step))) ||
+            (aTokens / Math.max(1, tokens(candidate.step))) - (bTokens / Math.max(1, tokens(candidate.step))) ||
+            (mutableLoads.get(a.workerId)! / a.capacity) - (mutableLoads.get(b.workerId)! / b.capacity) ||
+            (mutableLoads.get(a.workerId)! - mutableLoads.get(b.workerId)!) ||
+            a.workerId.localeCompare(b.workerId);
+        });
+        const worker = rankedWorkers[0];
         if (!worker) throw new Error('internal scheduling capacity mismatch');
         assignments[candidate.step.id] = worker.workerId;
         mutableLoads.set(worker.workerId, mutableLoads.get(worker.workerId)! + 1);
@@ -357,7 +390,8 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     batches.push({
       index: batches.length, stepIds, estimatedDurationMs: batchMs, estimatedTokens: batchTokens, workerAssignments: assignments,
       rationale: Object.fromEntries(selected.map(({ step, impact: downstream }) => [step.id,
-        'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + ', estimatedMs=' + duration(step) + ', estimatedTokens=' + tokens(step),
+        'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + ', estimatedMs=' + duration(step) + ', estimatedTokens=' + tokens(step) +
+        (assignments[step.id] ? ', predictiveWorker=' + assignments[step.id] : ''),
       ])),
     });
     consumedMs += batchMs;
