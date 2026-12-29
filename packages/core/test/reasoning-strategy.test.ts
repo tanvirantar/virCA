@@ -56,6 +56,21 @@ describe('adaptive reasoning strategy', () => {
     assert.equal(next.strategy, 'debug_hypotheses');
     assert.match(next.rationale, /tool outcome failed/i);
   });
+  it('switches to debugging for explicit failure status variants', () => {
+    const current = selectReasoningStrategy({ prompt: 'Implement a feature', hasTools: true });
+    for (const result of [
+      { success: false },
+      { status: 'failed' },
+      { status: 'cancelled' },
+      { status: 'timeout' },
+    ]) {
+      const next = adaptReasoningStrategy({
+        current,
+        latestToolOutcome: { toolName: 'run_task', result },
+      });
+      assert.equal(next.strategy, 'debug_hypotheses', JSON.stringify(result));
+    }
+  });
   it('re-evaluates the strategy when the user redirects the task', () => {
     const current = selectReasoningStrategy({ prompt: 'Explain the architecture' });
     const next = adaptReasoningStrategy({ current, latestUserMessage: 'Instead, compare the two architecture options and their trade-offs' });
