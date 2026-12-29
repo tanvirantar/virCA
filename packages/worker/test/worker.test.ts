@@ -5,6 +5,7 @@ import { createAuditLog } from '@virca/audit';
 import { createPolicyEngine } from '@virca/policy';
 import {
   createWorkerEngine,
+  extractReportedTokenUsage,
   runBounded,
   dispatch,
 } from '../src/index.js';
@@ -48,6 +49,19 @@ describe('@virca/worker - engine', () => {
     assert.equal(events.length, 1);
     assert.equal(events[0]?.tokensUsed, 37);
     assert.ok((events[0]?.durationMs ?? -1) >= 0);
+  });
+
+  it('extracts only explicit provider-reported token usage by default', async () => {
+    assert.equal(extractReportedTokenUsage({ usage: { total_tokens: 41 } }), 41);
+    assert.equal(extractReportedTokenUsage({ tokenUsage: { inputTokens: 12, outputTokens: 9 } }), 21);
+    assert.equal(extractReportedTokenUsage({ usage: { prompt_tokens: 7, completion_tokens: 8 } }), 15);
+    assert.equal(extractReportedTokenUsage({ text: 'a long response with no usage metadata' }), undefined);
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => ({ text: 'done', usage: { input_tokens: 5, output_tokens: 6 } }) }));
+    const result = await createWorkerEngine({ registry: reg }).run({
+      workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'default-meter',
+    });
+    assert.equal(result.metrics?.tokensUsed, 11);
   });
 
   it('does not fail worker execution when metrics callback throws', async () => {
