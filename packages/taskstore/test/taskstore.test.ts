@@ -136,7 +136,7 @@ describe('@virca/taskstore - store', () => {
     const authorized = ts.authorizeRecoveryRetry(task.id);
     assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
     assert.equal((authorized.resumeState as any).recovery.authorizedAt, 1000);
-    assert.equal(authorized.state, 'blocked');
+    assert.equal(authorized.state, 'ready');
   });
 
   it('requires explicit authorization before retrying a failed task', () => {
