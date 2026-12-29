@@ -588,4 +588,38 @@ describe('planning', () => {
     assert.throws(() => monitor.record({ workerId: 'w', status: 'success', durationMs: 1, tokensUsed: -2 }), /runtime worker metrics/);
   });
 
+
+  it('atomically reserves parallel runtime budget and releases unused reservations', () => {
+    const monitor = createRuntimeBudgetMonitor(1000, 1000);
+    assert.equal(monitor.reserve('pkg-a', 600, 600), true);
+    assert.equal(monitor.reserve('pkg-b', 500, 500), false);
+    assert.equal(monitor.reserve('pkg-c', 300, 300), true);
+    assert.equal(monitor.usage().reservedMs, 900);
+    assert.equal(monitor.usage().reservedTokens, 900);
+    assert.equal(monitor.reserve('pkg-d', 200, 100), false);
+    assert.equal(monitor.release('pkg-c'), true);
+    assert.equal(monitor.reserve('pkg-d', 300, 300), true);
+    monitor.record({ workerId: 'dept-a', status: 'success', durationMs: 450, tokensUsed: 420 }, 'pkg-a');
+    const usage = monitor.usage();
+    assert.equal(usage.consumedMs, 450);
+    assert.equal(usage.consumedTokens, 420);
+    assert.equal(usage.reservedMs, 300);
+    assert.equal(usage.reservedTokens, 300);
+    assert.throws(() => monitor.record({ workerId: 'dept-b', status: 'success', durationMs: 10 }, 'unknown'), /unknown budget reservation/);
+  });
+
+  it('subtracts in-flight reservations from reallocated remaining budgets', () => {
+    const monitor = createRuntimeBudgetMonitor(1000, 1000);
+    assert.equal(monitor.reserve('in-flight', 400, 350), true);
+    const plan = {
+      id: 'reserved-budget', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'pending', title: 'Pending', status: 'pending' as const, estimatedDurationMs: 500, estimatedTokens: 500 }],
+    };
+    const result = monitor.reallocate(plan);
+    assert.equal(result.remainingMs, 600);
+    assert.equal(result.remainingTokens, 650);
+    assert.equal(result.schedule.budgetAllocations.pending?.budgetMs, 500);
+    assert.equal(result.schedule.budgetAllocations.pending?.budgetTokens, 500);
+  });
+
 });
