@@ -39,3 +39,62 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
 }
 
 export const validateReasoningDraft = reviewReasoningDraft;
+
+export interface ReasoningQualityInput extends ReasoningReviewInput {
+  userRequest?: string;
+  requiredConstraints?: readonly string[];
+}
+
+export interface ReasoningQualityReport extends ReasoningReview {
+  score: number;
+  dimensions: { evidenceConsistency: boolean; completionClaims: boolean; constraintCoverage: boolean; responseClarity: boolean };
+  missingConstraints: string[];
+}
+
+function successfulEvidence(toolResults: ReasoningReviewInput['toolResults'], pattern: RegExp): boolean {
+  return (toolResults ?? []).some((call) => {
+    if (!pattern.test(String(call?.name ?? ''))) return false;
+    const result = call?.result;
+    if (!isRecord(result)) return false;
+    return result.ok !== false && !result.error && !result.denied && !result.cancelled && result.failed !== true;
+  });
+}
+
+/**
+ * Conservative, deterministic final-answer quality gate. It checks only claims
+ * that can be compared with explicit request constraints and recorded tool outcomes;
+ * it does not pretend to establish factual truth or replace independent tests.
+ */
+export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQualityReport {
+  const base = reviewReasoningDraft(input);
+  const draft = String(input.draft ?? '').trim();
+  const issues = [...base.issues];
+  const lowerDraft = draft.toLowerCase();
+  const missingConstraints = (input.requiredConstraints ?? []).filter((constraint) => {
+    const value = String(constraint ?? '').trim().toLowerCase();
+    return value.length > 0 && !lowerDraft.includes(value);
+  });
+  if (missingConstraints.length) issues.push('The response does not explicitly address all supplied constraints: ' + missingConstraints.join('; ') + '.');
+  const claimsTestsPassed = /\b(?:tests? (?:all )?passed|test suite passed|all tests are green)\b/i.test(draft);
+  const claimsBuildPassed = /\b(?:build passed|build is successful|built successfully)\b/i.test(draft);
+  const claimsVerified = /\b(?:verified successfully|verification passed|independently verified)\b/i.test(draft);
+  const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:test|tests|vitest|jest|pytest|check)(?:$|[_-])/i);
+  const buildEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:build|compile|typecheck)(?:$|[_-])/i);
+  const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build)/i);
+  if (claimsTestsPassed && !testsEvidence) issues.push('The response claims tests passed, but no successful test-tool result is recorded.');
+  if (claimsBuildPassed && !buildEvidence) issues.push('The response claims the build passed, but no successful build-tool result is recorded.');
+  if (claimsVerified && !verificationEvidence) issues.push('The response claims verification, but no successful verification evidence is recorded.');
+  const responseClarity = draft.length > 0 && !/(.)\1{9,}/.test(draft);
+  if (!responseClarity && draft) issues.push('The response contains an unusually repeated character sequence and may be malformed.');
+  const uniqueIssues = [...new Set(issues)];
+  const dimensions = {
+    evidenceConsistency: base.failedToolNames.length === 0 || !/\b(?:completed successfully|successfully completed|all done|fully implemented|fixed it|created successfully)\b/i.test(draft),
+    completionClaims: !(claimsTestsPassed && !testsEvidence) && !(claimsBuildPassed && !buildEvidence) && !(claimsVerified && !verificationEvidence),
+    constraintCoverage: missingConstraints.length === 0,
+    responseClarity,
+  };
+  const score = Math.round(Object.values(dimensions).filter(Boolean).length * 25);
+  return { acceptable: uniqueIssues.length === 0, issues: uniqueIssues, failedToolNames: base.failedToolNames, score, dimensions, missingConstraints };
+}
+
+export const validateReasoningQuality = reviewReasoningQuality;
