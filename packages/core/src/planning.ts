@@ -371,10 +371,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     step,
     weight: Math.max(1, 100 + (step.priority ?? 0)) * (1 + Math.min(10, allocationImpact(step.id)) * 0.1),
   }));
-  const totalWeight = allocationWeights.reduce((sum, item) => sum + item.weight, 0) || 1;
-  const demandMs = allocationSteps.reduce((sum, step) => sum + duration(step), 0);
-  const demandTokens = allocationSteps.reduce((sum, step) => sum + tokens(step), 0);
-  const allocateShares = (budget: number, demandFor: (step: PlanStep) => number): Record<string, number> => {
+   const allocateShares = (budget: number, demandFor: (step: PlanStep) => number): Record<string, number> => {
     const shares: Record<string, number> = {};
     const active = allocationWeights.map((item) => ({ ...item, demand: demandFor(item.step) }))
       .filter((item) => item.demand > 0);
