@@ -57,6 +57,7 @@ export interface ConsolidatedResult {
 export interface COO {
   assign(plan: Plan): readonly unknown[];
   run(plan: Plan, signal?: AbortSignal): Promise<ConsolidatedResult>;
+  recoverInterrupted(options?: { authorizeRetry?: boolean; signal?: AbortSignal }): Promise<readonly { reservationId: string; taskId?: string; status: string }[]>;
   consolidate(input?: unknown): readonly unknown[];
 }
 
@@ -75,7 +76,10 @@ export function createCOO(options: {
   audit?: { record: (input: any) => any };
   clock?: () => number;
   concurrency?: number;
-  runtimeBudget?: RuntimeBudgetMonitor;
+  runtimeBudget?: RuntimeBudgetMonitor & {
+    listReservations?: () => readonly { id: string; state: 'active' | 'uncertain'; estimatedMs: number; estimatedTokens: number; taskId?: string; packageKey?: string; departmentId?: string }[];
+    recoverUncertain?: (reservationId: string, actualMs: number, actualTokens: number) => void;
+  };
   budgetPlan?: CorePlan;
   packageBudgetStepByKey?: ReadonlyMap<string, string>;
 }): COO {
@@ -165,6 +169,71 @@ export function createCOO(options: {
         approvals: Object.freeze(allApprovals),
       };
       return Object.freeze(consolidated) as ConsolidatedResult;
+    },
+    async recoverInterrupted(recoveryOptions = {}) {
+      const monitor = options.runtimeBudget;
+      if (!monitor?.listReservations || !monitor.recoverUncertain) {
+        throw new VirError('Runtime budget monitor does not support durable recovery', {
+          code: 'RECOVERY_UNAVAILABLE', category: 'validation', retryable: false,
+        });
+      }
+      if (!options.tasks?.get) {
+        throw new VirError('COO task store is required to recover interrupted department work', {
+          code: 'TASK_STORE_REQUIRED', category: 'validation', retryable: false,
+        });
+      }
+      const recovered: Array<{ reservationId: string; taskId?: string; status: string }> = [];
+      for (const reservation of monitor.listReservations()) {
+        if (reservation.state !== 'uncertain') continue;
+        if (recoveryOptions.signal?.aborted) break;
+        if (!reservation.taskId || !reservation.departmentId) {
+          recovered.push({ reservationId: reservation.id, status: 'manual_reconciliation_required' });
+          continue;
+        }
+        const runtime = getDepartmentRuntime(departments, reservation.departmentId);
+        const task = options.tasks.get(reservation.taskId);
+        if (!runtime || !task) {
+          recovered.push({ reservationId: reservation.id, taskId: reservation.taskId, status: 'task_or_department_missing' });
+          continue;
+        }
+        if (task.state === 'completed') {
+          // The durable task proves completion, but not exact usage. Charge the
+          // original reservation estimate rather than releasing unknown usage.
+          monitor.recoverUncertain(reservation.id, reservation.estimatedMs, reservation.estimatedTokens);
+          recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'completed_reconciled_at_estimate' });
+          continue;
+        }
+        if (task.state === 'blocked') {
+          const recovery = task.resumeState && typeof task.resumeState === 'object'
+            ? (task.resumeState as Record<string, any>).recovery : undefined;
+          if (recovery?.status === 'interrupted' && recoveryOptions.authorizeRetry === true) {
+            options.tasks.authorizeRecoveryRetry(task.id);
+          } else if (recovery?.status === 'interrupted') {
+            recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'recovery_authorization_required' });
+            continue;
+          } else {
+            recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'blocked_pending_resolution' });
+            continue;
+          }
+        }
+        const startedAt = clock();
+        const result = await runtime.execute(task.id, undefined, undefined, recoveryOptions.signal);
+        if (result.status === 'recovery_required' || result.status === 'awaiting_approval' || result.status === 'denied') {
+          recovered.push({ reservationId: reservation.id, taskId: task.id, status: result.status });
+          continue;
+        }
+        // Charge the original reservation plus any additional measured work
+        // performed during resume. Unknown pre-crash usage is never discarded.
+        const resumedMs = Math.max(0, clock() - startedAt);
+        const resumedTokens = result.metrics?.tokensUsed ?? 0;
+        monitor.recoverUncertain(
+          reservation.id,
+          reservation.estimatedMs + resumedMs,
+          reservation.estimatedTokens + resumedTokens,
+        );
+        recovered.push({ reservationId: reservation.id, taskId: task.id, status: result.status });
+      }
+      return Object.freeze(recovered.map((item) => Object.freeze(item)));
     },
     consolidate(input?: unknown) {
       const reports = Array.isArray(input) ? input : lastReports;
