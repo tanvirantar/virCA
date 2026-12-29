@@ -72,4 +72,13 @@ describe('adaptive reasoning strategy', () => {
     assert.equal(next.strategy, 'retrieve_and_verify');
     assert.ok(next.confidence >= current.confidence);
   });
+
+  it('routes Bangla and Banglish requests to matching reasoning strategies', () => {
+    assert.equal(selectReasoningStrategy({ prompt: 'কেন কাজ করছে না?' }).strategy, 'debug_hypotheses');
+    assert.equal(selectReasoningStrategy({ prompt: 'এটা ধাপে ধাপে তৈরি করো' }).strategy, 'plan_and_execute');
+    assert.equal(selectReasoningStrategy({ prompt: 'দুটোর মধ্যে কোনটা ভালো? তুলনা করো' }).strategy, 'compare_options');
+    assert.equal(selectReasoningStrategy({ prompt: 'সর্বশেষ তথ্য খুঁজে যাচাই করো' }).strategy, 'retrieve_and_verify');
+    assert.equal(selectReasoningStrategy({ prompt: 'eta kivabe kaj kore?' }).strategy, 'direct_answer');
+    assert.equal(selectReasoningStrategy({ prompt: 'eta thik koro' }).strategy, 'plan_and_execute');
+  });
 });
