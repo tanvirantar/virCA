@@ -448,7 +448,7 @@ describe('conversation quality routing', () => {
     await runAgentLoop({
       provider, root: fs.mkdtempSync(path.join(os.tmpdir(), 'virca-session-memory-')),
       prompt: 'Remember this session uses the Cedar parser design for recovery.',
-      sessionId: 'session-cedar-01', memoryStore, maxSteps: 1,
+      sessionId: 'session-cedar-01', memoryScope: 'session', memoryScopeId: 'project-cedar', memoryStore, maxSteps: 1,
     });
     assert.equal(captured[0].scope, 'session');
     assert.equal(captured[0].scopeId, 'session-cedar-01');
