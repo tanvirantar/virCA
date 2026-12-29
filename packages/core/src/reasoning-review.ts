@@ -18,6 +18,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isFailedToolResult(result: Record<string, unknown>): boolean {
+  const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
+  return Boolean(
+    result.error ||
+    result.denied ||
+    result.cancelled ||
+    result.ok === false ||
+    result.success === false ||
+    result.failed === true ||
+    ['error', 'failed', 'failure', 'cancelled', 'canceled', 'denied', 'timeout', 'timed_out'].includes(status)
+  );
+}
+
 /**
  * Deterministic consistency check between the final user-facing draft and
  * observed tool outcomes. This does not prove correctness; it catches a narrow
@@ -29,7 +42,7 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   for (const call of input.toolResults ?? []) {
     const result = call?.result;
     if (!isRecord(result)) continue;
-    if (result.error || result.denied || result.cancelled || result.ok === false || result.failed === true) {
+    if (isFailedToolResult(result)) {
       const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
       if (!failedToolNames.includes(name)) failedToolNames.push(name);
     }
@@ -61,7 +74,7 @@ function successfulEvidence(toolResults: ReasoningReviewInput['toolResults'], pa
     if (!pattern.test(String(call?.name ?? ''))) return false;
     const result = call?.result;
     if (!isRecord(result)) return false;
-    return result.ok !== false && !result.error && !result.denied && !result.cancelled && result.failed !== true;
+    return !isFailedToolResult(result);
   });
 }
 
