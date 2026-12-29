@@ -13,12 +13,10 @@ export async function dispatchPlan(options: {
   clock?: () => number;
   signal?: AbortSignal;
   /** Optional live budget monitor. Admission is re-evaluated before package side effects. */
-  runtimeBudget?: RuntimeBudgetMonitor;
+  runtimeBudget?: RuntimeBudgetMonitor & { attachTask?: (reservationId: string, input: { taskId: string; packageKey: string; departmentId: string }) => void };
   /** Core execution plan whose step IDs correspond to packageBudgetStepByKey values. */
   budgetPlan?: CorePlan;
   packageBudgetStepByKey?: ReadonlyMap<string, string>;
-  /** Optional durable task association for crash recovery. */
-  runtimeBudget?: RuntimeBudgetMonitor & { attachTask?: (reservationId: string, input: { taskId: string; packageKey: string; departmentId: string }) => void };
 }): Promise<{
   results: Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>;
   approvals: any[];
