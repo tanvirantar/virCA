@@ -207,6 +207,11 @@ export function createCOO(options: {
           const recovery = task.resumeState && typeof task.resumeState === 'object'
             ? (task.resumeState as Record<string, any>).recovery : undefined;
           if (recovery?.status === 'interrupted' && recoveryOptions.authorizeRetry === true) {
+            if (typeof options.tasks.authorizeRecoveryRetry !== 'function') {
+              throw new VirError('Task store does not support explicit interrupted-task retry authorization', {
+                code: 'RECOVERY_AUTHORIZATION_UNAVAILABLE', category: 'validation', retryable: false,
+              });
+            }
             options.tasks.authorizeRecoveryRetry(task.id);
           } else if (recovery?.status === 'interrupted') {
             recovered.push({ reservationId: reservation.id, taskId: task.id, status: 'recovery_authorization_required' });
