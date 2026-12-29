@@ -52,6 +52,17 @@ describe('reasoning strategy selection', () => {
     }
   });
 
+  it('recognizes Bangla and expanded Banglish execution confirmations with context', () => {
+    for (const prompt of ['হ্যাঁ', 'ঠিক আছে', 'চালিয়ে যাও', 'এটা করো', 'করে ফেলো', 'thik ache', 'eta koro']) {
+      const result = selectReasoningStrategy({
+        prompt,
+        hasTools: true,
+        history: [{ role: 'user', content: 'Implement the approved remaining changes.' }],
+      });
+      assert.equal(result.strategy, 'plan_and_execute', prompt);
+    }
+  });
+
   it('does not treat an isolated short confirmation as authorization to execute', () => {
     assert.notEqual(selectReasoningStrategy({ prompt: 'do', hasTools: true }).strategy, 'plan_and_execute');
     assert.notEqual(selectReasoningStrategy({
