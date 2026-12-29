@@ -119,3 +119,63 @@ export function selectRecoveryStrategies(
 }
 
 export const chooseRecoveryStrategy = selectRecoveryStrategies;
+
+export interface RecoveryLedgerEntry {
+  toolName: string;
+  category: RecoveryCategory;
+  fingerprint: string;
+  failures: number;
+  lastFailure: string;
+}
+
+export interface RecoveryLedger {
+  entries: RecoveryLedgerEntry[];
+}
+
+function stableValue(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(stableValue).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value as Record<string, unknown>).sort().map((key) =>
+      JSON.stringify(key) + ':' + stableValue((value as Record<string, unknown>)[key])).join(',') + '}';
+  }
+  try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+}
+
+export function createRecoveryLedger(): RecoveryLedger {
+  return { entries: [] };
+}
+
+/** Records failures only in the current run; no cross-session learning or sensitive persistence. */
+export function recordRecoveryFailure(
+  ledger: RecoveryLedger,
+  toolName: string,
+  args: unknown,
+  failure: unknown,
+): RecoveryLedgerEntry {
+  const category = classifyFailure(failure);
+  const fingerprint = stableValue(args).slice(0, 1200);
+  let entry = ledger.entries.find((item) =>
+    item.toolName === toolName && item.category === category && item.fingerprint === fingerprint);
+  if (!entry) {
+    entry = { toolName, category, fingerprint, failures: 0, lastFailure: '' };
+    ledger.entries.push(entry);
+  }
+  entry.failures++;
+  entry.lastFailure = String(failure && typeof failure === 'object'
+    ? (failure as any).error ?? (failure as any).message ?? category
+    : failure ?? category).slice(0, 300);
+  if (ledger.entries.length > 50) ledger.entries.splice(0, ledger.entries.length - 50);
+  return entry;
+}
+
+export function recordRecoverySuccess(ledger: RecoveryLedger, toolName: string, args: unknown): void {
+  const fingerprint = stableValue(args).slice(0, 1200);
+  ledger.entries = ledger.entries.filter((item) => !(item.toolName === toolName && item.fingerprint === fingerprint));
+}
+
+export function summarizeRecoveryLedger(ledger: RecoveryLedger): string[] {
+  return ledger.entries
+    .filter((entry) => entry.failures >= 2)
+    .map((entry) => entry.toolName + ' repeatedly failed (' + entry.category + ', ' + entry.failures +
+      ' attempts). Do not repeat the same arguments; inspect current state and choose a materially different approach.');
+}
