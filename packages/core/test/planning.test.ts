@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan } from '../src/index.js';
+import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies } from '../src/index.js';
 
 describe('planning', () => {
   it('generates ordered steps and persists source fallback', async () => {
@@ -102,5 +102,37 @@ describe('planning', () => {
     assert.deepEqual(getReadyPlanSteps(self), []);
     const cycle = { ...base, steps: base.steps.map((step, index) => ({ ...step, dependsOn: [base.steps[(index + 1) % base.steps.length]!.id] })) };
     assert.deepEqual(getReadyPlanSteps(cycle), []);
+  });
+
+  it('places a replan checkpoint before all pending work and rejects active work', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    const replanned = replan(plan, 'new evidence changed approach');
+    assert.deepEqual(getReadyPlanSteps(replanned).map((step) => step.id), ['replan-1']);
+    assert.ok(replanned.steps.filter((step) => step.id !== 'replan-1').every((step) => (step.dependsOn ?? []).includes('replan-1') || step.status === 'done'));
+    assert.throws(() => replan(updatePlanStep(plan, 'understand', 'active'), 'cannot stop'), /active/);
+  });
+
+  it('replaces a failed step and redirects downstream dependencies without reopening completed work', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    const started = updatePlanStep(plan, 'understand', 'active');
+    const failed = updatePlanStep(started, 'understand', 'failed');
+    const recovered = replanWithRecovery(failed, 'understand', {
+      id: 'understand-retry', title: 'Understand requirements using clarified input',
+      checks: ['constraints confirmed'],
+    }, 'initial understanding was incomplete');
+    assert.equal(recovered.steps.find((step) => step.id === 'understand')?.status, 'failed');
+    assert.equal(recovered.steps.find((step) => step.id === 'understand-retry')?.status, 'pending');
+    assert.deepEqual(recovered.steps.find((step) => step.id === 'inspect')?.dependsOn, ['understand-retry']);
+    assert.deepEqual(getReadyPlanSteps(recovered).map((step) => step.id), ['understand-retry']);
+    assert.equal(analyzePlanDependencies(recovered).valid, true);
+  });
+
+  it('rejects recovery for non-failed steps, invalid dependencies, and duplicate IDs', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    assert.throws(() => replanWithRecovery(plan, 'understand', { id: 'retry', title: 'Retry' }, 'reason'), /failed/);
+    const started = updatePlanStep(plan, 'understand', 'active');
+    const failed = updatePlanStep(started, 'understand', 'failed');
+    assert.throws(() => replanWithRecovery(failed, 'understand', { id: 'inspect', title: 'Duplicate' }, 'reason'), /unique/);
+    assert.throws(() => replanWithRecovery(failed, 'understand', { id: 'retry', title: 'Retry', dependsOn: ['not-found'] }, 'reason'), /completed existing steps/);
   });
 });
