@@ -1,0 +1,63 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createMemoryStore } from '../src/store.js';
+import { createPersistentRuntimeBudgetMonitor } from '../src/runtime-budget.js';
+
+describe('persistent runtime budget', () => {
+  it('persists measured usage and reservations across monitor instances', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-a', totalBudgetMs: 1000, totalBudgetTokens: 2000, now: () => 100 });
+    assert.equal(first.reserve('pkg-a', 300, 400), true);
+    assert.equal(first.reserve('pkg-b', 300, 400), true);
+    first.record({ workerId: 'dept-a', status: 'success', durationMs: 250, tokensUsed: 350 }, 'pkg-a');
+    const restarted = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-a', totalBudgetMs: 1000, totalBudgetTokens: 2000, now: () => 200 });
+    assert.equal(restarted.usage().consumedMs, 250);
+    assert.equal(restarted.usage().consumedTokens, 350);
+    assert.equal(restarted.usage().reservedMs, 300);
+    assert.equal(restarted.usage().reservedTokens, 400);
+    assert.equal(restarted.snapshot().reservations[0]?.state, 'uncertain');
+    assert.equal(restarted.reserve('pkg-c', 500, 500), false);
+  });
+
+  it('conservatively recovers uncertain work using measured usage', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-b', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.equal(first.reserve('in-flight', 400, 350), true);
+    const restarted = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-b', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
+    assert.throws(() => restarted.release('in-flight'), /unknown|false/);
+    restarted.recoverUncertain('in-flight', 200, 180);
+    assert.equal(restarted.usage().consumedMs, 200);
+    assert.equal(restarted.usage().consumedTokens, 180);
+    assert.equal(restarted.usage().reservedMs, 0);
+    assert.equal(restarted.reserve('next', 700, 700), true);
+  });
+
+  it('isolates run IDs and rejects mismatched limits or invalid persisted data', () => {
+    const store = createMemoryStore();
+    const first = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-c', totalBudgetMs: 100, totalBudgetTokens: 200 });
+    first.record({ workerId: 'w', status: 'failure', durationMs: 10, tokensUsed: 20 });
+    const other = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-d', totalBudgetMs: 100, totalBudgetTokens: 200 });
+    assert.equal(other.usage().consumedMs, 0);
+    assert.throws(() => createPersistentRuntimeBudgetMonitor({ store, runId: 'run-c', totalBudgetMs: 101, totalBudgetTokens: 200 }), /limits/);
+    assert.throws(() => first.record({ workerId: '', status: 'success', durationMs: 1 }), /metrics/);
+    assert.throws(() => first.recoverUncertain('missing', 1, 1), /uncertain reservation/);
+  });
+
+  it('keeps persistent budget accounting after file-store recreation', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createFileStore } = await import('../src/store.js');
+    const dir = await mkdtemp(join(tmpdir(), 'virca-budget-'));
+    try {
+      const first = createPersistentRuntimeBudgetMonitor({ store: createFileStore({ dir }), runId: 'disk-run', totalBudgetMs: 900, totalBudgetTokens: 900 });
+      assert.equal(first.reserve('job-1', 200, 250), true);
+      first.record({ workerId: 'w1', status: 'success', durationMs: 150, tokensUsed: 180 }, 'job-1');
+      const second = createPersistentRuntimeBudgetMonitor({ store: createFileStore({ dir }), runId: 'disk-run', totalBudgetMs: 900, totalBudgetTokens: 900 });
+      assert.equal(second.usage().consumedMs, 150);
+      assert.equal(second.usage().consumedTokens, 180);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
