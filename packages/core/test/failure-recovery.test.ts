@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { adviseFailureRecovery, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from '../src/index.js';
+import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from '../src/index.js';
 
 describe('failure recovery advice', () => {
   it('classifies common operational failures', () => {
@@ -78,5 +78,32 @@ describe('run-local recovery learning ledger', () => {
     const ledger = createRecoveryLedger();
     for (let i = 0; i < 60; i++) recordRecoveryFailure(ledger, 'tool', { i }, 'unknown');
     assert.equal(ledger.entries.length, 50);
+  });
+});
+
+describe('adaptive recovery strategy ranking', () => {
+  it('deprioritizes alternatives with repeated same-category failures', () => {
+    const selection = selectRecoveryStrategies('file not found', 'read_file', [
+      { name: 'list_directory', description: 'List files in a directory', readOnly: true },
+      { name: 'glob_files', description: 'Find files by pattern', readOnly: true },
+    ]);
+    const adapted = adaptRecoveryStrategies(selection, [
+      { toolName: 'list_directory', category: 'not_found', failures: 4 },
+      { toolName: 'glob_files', category: 'timeout', failures: 9 },
+    ]);
+    assert.equal(adapted.alternatives[0].name, 'glob_files');
+    assert.ok(adapted.alternatives[1].reason.includes('historically failed 4 times'));
+    assert.equal(adapted.automaticExecutionAllowed, false);
+  });
+
+  it('does not penalize unrelated failure categories or block historical alternatives', () => {
+    const selection = selectRecoveryStrategies('file not found', 'read_file', [
+      { name: 'list_directory', description: 'List files in a directory', readOnly: true },
+    ]);
+    const adapted = adaptRecoveryStrategies(selection, [
+      { toolName: 'list_directory', category: 'timeout', failures: 10 },
+    ]);
+    assert.equal(adapted.alternatives.length, 1);
+    assert.ok(!adapted.alternatives[0].reason.includes('historically failed'));
   });
 });
