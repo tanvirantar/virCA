@@ -24,7 +24,7 @@ const MULTI_STEP = /\b(step[- ]by[- ]step|multi[- ]step|several|multiple|all of|
 const DEBUG = /\b(debug|bug|error|failing|failed|failure|stack trace|regression|broken|not working|doesn't work|why.*(fail|error))\b/i;
 const COMPARE = /\b(compare|versus|\bvs\.?\b|trade[- ]offs?|pros and cons|which is better|choose between|alternatives)\b/i;
 const RETRIEVE = /\b(latest|current|today|recent|look up|search|find|source|cite|verify|check whether|is it true|what happened)\b/i;
-const ACTION = /\b(create|write|edit|fix|add|remove|delete|update|implement|run|execute|deploy|install|generate|change|modify|make|build|test)\b/i;
+const ACTION = /\b(create|write|edit|fix|add|remove|delete|update|implement|run|execute|deploy|install|generate|change|modify|make|build)\b/i;
 const QUESTION = /\b(what|who|when|where|why|how|explain|define|meaning)\b/i;
 const AMBIGUOUS = /\b(this|that|it|them|those|same|there)\b/i;
 
