@@ -18,6 +18,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function normalizeComparableText(value: string): string {
+  return value.normalize('NFKC').toLocaleLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, ' ').trim();
+}
+
+/**
+ * Match affirmative claims without treating nearby explicit negation as proof.
+ * This remains intentionally conservative: ambiguous phrasing is reviewed as a
+ * claim rather than silently accepted as a denial.
+ */
+function hasAffirmativeClaim(text: string, pattern: RegExp): boolean {
+  const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g';
+  const matcher = new RegExp(pattern.source, flags);
+  for (const match of text.matchAll(matcher)) {
+    const start = match.index ?? 0;
+    const prefix = text.slice(Math.max(0, start - 36), start).toLocaleLowerCase();
+    if (/(?:\\b(?:not|never|no|didn['’]?t|hasn['’]?t|haven['’]?t|cannot|can['’]?t|unable to)\\b|(?:না|হয়নি|হয়নি|পারিনি|সম্ভব হয়নি|সম্ভব হয়নি)|\\b(?:hoyni|parini|na)\\s*)\\s*[,;:—-]*\\s*$/iu.test(prefix)) continue;
+    return true;
+  }
+  return false;
+}
+
 function isFailedToolResult(result: Record<string, unknown>): boolean {
   const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
   return Boolean(
@@ -49,7 +70,7 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   }
   const issues: string[] = [];
   if (!draft) issues.push('The final response is empty.');
-  const claimsSuccess = SUCCESS_CLAIM.test(draft);
+  const claimsSuccess = hasAffirmativeClaim(draft, SUCCESS_CLAIM);
   if (failedToolNames.length && claimsSuccess) {
     issues.push('The draft claims success even though one or more tool operations reported failure, denial, or cancellation.');
   }
@@ -95,15 +116,15 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   const base = reviewReasoningDraft(input);
   const draft = String(input.draft ?? '').trim();
   const issues = [...base.issues];
-  const lowerDraft = draft.toLowerCase();
+  const comparableDraft = ' ' + normalizeComparableText(draft) + ' ';
   const missingConstraints = (input.requiredConstraints ?? []).filter((constraint) => {
-    const value = String(constraint ?? '').trim().toLowerCase();
-    return value.length > 0 && !lowerDraft.includes(value);
+    const value = normalizeComparableText(String(constraint ?? ''));
+    return value.length > 0 && !comparableDraft.includes(' ' + value + ' ');
   });
   if (missingConstraints.length) issues.push('The response does not explicitly address all supplied constraints: ' + missingConstraints.join('; ') + '.');
-  const claimsTestsPassed = TEST_PASS_CLAIM.test(draft);
-  const claimsBuildPassed = BUILD_PASS_CLAIM.test(draft);
-  const claimsVerified = VERIFIED_CLAIM.test(draft);
+  const claimsTestsPassed = hasAffirmativeClaim(draft, TEST_PASS_CLAIM);
+  const claimsBuildPassed = hasAffirmativeClaim(draft, BUILD_PASS_CLAIM);
+  const claimsVerified = hasAffirmativeClaim(draft, VERIFIED_CLAIM);
   const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:run[_-]?)?(?:test|tests|vitest|jest|pytest|check)(?:s)?(?:$|[_-])/i);
   const buildEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:build|compile|typecheck)(?:$|[_-])/i);
   const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build)/i);
@@ -114,7 +135,7 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   if (!responseClarity && draft) issues.push('The response contains an unusually repeated character sequence and may be malformed.');
   const uniqueIssues = [...new Set(issues)];
   const dimensions = {
-    evidenceConsistency: base.failedToolNames.length === 0 || !SUCCESS_CLAIM.test(draft),
+    evidenceConsistency: base.failedToolNames.length === 0 || !hasAffirmativeClaim(draft, SUCCESS_CLAIM),
     completionClaims: !(claimsTestsPassed && !testsEvidence) && !(claimsBuildPassed && !buildEvidence) && !(claimsVerified && !verificationEvidence),
     constraintCoverage: missingConstraints.length === 0,
     responseClarity,
