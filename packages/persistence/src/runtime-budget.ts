@@ -5,7 +5,7 @@ import type { RecordStore } from './store.js';
 
 const COLLECTION = 'runtime_budget_runs';
 
-interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; }
+interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; taskId?: string; packageKey?: string; departmentId?: string; }
 interface BudgetRecord {
   id: string;
   runId: string;
@@ -20,6 +20,8 @@ interface BudgetRecord {
 export interface PersistentRuntimeBudgetMonitor extends RuntimeBudgetMonitor {
   recoverUncertain: (reservationId: string, actualMs: number, actualTokens: number) => void;
   snapshot: () => Readonly<BudgetRecord>;
+  attachTask: (reservationId: string, input: { taskId: string; packageKey: string; departmentId: string }) => void;
+  listReservations: () => readonly Readonly<Reservation>[];
 }
 export interface PersistentRuntimeBudgetOptions {
   store: RecordStore;
@@ -56,7 +58,10 @@ function validateRecord(value: unknown): BudgetRecord {
     if (!reservation || typeof reservation.id !== 'string' || !reservation.id.trim() ||
         !Number.isFinite(reservation.estimatedMs) || reservation.estimatedMs < 0 ||
         !Number.isFinite(reservation.estimatedTokens) || reservation.estimatedTokens < 0 ||
-        !['active', 'uncertain'].includes(reservation.state)) throw new Error('Invalid persisted budget reservation');
+        !['active', 'uncertain'].includes(reservation.state) ||
+        (reservation.taskId !== undefined && (typeof reservation.taskId !== 'string' || !reservation.taskId.trim())) ||
+        (reservation.packageKey !== undefined && (typeof reservation.packageKey !== 'string' || !reservation.packageKey.trim())) ||
+        (reservation.departmentId !== undefined && (typeof reservation.departmentId !== 'string' || !reservation.departmentId.trim()))) throw new Error('Invalid persisted budget reservation');
   }
   return structuredClone(item) as unknown as BudgetRecord;
 }
@@ -156,6 +161,17 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     reallocate(plan: Plan): RuntimeBudgetReallocation {
       return reallocateRuntimeBudget(plan, this.usage(), options.scheduleOptions);
     },
+    attachTask(reservationId, input) {
+      refresh();
+      if (!input || typeof input.taskId !== 'string' || !input.taskId.trim() || typeof input.packageKey !== 'string' || !input.packageKey.trim() || typeof input.departmentId !== 'string' || !input.departmentId.trim()) {
+        throw new Error('task recovery metadata requires taskId, packageKey and departmentId');
+      }
+      const reservation = record.reservations.find((item) => item.id === reservationId && item.state === 'active');
+      if (!reservation) throw new Error('active budget reservation not found: ' + reservationId);
+      record = { ...record, reservations: record.reservations.map((item) => item.id === reservationId ? { ...item, ...input } : item) };
+      save();
+    },
+    listReservations() { refresh(); return Object.freeze(record.reservations.map((item) => Object.freeze(structuredClone(item)))); },
     recoverUncertain(reservationId, actualMs, actualTokens) {
       refresh();
       if (!Number.isFinite(actualMs) || actualMs < 0 || !Number.isFinite(actualTokens) || actualTokens < 0) {
