@@ -23,6 +23,21 @@ describe('reasoning review', () => {
     }
   });
 
+  it('does not mistake explicitly negated success claims for success claims', () => {
+    for (const draft of [
+      'The operation did not complete successfully.',
+      'Tests did not pass, so verification remains pending.',
+      'সব কাজ শেষ হয়নি।',
+      'shob kaj sesh hoyni.',
+    ]) {
+      const review = reviewReasoningDraft({
+        draft,
+        toolResults: [{ name: 'write_file', result: { error: 'permission denied' } }],
+      });
+      assert.equal(review.acceptable, true, draft);
+    }
+  });
+
   it('allows an honest partial-result report after tool failure', () => {
     const review = reviewReasoningDraft({
       draft: 'The write was denied, so the file was not changed.',
