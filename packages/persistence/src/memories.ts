@@ -66,6 +66,24 @@ function bad(code: string, message: string): never {
   throw new VirError(message, { code, category: 'validation', retryable: false });
 }
 
+function validateCreateInput(input: unknown): asserts input is CreateMemoryInput {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    bad('INVALID_MEMORY', 'Memory input must be an object');
+  }
+  const value = input as Record<string, unknown>;
+  if (typeof value.content !== 'string') {
+    bad('INVALID_MEMORY', 'Memory content must be a string');
+  }
+  if (value.tags !== undefined && (!Array.isArray(value.tags) || !value.tags.every((tag) => typeof tag === 'string'))) {
+    bad('INVALID_MEMORY', 'Memory tags must be an array of strings');
+  }
+  for (const field of ['id', 'scopeId', 'source', 'supersedes'] as const) {
+    if (value[field] !== undefined && typeof value[field] !== 'string') {
+      bad('INVALID_MEMORY', field + ' must be a string');
+    }
+  }
+}
+
 function check(value: unknown): MemoryRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) bad('INVALID_MEMORY', 'Memory must be an object');
   const memory = value as Record<string, unknown>;
@@ -199,6 +217,7 @@ export function createPersistentMemoryStore(options: {
   };
 
   const create = (input: CreateMemoryInput): MemoryRecord => {
+    validateCreateInput(input);
     const timestamp = now();
     const memory = check({
       id: input.id ?? makeId(),
@@ -272,6 +291,7 @@ export function createPersistentMemoryStore(options: {
 
   return {
     remember(input) {
+      validateCreateInput(input);
       const content = input.content.trim();
       const scope = input.scope ?? 'global';
       const timestamp = now();
