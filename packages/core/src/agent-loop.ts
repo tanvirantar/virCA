@@ -65,7 +65,7 @@ function formatMemoryReferences(
   for (const memory of memories) {
     if (!memory || typeof memory.id !== 'string' || typeof memory.content !== 'string' ||
         typeof memory.kind !== 'string' || !Number.isFinite(memory.confidence)) continue;
-    const normalized = memory.content.trim().replace(/\\s+/g, ' ').toLowerCase();
+    const normalized = memory.content.trim().replace(/\s+/g, ' ').toLowerCase();
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     const content = memory.content.trim().slice(0, Math.min(1_200, remainingChars));
