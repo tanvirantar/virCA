@@ -90,6 +90,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       if ((input.outcome !== 'completed' && input.outcome !== 'failed') || !finite(input.actualDurationMs) || !finite(input.actualTokens)) {
         throw new Error('feedback requires a valid outcome and non-negative finite measurements');
       }
+      const workerId = input.workerId === undefined ? undefined : textValue(input.workerId, 'workerId');
       const alpha = input.alpha ?? 0.3;
       if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) throw new RangeError('alpha must be greater than 0 and at most 1');
       const timestamp = now();
@@ -103,8 +104,7 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       };
       options.store.put(ESTIMATES, estimate.id, estimate, { replace: true });
       let worker: PersistentWorkerPerformance | undefined;
-      if (input.workerId?.trim()) {
-        const workerId = textValue(input.workerId, 'workerId');
+      if (workerId) {
         const workerKey = 'worker_' + key(projectId, workerId);
         const previous = allWorkers().find((item) => item.id === workerKey);
         const samples = (previous?.samples ?? 0) + 1;
