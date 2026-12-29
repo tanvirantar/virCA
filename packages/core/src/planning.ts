@@ -33,6 +33,8 @@ export interface PlanProgress {
   failed: number;
   readyStepIds: string[];
   blockedStepIds: string[];
+  blockedReasons: Record<string, string[]>;
+  dependencyLayers: string[][];
   canComplete: boolean;
 }
 
@@ -117,18 +119,86 @@ export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
   return { id: 'plan_' + Date.now(), goal, steps, createdAt: new Date().toISOString(), source, replanCount: 0, maxReplans };
 }
 
-export function getReadyPlanSteps(plan: Plan): PlanStep[] {
+export interface PlanDependencyAnalysis {
+  valid: boolean;
+  errors: string[];
+  layers: string[][];
+  readyStepIds: string[];
+  blockedReasons: Record<string, string[]>;
+}
+
+/** Validates the dependency graph and computes deterministic topological layers. */
+export function analyzePlanDependencies(plan: Plan): PlanDependencyAnalysis {
+  const errors: string[] = [];
+  const byId = new Map<string, PlanStep>();
+  for (const step of plan.steps) {
+    if (!step.id || byId.has(step.id)) errors.push('duplicate or empty step id: ' + step.id);
+    byId.set(step.id, step);
+  }
+  const indegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const step of plan.steps) {
+    const deps = step.dependsOn ?? [];
+    if (new Set(deps).size !== deps.length) errors.push('duplicate dependencies for step ' + step.id);
+    indegree.set(step.id, deps.length);
+    for (const dep of deps) {
+      if (!byId.has(dep)) errors.push('unknown dependency ' + dep + ' for step ' + step.id);
+      if (dep === step.id) errors.push('self dependency for step ' + step.id);
+      const list = dependents.get(dep) ?? [];
+      list.push(step.id);
+      dependents.set(dep, list);
+    }
+  }
+  const remaining = new Map(indegree);
+  let frontier = plan.steps.filter((step) => (remaining.get(step.id) ?? 0) === 0).map((step) => step.id);
+  const layers: string[][] = [];
+  let visited = 0;
+  while (frontier.length) {
+    layers.push(frontier);
+    visited += frontier.length;
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const child of dependents.get(id) ?? []) {
+        const value = (remaining.get(child) ?? 0) - 1;
+        remaining.set(child, value);
+        if (value === 0) next.push(child);
+      }
+    }
+    frontier = next;
+  }
+  if (visited !== plan.steps.length) errors.push('dependency cycle detected');
   const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
-  return plan.steps.filter((step) => step.status === 'pending' && (step.dependsOn ?? []).every((id) => completed.has(id))).map((step) => ({ ...step }));
+  const blockedReasons: Record<string, string[]> = {};
+  const readyStepIds: string[] = [];
+  for (const step of plan.steps) {
+    if (step.status !== 'pending') continue;
+    const blockers = (step.dependsOn ?? []).filter((id) => !completed.has(id));
+    if (blockers.length) blockedReasons[step.id] = blockers.map((id) => {
+      const dependency = byId.get(id);
+      return dependency ? id + ' (' + dependency.status + ')' : id + ' (missing)';
+    });
+    else readyStepIds.push(step.id);
+  }
+  return { valid: errors.length === 0, errors: [...new Set(errors)], layers, readyStepIds: errors.length ? [] : readyStepIds, blockedReasons };
+}
+
+export function getReadyPlanSteps(plan: Plan): PlanStep[] {
+  const analysis = analyzePlanDependencies(plan);
+  if (!analysis.valid) return [];
+  const ready = new Set(analysis.readyStepIds);
+  return plan.steps.filter((step) => ready.has(step.id)).map((step) => ({ ...step }));
 }
 
 export function getPlanProgress(plan: Plan): PlanProgress {
   const count = (status: PlanStep['status']) => plan.steps.filter((step) => step.status === status).length;
-  const readyStepIds = getReadyPlanSteps(plan).map((step) => step.id);
+  const analysis = analyzePlanDependencies(plan);
+  const readyStepIds = analysis.valid ? analysis.readyStepIds : [];
   const failed = count('failed');
   const done = count('done');
   const blockedStepIds = plan.steps.filter((step) => step.status === 'pending' && !readyStepIds.includes(step.id)).map((step) => step.id);
-  return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, blockedStepIds, canComplete: plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
+  const blockedReasons = { ...analysis.blockedReasons };
+  if (!analysis.valid) for (const id of blockedStepIds) blockedReasons[id] = analysis.errors;
+  return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, blockedStepIds, blockedReasons, dependencyLayers: analysis.valid ? analysis.layers : [], canComplete: analysis.valid && plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
 }
 
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
