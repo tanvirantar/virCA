@@ -89,6 +89,24 @@ describe('reasoning quality controller', () => {
       assert.equal(report.dimensions.completionClaims, false, draft);
     }
   });
+  it('normalizes Unicode, case, and punctuation when checking explicit constraints', () => {
+    const report = reviewReasoningQuality({
+      draft: 'KEEP JSON—OUTPUT ONLY; preserve the public API.',
+      requiredConstraints: ['keep json output only', 'PRESERVE THE PUBLIC API'],
+    });
+    assert.equal(report.acceptable, true);
+    assert.deepEqual(report.missingConstraints, []);
+  });
+
+  it('detects missing required constraints after normalization', () => {
+    const report = reviewReasoningQuality({
+      draft: 'Keep JSON output.',
+      requiredConstraints: ['keep JSON output only', 'preserve public API'],
+    });
+    assert.equal(report.acceptable, false);
+    assert.deepEqual(report.missingConstraints, ['keep JSON output only', 'preserve public API']);
+  });
+
   it('accepts test-pass claims when a successful test tool is recorded', () => {
     const report = reviewReasoningQuality({ draft: 'All tests passed.', toolResults: [{ name: 'run_tests', result: { ok: true } }] });
     assert.equal(report.acceptable, true);
