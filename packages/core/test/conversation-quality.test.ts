@@ -417,6 +417,7 @@ describe('conversation quality routing', () => {
   it('retrieves memories using recent conversation context and bounds untrusted memory payloads', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-memory-context-'));
     let recallQuery = '';
+    let recallOptions: any;
     let observed: any;
     const provider = {
       invoke: async (request: any) => {
@@ -429,9 +430,11 @@ describe('conversation quality routing', () => {
       root,
       messages: [{ role: 'user', content: 'I am building a compiler named Cedar and need help with its parser.' }],
       prompt: 'continue',
+      memoryScopeId: 'virca-project',
       memoryStore: {
-        recall: (query: string) => {
+        recall: (query: string, options?: any) => {
           recallQuery = query;
+          recallOptions = options;
           return [
             { id: 'm1', content: 'Cedar parser uses Pratt parsing.', kind: 'project', confidence: 0.9 },
             { id: 'm2', content: 'Cedar parser uses Pratt parsing.', kind: 'project', confidence: 0.8 },
@@ -444,6 +447,9 @@ describe('conversation quality routing', () => {
     });
     assert.match(recallQuery, /Cedar/);
     assert.match(recallQuery, /continue/);
+    assert.equal(recallOptions.scope, 'project');
+    assert.equal(recallOptions.scopeId, 'virca-project');
+    assert.equal(recallOptions.recencyHalfLifeMs, 30 * 24 * 60 * 60 * 1000);
     const contextual = observed.messages.find((message: any) =>
       message.role === 'user' && String(message.content).includes('Relevant persistent memories'),
     )?.content ?? '';
