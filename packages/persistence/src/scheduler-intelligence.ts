@@ -42,6 +42,7 @@ export interface PersistentSchedulerIntelligenceStore {
   getWorkerPerformance(input: { projectId: string; workerId: string }): PersistentWorkerPerformance | undefined;
   listWorkerPerformance(input: { projectId: string; limit?: number }): readonly PersistentWorkerPerformance[];
   getStepEstimate(input: { projectId: string; planId: string; stepId: string }): PersistentStepEstimate | undefined;
+  applyEstimates<T extends { id: string; steps: Array<{ id: string; estimatedDurationMs?: number; estimatedTokens?: number }> }>(plan: T, projectId: string): T;
   pruneExpired(): number;
 }
 function textValue(value: unknown, field: string): string {
@@ -139,6 +140,22 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       const stepId = textValue(input.stepId, 'stepId');
       const item = allEstimates().find((entry) => entry.projectId === projectId && entry.planId === planId && entry.stepId === stepId);
       return item ? structuredClone(item) : undefined;
+    },
+    applyEstimates(plan, projectIdInput) {
+      const projectId = textValue(projectIdInput, 'projectId');
+      const estimates = allEstimates().filter((item) => item.projectId === projectId && item.planId === plan.id);
+      const byStep = new Map(estimates.map((item) => [item.stepId, item] as const));
+      return {
+        ...plan,
+        steps: plan.steps.map((step) => {
+          const estimate = byStep.get(step.id);
+          return estimate ? {
+            ...step,
+            estimatedDurationMs: estimate.estimatedDurationMs,
+            estimatedTokens: estimate.estimatedTokens,
+          } : { ...step };
+        }),
+      };
     },
     pruneExpired() {
       const cutoff = now() - MAX_AGE_MS;
