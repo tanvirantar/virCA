@@ -3,6 +3,7 @@ import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
 import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
+import { selectReasoningStrategy, formatReasoningStrategy } from './reasoning-strategy.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
 import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
@@ -349,6 +350,15 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       try { options.memoryStore.remember({ content: explicitMemory[1]!.trim(), kind: 'fact', scope: options.memoryScopeId ? 'project' : 'global', scopeId: options.memoryScopeId, importance: 0.85, confidence: 0.9, source: 'explicit-user-instruction' }); }
       catch { /* Best-effort capture must not block the agent. */ }
     }
+  }
+  const strategyPrompt = options.prompt ?? [...(options.messages ?? options.transcript ?? [])].reverse().find((message: any) => message?.role === 'user' && typeof message?.content === 'string')?.content ?? '';
+  if (String(strategyPrompt).trim()) {
+    const strategy = selectReasoningStrategy({
+      prompt: String(strategyPrompt),
+      history: (options.messages ?? options.transcript ?? []).map((message: any) => ({ role: message?.role, content: typeof message?.content === 'string' ? message.content : '' })),
+      hasTools: tools.length > 0,
+    });
+    sysParts.push(formatReasoningStrategy(strategy));
   }
   const systemPrompt = sysParts.join('\n\n');
 
