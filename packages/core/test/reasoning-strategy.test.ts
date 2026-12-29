@@ -63,6 +63,20 @@ describe('reasoning strategy selection', () => {
     }
   });
 
+  it('routes confirmations when prior context is supplied by a resumed session', () => {
+    const restoredSessionHistory = [
+      { role: 'user', content: 'Implement the remaining AI Brain improvements.' },
+      { role: 'assistant', content: 'The next implementation batch is ready.' },
+    ];
+    const result = selectReasoningStrategy({
+      prompt: 'do',
+      hasTools: true,
+      history: restoredSessionHistory,
+    });
+    assert.equal(result.strategy, 'plan_and_execute');
+    assert.match(result.guidance.join(' '), /unfinished portion/);
+  });
+
   it('does not treat an isolated short confirmation as authorization to execute', () => {
     assert.notEqual(selectReasoningStrategy({ prompt: 'do', hasTools: true }).strategy, 'plan_and_execute');
     assert.notEqual(selectReasoningStrategy({
