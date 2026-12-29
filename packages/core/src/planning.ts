@@ -307,7 +307,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   const duration = (step: PlanStep) => step.estimatedDurationMs ?? defaultStepDurationMs;
   const tokens = (step: PlanStep) => step.estimatedTokens ?? defaultStepTokens;
   const batches: ExecutionScheduleBatch[] = [];
-  const mutableLoads = new Map(workers.map((worker) => [worker.workerId, worker.inFlight]));
+  const mutableLoads = new Map(workers.map((worker) => [worker.workerId, worker.inFlight] as const));
   const budgetBlockedReasons: Record<string, string[]> = {};
   const avoidFileConflicts = options.avoidFileConflicts !== false;
   let consumedMs = 0, consumedTokens = 0, guard = 0;
