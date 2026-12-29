@@ -85,7 +85,11 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|chara|rakhbe|bojay rakhbe)\b)/i;
   const constraints: string[] = [];
   const decisions: string[] = [];
-  for (const request of activeRequests) {
+  // Keep constraints from the full user history: a correction replaces the
+  // conflicting goal, not unrelated requirements stated earlier. The summary
+  // labels these as transcript-derived and explicitly gives newer corrections
+  // precedence when two constraints cannot both hold.
+  for (const request of userRequests) {
     if (constraintPattern.test(request) && !constraints.includes(request)) constraints.push(request.slice(0, 700));
   }
 
