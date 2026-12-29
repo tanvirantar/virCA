@@ -190,7 +190,11 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       let removed = 0;
       for (const item of [...allWorkers(), ...allEstimates()]) if (item.updatedAt < cutoff) {
         const collection = 'workerId' in item ? WORKERS : ESTIMATES;
-        try { options.store.delete(collection, item.id); removed++; } catch { /* concurrent deletion */ }
+        try {
+          // Never prune a record that was refreshed by a concurrent scheduler.
+          // A busy FileStore lock returns false and can be retried by a later prune pass.
+          if (options.store.compareAndDelete(collection, item.id, item.revision)) removed++;
+        } catch { /* concurrent deletion or transient storage failure */ }
       }
       return removed;
     },
