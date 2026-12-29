@@ -51,6 +51,7 @@ export interface DepartmentExecutionResult {
   approvals?: readonly { approvalId: string; action: string; resource: string; departmentName: string; summary: string }[];
   verification?: { status: string; failedChecks: string[] };
   rollback?: { attempted: boolean; available: boolean; restored: string[]; failed: string[] };
+  metrics?: { workerId: string; durationMs: number; tokensUsed?: number };
 }
 
 function fail(message: string): never {
@@ -399,7 +400,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     // Reserve a real active hierarchy path before dispatch so concurrent work can balance across branches.
     const chainIds = resolveChainIds(departmentId);
     reserveHierarchy(chainIds);
-    let workerResult: { status: string; output?: unknown; error?: unknown };
+    let workerResult: { status: string; output?: unknown; error?: unknown; metrics?: { workerId: string; durationMs: number; tokensUsed?: number } };
     const __completedSteps = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
     const __skipWorker = isResume && __completedSteps.has('change') && task.result !== undefined;
     const __skipVerify = isResume && __completedSteps.has('verify');
@@ -459,7 +460,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
             timeoutMs: 30000,
             ...(parentSignal ? { signal: parentSignal } : {}),
           });
-          workerResult = { status: r.status, output: r.output, error: r.error };
+          workerResult = { status: r.status, output: r.output, error: r.error, metrics: r.metrics ? { workerId: r.metrics.workerId, durationMs: r.metrics.durationMs, ...(r.metrics.tokensUsed !== undefined ? { tokensUsed: r.metrics.tokensUsed } : {}) } : undefined };
         } finally {
           const remaining = Math.max(0, (workerInFlight.get(workerId) ?? 1) - 1);
           if (remaining === 0) workerInFlight.delete(workerId);
@@ -867,7 +868,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
 
     auditEvent('department.finish', { taskId: task.id, departmentId, status: finalStatus });
 
-    return Object.freeze({ taskId: task.id, departmentReport, status: finalStatus as any, verification, rollback: failed ? rollback : { attempted: false, available: false, restored: [], failed: [] } });
+    return Object.freeze({ taskId: task.id, departmentReport, status: finalStatus as any, verification, rollback: failed ? rollback : { attempted: false, available: false, restored: [], failed: [] }, ...(workerResult.metrics ? { metrics: workerResult.metrics } : {}) });
 
     auditEvent('department.finish', { taskId: task.id, departmentId, status: deptStatus });
 
