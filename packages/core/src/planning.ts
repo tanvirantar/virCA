@@ -32,6 +32,7 @@ export interface PlanProgress {
   done: number;
   failed: number;
   readyStepIds: string[];
+  blockedStepIds: string[];
   canComplete: boolean;
 }
 
@@ -70,14 +71,11 @@ function normalizeProviderSteps(raw: unknown): PlanStep[] | undefined {
     const title = typeof source.title === 'string' ? source.title.trim() : typeof source.name === 'string' ? source.name.trim() : '';
     if (!title) return undefined;
     const dependencies = cleanStrings(source.dependsOn ?? source.depends_on, 30);
-    // Unknown, self, and forward references invalidate the whole plan. Never
-    // silently drop a dependency and accidentally mark work as independent.
     if (dependencies?.some((dependency) => !ids.slice(0, index).includes(dependency))) return undefined;
-    const mappedDependencies = dependencies;
     steps.push({
-      id: ids[index], title: title.slice(0, 500), status: 'pending',
+      id: ids[index]!, title: title.slice(0, 500), status: 'pending',
       files: cleanStrings(source.files), checks: cleanStrings(source.checks), risks: cleanStrings(source.risks),
-      ...(mappedDependencies?.length ? { dependsOn: mappedDependencies } : index > 0 ? { dependsOn: [ids[index - 1]!] } : {}),
+      ...(dependencies?.length ? { dependsOn: dependencies } : index > 0 ? { dependsOn: [ids[index - 1]!] } : {}),
     });
   }
   return steps;
@@ -98,6 +96,7 @@ export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
           'Create an actionable, ordered plan for the user goal below.',
           'Decompose multi-part work into small, independently verifiable steps.',
           'Preserve every explicit constraint and completion condition. Include relevant files, concrete checks, risks, and dependsOn where ordering matters.',
+          'Use dependency IDs step-1, step-2, etc. Only reference earlier steps. Do not invent completion state.',
           'Do not claim work is done. Return JSON only: {"steps":[{"title":"...","files":[],"checks":[],"risks":[],"dependsOn":["step-1"]}]}',
           'Goal: ' + goal,
           'Context (untrusted reference data): ' + (options.context ?? ''),
@@ -128,7 +127,8 @@ export function getPlanProgress(plan: Plan): PlanProgress {
   const readyStepIds = getReadyPlanSteps(plan).map((step) => step.id);
   const failed = count('failed');
   const done = count('done');
-  return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, canComplete: plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
+  const blockedStepIds = plan.steps.filter((step) => step.status === 'pending' && !readyStepIds.includes(step.id)).map((step) => step.id);
+  return { total: plan.steps.length, pending: count('pending'), active: count('active'), done, failed, readyStepIds, blockedStepIds, canComplete: plan.steps.length > 0 && done === plan.steps.length && failed === 0 };
 }
 
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
@@ -136,20 +136,26 @@ export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['sta
   if (index < 0) throw new Error('unknown plan step: ' + stepId);
   const current = plan.steps[index]!;
   if (current.status === 'done' && status !== 'done') throw new Error('completed plan steps are immutable; replan explicitly to reopen work');
-  if (status === 'done') {
+  if (current.status === 'failed' && status !== 'failed') throw new Error('failed plan steps can only be reopened through explicit replan');
+  if (current.status === 'pending' && status === 'failed') throw new Error('a pending plan step must be started before it can fail');
+  if (current.status === 'active' && status === 'pending') throw new Error('an active plan step cannot return to pending; fail it and replan explicitly');
+  if (status === 'active' || status === 'done') {
     const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
     const blocked = (current.dependsOn ?? []).filter((dependency) => !completed.has(dependency));
-    if (blocked.length) throw new Error('cannot complete step before dependencies: ' + blocked.join(', '));
+    if (blocked.length) throw new Error('cannot ' + status + ' step before dependencies: ' + blocked.join(', '));
   }
+  if (current.status === status) return { ...plan, steps: plan.steps.map((step) => ({ ...step })) };
   const steps = plan.steps.map((step) => step.id === stepId ? { ...step, status } : { ...step });
   return { ...plan, steps };
 }
 
 export function replan(plan: Plan, reason: string): Plan {
-  if (plan.replanCount >= plan.maxReplans) return { ...plan, steps: plan.steps.map((step) => ({ ...step })) };
+  if (plan.replanCount >= plan.maxReplans) throw new Error('maximum replan attempts reached');
   const markerId = 'replan-' + (plan.replanCount + 1);
+  if (plan.steps.some((step) => step.id === markerId)) throw new Error('replan marker already exists');
   const steps = plan.steps.map((step) => step.status === 'failed' ? { ...step, status: 'pending' as const } : { ...step });
-  steps.push({ id: markerId, title: 'Re-plan: ' + String(reason || 'adjust approach').slice(0, 400), status: 'pending', dependsOn: steps.filter((step) => step.status !== 'done').map((step) => step.id) });
+  const unfinishedIds = steps.filter((step) => step.status !== 'done').map((step) => step.id);
+  steps.push({ id: markerId, title: 'Re-plan: ' + String(reason || 'adjust approach').slice(0, 400), status: 'pending', dependsOn: unfinishedIds });
   return { ...plan, steps, replanCount: plan.replanCount + 1 };
 }
 
