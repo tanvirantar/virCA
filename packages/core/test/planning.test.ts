@@ -372,4 +372,40 @@ describe('planning', () => {
     }] }), /matching metrics/);
   });
 
+
+  it('adapts parallel capacity to repeated worker failures without removing recovery capacity', () => {
+    const plan = {
+      id: 'adaptive-capacity', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: Array.from({ length: 8 }, (_, index) => ({ id: 's' + index, title: 'Step ' + index, status: 'pending' as const })),
+    };
+    const schedule = createExecutionSchedule(plan, {
+      maxParallel: 8,
+      minimumWorkerReliability: 0.5,
+      workers: [
+        { workerId: 'unstable', capacity: 4, inFlight: 0, performance: {
+          workerId: 'unstable', samples: 5, successes: 1, failures: 4, averageDurationMs: 100, averageTokens: 50, reliability: 0.2,
+        } },
+        { workerId: 'healthy', capacity: 4, inFlight: 0, performance: {
+          workerId: 'healthy', samples: 5, successes: 5, failures: 0, averageDurationMs: 100, averageTokens: 50, reliability: 1,
+        } },
+      ],
+    });
+    assert.equal(schedule.effectiveParallelCapacity, 6);
+    assert.equal(schedule.batches[0]?.stepIds.length, 6);
+    assert.equal(Object.values(schedule.batches[0]?.workerAssignments ?? {}).filter((id) => id === 'unstable').length, 2);
+    assert.equal(Object.values(schedule.batches[0]?.workerAssignments ?? {}).filter((id) => id === 'healthy').length, 4);
+  });
+
+  it('keeps configured concurrency for unknown or insufficient worker history', () => {
+    const plan = {
+      id: 'adaptive-unknown', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }, { id: 'b', title: 'B', status: 'pending' as const }],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      maxParallel: 2,
+      workers: [{ workerId: 'new-worker', capacity: 2, inFlight: 0 }],
+    });
+    assert.equal(schedule.effectiveParallelCapacity, 2);
+  });
+
 });
