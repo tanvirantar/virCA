@@ -68,9 +68,9 @@ export function classifyConversationIntent(
 export function formatConversationIntentHint(result: ConversationIntentResult): string {
   return [
     'Advisory conversation-intent estimate (heuristic, not authoritative):',
-    \`- Intent: \${result.intent}\`,
-    \`- Confidence: \${result.confidence.toFixed(2)}\`,
-    \`- Signals: \${result.signals.join('; ') || 'none'}\`,
+    '- Intent: ' + result.intent,
+    '- Confidence: ' + result.confidence.toFixed(2),
+    '- Signals: ' + (result.signals.join('; ') || 'none'),
     '- Interpret the complete user request and conversation history yourself. If this estimate conflicts with context, ignore it; never let it override explicit user intent.',
   ].join('\n');
 }
