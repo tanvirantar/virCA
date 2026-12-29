@@ -496,4 +496,20 @@ describe('planning', () => {
     assert.deepEqual(schedule.budgetAllocations, {});
   });
 
+
+  it('redistributes unused budget from small tasks without exceeding task demand', () => {
+    const plan = {
+      id: 'budget-redistribution', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'small', title: 'Small', status: 'pending' as const, estimatedTokens: 100, estimatedDurationMs: 100 },
+        { id: 'large', title: 'Large', status: 'pending' as const, estimatedTokens: 900, estimatedDurationMs: 900 },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, { budgetTokens: 500, budgetMs: 500 });
+    assert.equal(schedule.budgetAllocations.small?.budgetTokens, 100);
+    assert.equal(schedule.budgetAllocations.large?.budgetTokens, 400);
+    assert.equal(schedule.budgetAllocations.small?.budgetMs, 100);
+    assert.equal(schedule.budgetAllocations.large?.budgetMs, 400);
+  });
+
 });
