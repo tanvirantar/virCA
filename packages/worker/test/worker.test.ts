@@ -31,6 +31,34 @@ describe('@virca/worker - engine', () => {
     assert.equal(r.output, 'ok');
   });
 
+  it('emits measured runtime metrics without trusting guessed token counts', async () => {
+    const events: Array<{ workerId: string; status: string; durationMs: number; tokensUsed?: number }> = [];
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => ({ text: 'ok', usage: { total_tokens: 37 } }) }));
+    const eng = createWorkerEngine({
+      registry: reg,
+      clock: (() => { let now = 100; return () => now++; })(),
+      measureTokens: (output) => (output as { usage?: { total_tokens?: number } }).usage?.total_tokens,
+      onMetrics: (metrics) => { events.push(metrics); },
+    });
+    const result = await eng.run({ workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'metrics', timeoutMs: 1000 });
+    assert.equal(result.status, 'success');
+    assert.equal(result.metrics?.workerId, 'w1');
+    assert.equal(result.metrics?.tokensUsed, 37);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.tokensUsed, 37);
+    assert.ok((events[0]?.durationMs ?? -1) >= 0);
+  });
+
+  it('does not fail worker execution when metrics callback throws', async () => {
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker());
+    const eng = createWorkerEngine({ registry: reg, onMetrics: () => { throw new Error('monitor unavailable'); } });
+    const result = await eng.run({ workerId: 'w1', input: 1, actor: { kind: 'user', id: 'u', capabilities: [] }, correlationId: 'metrics-error' });
+    assert.equal(result.status, 'success');
+    assert.equal(result.metrics?.status, 'success');
+  });
+
   it('input validation failure, execute not called', async () => {
     let called = false;
     const w = makeWorker({
