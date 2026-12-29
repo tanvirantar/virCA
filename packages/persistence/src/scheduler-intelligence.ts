@@ -16,6 +16,7 @@ export interface PersistentWorkerPerformance {
   averageTokens: number;
   reliability: number;
   updatedAt: number;
+  revision: number;
 }
 export interface PersistentStepEstimate {
   id: string;
@@ -26,6 +27,7 @@ export interface PersistentStepEstimate {
   estimatedDurationMs: number;
   estimatedTokens: number;
   updatedAt: number;
+  revision: number;
 }
 export interface SchedulerFeedbackInput {
   projectId: string;
@@ -65,18 +67,41 @@ function validateWorker(value: unknown): PersistentWorkerPerformance {
       (item.successes as number) + (item.failures as number) !== item.samples ||
       !finite(item.averageDurationMs) || !finite(item.averageTokens) ||
       typeof item.reliability !== 'number' || item.reliability < 0 || item.reliability > 1 ||
-      !finite(item.updatedAt)) throw new Error('Invalid worker performance fields');
+      !finite(item.updatedAt) || !Number.isInteger(item.revision) || (item.revision as number) < 1) throw new Error('Invalid worker performance fields');
   return structuredClone(item) as unknown as PersistentWorkerPerformance;
 }
 function validateEstimate(value: unknown): PersistentStepEstimate {
   const item = record(value, 'step estimate');
   if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.planId !== 'string' ||
       typeof item.stepId !== 'string' || !Number.isInteger(item.samples) || (item.samples as number) < 1 ||
-      !finite(item.estimatedDurationMs) || !finite(item.estimatedTokens) || !finite(item.updatedAt)) {
+      !finite(item.estimatedDurationMs) || !finite(item.estimatedTokens) || !finite(item.updatedAt) ||
+      !Number.isInteger(item.revision) || (item.revision as number) < 1) {
     throw new Error('Invalid step estimate fields');
   }
   return structuredClone(item) as unknown as PersistentStepEstimate;
 }
+function updateRecord<T extends { id: string; revision: number }>(
+  store: RecordStore,
+  collection: string,
+  id: string,
+  build: (current: T | undefined) => T,
+): T {
+  // CAS retries prevent independent scheduler instances from silently losing
+  // feedback when they update the same worker or step estimate concurrently.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const raw = store.get(collection, id);
+    const current = raw === undefined ? undefined : raw as T;
+    if (current !== undefined && (!Number.isInteger(current.revision) || current.revision < 1)) {
+      throw new Error('Legacy scheduler record requires explicit migration before concurrent updates');
+    }
+    const next = build(current);
+    const expected = current?.revision ?? null;
+    const value = { ...next, revision: (expected ?? 0) + 1 };
+    if (store.compareAndSwap(collection, id, expected, value)) return value as T;
+  }
+  throw new Error('Scheduler feedback update remained contended after bounded CAS retries');
+}
+
 /** Stores only aggregate metrics and estimates, never prompts, tool arguments, or outputs. */
 export function createPersistentSchedulerIntelligenceStore(options: { store: RecordStore; now?: () => number }): PersistentSchedulerIntelligenceStore {
   const now = options.now ?? Date.now;
@@ -95,28 +120,27 @@ export function createPersistentSchedulerIntelligenceStore(options: { store: Rec
       if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) throw new RangeError('alpha must be greater than 0 and at most 1');
       const timestamp = now();
       const estimateId = 'estimate_' + key(projectId, planId, stepId);
-      const oldEstimate = allEstimates().find((item) => item.id === estimateId);
       const blend = (prior: number | undefined, actual: number) => Math.max(0, Math.round(prior === undefined ? actual : prior * (1 - alpha) + actual * alpha));
-      const estimate: PersistentStepEstimate = {
+      const estimate = updateRecord<PersistentStepEstimate>(options.store, ESTIMATES, estimateId, (oldEstimate) => ({
         id: estimateId, projectId, planId, stepId, samples: (oldEstimate?.samples ?? 0) + 1,
         estimatedDurationMs: blend(oldEstimate?.estimatedDurationMs, input.actualDurationMs),
-        estimatedTokens: blend(oldEstimate?.estimatedTokens, input.actualTokens), updatedAt: timestamp,
-      };
-      options.store.put(ESTIMATES, estimate.id, estimate, { replace: true });
+        estimatedTokens: blend(oldEstimate?.estimatedTokens, input.actualTokens),
+        updatedAt: timestamp, revision: oldEstimate?.revision ?? 0,
+      }));
       let worker: PersistentWorkerPerformance | undefined;
       if (workerId) {
         const workerKey = 'worker_' + key(projectId, workerId);
-        const previous = allWorkers().find((item) => item.id === workerKey);
-        const samples = (previous?.samples ?? 0) + 1;
-        const successes = (previous?.successes ?? 0) + (input.outcome === 'completed' ? 1 : 0);
-        const failures = (previous?.failures ?? 0) + (input.outcome === 'failed' ? 1 : 0);
-        worker = {
-          id: workerKey, projectId, workerId, samples, successes, failures,
-          averageDurationMs: blend(previous?.averageDurationMs, input.actualDurationMs),
-          averageTokens: blend(previous?.averageTokens, input.actualTokens),
-          reliability: successes / samples, updatedAt: timestamp,
-        };
-        options.store.put(WORKERS, worker.id, worker, { replace: true });
+        worker = updateRecord<PersistentWorkerPerformance>(options.store, WORKERS, workerKey, (previous) => {
+          const samples = (previous?.samples ?? 0) + 1;
+          const successes = (previous?.successes ?? 0) + (input.outcome === 'completed' ? 1 : 0);
+          const failures = (previous?.failures ?? 0) + (input.outcome === 'failed' ? 1 : 0);
+          return {
+            id: workerKey, projectId, workerId, samples, successes, failures,
+            averageDurationMs: blend(previous?.averageDurationMs, input.actualDurationMs),
+            averageTokens: blend(previous?.averageTokens, input.actualTokens),
+            reliability: successes / samples, updatedAt: timestamp, revision: previous?.revision ?? 0,
+          };
+        });
       }
       return { ...(worker ? { worker: structuredClone(worker) } : {}), estimate: structuredClone(estimate) };
     },
