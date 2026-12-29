@@ -1,7 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
-import { adviseFailureRecovery, selectRecoveryStrategies } from './failure-recovery.js';
+import { adviseFailureRecovery, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -461,6 +461,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   let reason = 'completed';
   const finalTextHolder = { text: '' };
   const seenFailures = new Map<string, number>();
+  const recoveryLedger = createRecoveryLedger();
   let retried = false;
   let pushbackCount = 0;
   let reasoningReviewRetried = false;
@@ -710,7 +711,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       // repeated failure detection
       const sig = name + '::' + JSON.stringify(args);
       if (result && (result.error || result.ok === false || result.denied)) {
-        const n = (seenFailures.get(sig) ?? 0) + 1;
+        const ledgerEntry = recordRecoveryFailure(recoveryLedger, name, args, result);
+        const n = Math.max((seenFailures.get(sig) ?? 0) + 1, ledgerEntry.failures);
         seenFailures.set(sig, n);
         const recovery = adviseFailureRecovery(result);
         const recoveryKey = name + '::' + recovery.category;
@@ -728,13 +730,16 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
           const blocked = strategy.blocked.length
             ? ' Blocked alternatives requiring separate authorization or posing destructive risk: ' + strategy.blocked.map((item) => item.name + ' (' + item.reason + ')').join('; ') + '.'
             : '';
-          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
+          const repeated = summarizeRecoveryLedger(recoveryLedger);
+          const learned = repeated.length ? ' Run-local repeated-failure learning: ' + repeated.join(' ') : '';
+          const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + learned + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
           messages.push({ role: 'system', content: guidance });
           transcript.push({ role: 'system', content: 'Failure recovery guidance added for ' + name + ' (' + recovery.category + ').' });
         }
         if (n >= 3) { reason = 'repeated_failures'; break; }
       } else {
         seenFailures.delete(sig);
+        recordRecoverySuccess(recoveryLedger, name, args);
       }
     }
     persistNewMessages();
