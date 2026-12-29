@@ -145,7 +145,7 @@ export function adaptReasoningStrategy(input: AdaptiveReasoningInput): Reasoning
   const outcome = input.latestToolOutcome?.result as any;
   const failed = !!outcome && typeof outcome === 'object' &&
     (outcome.error != null || outcome.ok === false || outcome.denied === true || outcome.cancelled === true || outcome.failed === true);
-  const correction = /\b(actually|instead|correction|change of plan|not that|I meant|rather)\b|(?:না\s*[,،:-].{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে).{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|সংশোধন|ভুল হয়েছে)|\b(?:na[, :-].{0,180}(?:bolte cheyechi|amar mane|meant)|ashole.{0,120}(?:bolte cheyechi|vul hoyeche)|amar mane.{0,120}bolte cheyechi)\b/i.test(latestUserMessage);
+  const correction = /\b(actually|instead|correction|change of plan|not that|I meant|rather)\b|(?:না\s*[,،:-].{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে).{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|সংশোধন|ভুল হয়েছে)|\b(?:na[, :-].{0,180}(?:bolte cheyechi|bolechi|amar mane|meant)|ashole.{0,120}(?:bolte cheyechi|bolechi|vul hoyeche)|amar mane.{0,120}(?:bolte cheyechi|bolechi))\b/i.test(latestUserMessage);
   let next = current;
   let reason = '';
   if (failed) {
