@@ -516,6 +516,9 @@ export interface RuntimeBudgetUsage {
   /** Measured cumulative usage so far. */
   consumedMs: number;
   consumedTokens: number;
+  /** Estimated resources held by currently admitted executions. */
+  reservedMs?: number;
+  reservedTokens?: number;
 }
 
 export interface RuntimeWorkerMetric {
@@ -526,7 +529,10 @@ export interface RuntimeWorkerMetric {
 }
 
 export interface RuntimeBudgetMonitor {
-  record: (metric: RuntimeWorkerMetric) => void;
+  /** Atomically holds estimated resources before an execution starts. */
+  reserve: (reservationId: string, estimatedMs: number, estimatedTokens: number) => boolean;
+  /** Settles a reservation and replaces its estimate with measured usage. */
+  record: (metric: RuntimeWorkerMetric, reservationId?: string) => void;
   usage: () => RuntimeBudgetUsage;
   reallocate: (plan: Plan) => RuntimeBudgetReallocation;
 }
@@ -543,17 +549,35 @@ export function createRuntimeBudgetMonitor(
   }
   let consumedMs = 0;
   let consumedTokens = 0;
+  const reservations = new Map<string, { ms: number; tokens: number }>();
   return {
-    record(metric) {
+    reserve(reservationId, estimatedMs, estimatedTokens) {
+      if (!reservationId.trim() || reservations.has(reservationId) || !Number.isFinite(estimatedMs) || estimatedMs < 0 || !Number.isFinite(estimatedTokens) || estimatedTokens < 0) {
+        throw new RangeError('budget reservation requires a unique ID and valid non-negative estimates');
+      }
+      const reservedMs = [...reservations.values()].reduce((sum, item) => sum + item.ms, 0);
+      const reservedTokens = [...reservations.values()].reduce((sum, item) => sum + item.tokens, 0);
+      if (consumedMs + reservedMs + estimatedMs > totalBudgetMs || consumedTokens + reservedTokens + estimatedTokens > totalBudgetTokens) return false;
+      reservations.set(reservationId, { ms: estimatedMs, tokens: estimatedTokens });
+      return true;
+    },
+    record(metric, reservationId) {
       if (!metric.workerId.trim() || !Number.isFinite(metric.durationMs) || metric.durationMs < 0 ||
           (metric.tokensUsed !== undefined && (!Number.isFinite(metric.tokensUsed) || metric.tokensUsed < 0))) {
         throw new RangeError('runtime worker metrics must be valid non-negative measurements');
       }
+      if (reservationId !== undefined && !reservations.has(reservationId)) throw new Error('unknown budget reservation: ' + reservationId);
+      if (reservationId !== undefined) reservations.delete(reservationId);
       consumedMs += metric.durationMs;
       if (metric.tokensUsed !== undefined) consumedTokens += metric.tokensUsed;
     },
     usage() {
-      return { totalBudgetMs, totalBudgetTokens, consumedMs, consumedTokens };
+      const reserved = [...reservations.values()];
+      return {
+        totalBudgetMs, totalBudgetTokens, consumedMs, consumedTokens,
+        reservedMs: reserved.reduce((sum, item) => sum + item.ms, 0),
+        reservedTokens: reserved.reduce((sum, item) => sum + item.tokens, 0),
+      };
     },
     reallocate(plan) {
       return reallocateRuntimeBudget(plan, this.usage(), options);
@@ -585,8 +609,11 @@ export function reallocateRuntimeBudget(
   for (const [name, value] of Object.entries(usage)) {
     if (!Number.isFinite(value) || value < 0) throw new RangeError(name + ' must be a non-negative finite number');
   }
-  const remainingMs = Math.max(0, usage.totalBudgetMs - usage.consumedMs);
-  const remainingTokens = Math.max(0, usage.totalBudgetTokens - usage.consumedTokens);
+  const reservedMs = usage.reservedMs ?? 0;
+  const reservedTokens = usage.reservedTokens ?? 0;
+  if (!Number.isFinite(reservedMs) || reservedMs < 0 || !Number.isFinite(reservedTokens) || reservedTokens < 0) throw new RangeError('reserved runtime budgets must be non-negative finite numbers');
+  const remainingMs = Math.max(0, usage.totalBudgetMs - usage.consumedMs - reservedMs);
+  const remainingTokens = Math.max(0, usage.totalBudgetTokens - usage.consumedTokens - reservedTokens);
   const schedule = createExecutionSchedule(plan, {
     ...options,
     budgetMs: remainingMs,
