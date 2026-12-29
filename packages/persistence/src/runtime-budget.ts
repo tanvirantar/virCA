@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+const PROCESS_INSTANCE_ID = randomUUID();
 import { reallocateRuntimeBudget } from '@virca/core';
 import type { ExecutionScheduleOptions, Plan, RuntimeBudgetMonitor, RuntimeBudgetReallocation, RuntimeBudgetUsage, RuntimeWorkerMetric } from '@virca/core';
 import type { RecordStore } from './store.js';
 
 const COLLECTION = 'runtime_budget_runs';
 
-interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; taskId?: string; packageKey?: string; departmentId?: string; }
+interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; taskId?: string; packageKey?: string; departmentId?: string; ownerId?: string; }
 interface BudgetRecord {
   id: string;
   runId: string;
@@ -61,7 +62,8 @@ function validateRecord(value: unknown): BudgetRecord {
         !['active', 'uncertain'].includes(reservation.state) ||
         (reservation.taskId !== undefined && (typeof reservation.taskId !== 'string' || !reservation.taskId.trim())) ||
         (reservation.packageKey !== undefined && (typeof reservation.packageKey !== 'string' || !reservation.packageKey.trim())) ||
-        (reservation.departmentId !== undefined && (typeof reservation.departmentId !== 'string' || !reservation.departmentId.trim()))) throw new Error('Invalid persisted budget reservation');
+        (reservation.departmentId !== undefined && (typeof reservation.departmentId !== 'string' || !reservation.departmentId.trim())) ||
+        (reservation.ownerId !== undefined && (typeof reservation.ownerId !== 'string' || !reservation.ownerId.trim()))) throw new Error('Invalid persisted budget reservation');
   }
   return structuredClone(item) as unknown as BudgetRecord;
 }
@@ -91,7 +93,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     }
     let changed = false;
     record = { ...record, reservations: record.reservations.map((reservation) => {
-      if (reservation.state === 'active') { changed = true; return { ...reservation, state: 'uncertain' as const }; }
+      if (reservation.state === 'active' && reservation.ownerId !== PROCESS_INSTANCE_ID) { changed = true; return { ...reservation, state: 'uncertain' as const }; }
       return reservation;
     }) };
     if (changed) save();
@@ -122,7 +124,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       const held = reserved();
       if (record.consumedMs + held.ms + estimatedMs > record.totalBudgetMs ||
           record.consumedTokens + held.tokens + estimatedTokens > record.totalBudgetTokens) return false;
-      record = { ...record, reservations: [...record.reservations, { id: reservationId, estimatedMs, estimatedTokens, state: 'active' }] };
+      record = { ...record, reservations: [...record.reservations, { id: reservationId, estimatedMs, estimatedTokens, state: 'active', ownerId: PROCESS_INSTANCE_ID }] };
       save();
       return true;
     },
