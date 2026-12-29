@@ -241,6 +241,14 @@ export interface ExecutionScheduleOptions {
   avoidFileConflicts?: boolean;
 }
 
+export interface StepBudgetAllocation {
+  stepId: string;
+  /** Suggested share; actual admission still obeys the global hard budget. */
+  budgetMs: number;
+  budgetTokens: number;
+  weight: number;
+}
+
 export interface ExecutionScheduleBatch {
   index: number;
   stepIds: string[];
@@ -260,6 +268,8 @@ export interface ExecutionSchedule {
   estimatedTokens: number;
   effectiveParallelCapacity: number;
   workerLoads: Record<string, number>;
+  /** Priority- and dependency-aware budget guidance for pending steps. */
+  budgetAllocations: Record<string, StepBudgetAllocation>;
 }
 
 /**
@@ -345,6 +355,38 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   };
   const duration = (step: PlanStep) => step.estimatedDurationMs ?? defaultStepDurationMs;
   const tokens = (step: PlanStep) => step.estimatedTokens ?? defaultStepTokens;
+  const allocationImpact = (id: string): number => {
+    const visited = new Set<string>();
+    const stack = [...(dependents.get(id) ?? [])];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (visited.has(next)) continue;
+      visited.add(next);
+      stack.push(...(dependents.get(next) ?? []));
+    }
+    return visited.size;
+  };
+  const allocationSteps = plan.steps.filter((step) => pending.has(step.id));
+  const allocationWeights = allocationSteps.map((step) => ({
+    step,
+    weight: Math.max(1, 100 + (step.priority ?? 0)) * (1 + Math.min(10, allocationImpact(step.id)) * 0.1),
+  }));
+  const totalWeight = allocationWeights.reduce((sum, item) => sum + item.weight, 0) || 1;
+  const demandMs = allocationSteps.reduce((sum, step) => sum + duration(step), 0);
+  const demandTokens = allocationSteps.reduce((sum, step) => sum + tokens(step), 0);
+  const allocate = (budget: number, demand: number, weight: number): number => {
+    if (!Number.isFinite(budget)) return demand;
+    if (demand <= budget) return demand;
+    return Math.max(0, budget * weight / totalWeight);
+  };
+  const budgetAllocations: Record<string, StepBudgetAllocation> = Object.fromEntries(
+    allocationWeights.map(({ step, weight }) => [step.id, {
+      stepId: step.id,
+      budgetMs: Math.round(allocate(budgetMs, demandMs, weight)),
+      budgetTokens: Math.round(allocate(budgetTokens, demandTokens, weight)),
+      weight: Number(weight.toFixed(2)),
+    }]),
+  );
   const batches: ExecutionScheduleBatch[] = [];
   const mutableLoads = new Map(workers.map((worker) => [worker.workerId, worker.inFlight] as const));
   const budgetBlockedReasons: Record<string, string[]> = {};
@@ -438,7 +480,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   return {
     valid: true, errors: [], batches, unscheduledStepIds: [...pending],
     budgetBlockedReasons, estimatedDurationMs: consumedMs, estimatedTokens: consumedTokens,
-    effectiveParallelCapacity, workerLoads: Object.fromEntries(mutableLoads),
+    effectiveParallelCapacity, workerLoads: Object.fromEntries(mutableLoads), budgetAllocations,
   };
 }
 
