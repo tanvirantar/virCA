@@ -139,6 +139,20 @@ describe('@virca/taskstore - store', () => {
     assert.equal(authorized.state, 'blocked');
   });
 
+  it('requires explicit authorization before retrying a failed task', () => {
+    const store = createMemoryStore();
+    const ts = createTaskStore({ store, clock: () => 2000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    ts.setState(task.id, 'failed');
+    assert.throws(() => ts.authorizeRecoveryRetry(task.id), VirError);
+    const authorized = ts.authorizeRecoveryRetry(task.id);
+    assert.equal((authorized.resumeState as any).recovery.status, 'failed');
+    assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
+    assert.equal(authorized.state, 'failed');
+  });
+
   it('recoverOnStartup moves running tasks to blocked', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
