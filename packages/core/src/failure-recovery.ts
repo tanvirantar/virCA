@@ -179,3 +179,37 @@ export function summarizeRecoveryLedger(ledger: RecoveryLedger): string[] {
     .map((entry) => entry.toolName + ' repeatedly failed (' + entry.category + ', ' + entry.failures +
       ' attempts). Do not repeat the same arguments; inspect current state and choose a materially different approach.');
 }
+
+export interface RecoveryHistoryHint {
+  toolName: string;
+  category: string;
+  failures: number;
+}
+
+/**
+ * Re-ranks safe inspection alternatives using project recovery history.
+ * A previously unreliable tool is deprioritized, never automatically blocked:
+ * historical failures may be stale or caused by different arguments.
+ */
+export function adaptRecoveryStrategies(
+  selection: RecoveryStrategySelection,
+  history: readonly RecoveryHistoryHint[],
+): RecoveryStrategySelection {
+  const counts = new Map<string, number>();
+  for (const item of history) {
+    if (!item || typeof item.toolName !== 'string' || !Number.isInteger(item.failures) || item.failures < 1) continue;
+    if (item.category !== selection.category) continue;
+    counts.set(item.toolName, Math.max(counts.get(item.toolName) ?? 0, item.failures));
+  }
+  const alternatives = selection.alternatives.map((item) => {
+    const failures = counts.get(item.name) ?? 0;
+    return failures >= 2
+      ? { ...item, reason: item.reason + '; historically failed ' + failures + ' times for this failure category, so use only if fresh inspection supports it' }
+      : item;
+  }).sort((a, b) => {
+    const aRisk = counts.get(a.name) ?? 0;
+    const bRisk = counts.get(b.name) ?? 0;
+    return (aRisk >= 2 ? 1 : 0) - (bRisk >= 2 ? 1 : 0) || aRisk - bRisk || a.name.localeCompare(b.name);
+  });
+  return { ...selection, alternatives };
+}
