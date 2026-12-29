@@ -149,7 +149,7 @@ describe('@virca/taskstore - store', () => {
     const authorized = ts.authorizeRecoveryRetry(task.id);
     assert.equal((authorized.resumeState as any).recovery.status, 'failed');
     assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
-    assert.equal(authorized.state, 'failed');
+    assert.equal(authorized.state, 'ready');
   });
 
   it('recoverOnStartup moves running tasks to blocked', () => {
