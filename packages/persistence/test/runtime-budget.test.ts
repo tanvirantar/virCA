@@ -25,6 +25,7 @@ describe('persistent runtime budget', () => {
     assert.equal(first.reserve('in-flight', 400, 350), true);
     const restarted = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-b', totalBudgetMs: 1000, totalBudgetTokens: 1000 });
     assert.equal(restarted.release('in-flight'), false);
+    assert.throws(() => restarted.record({ workerId: 'w', status: 'success', durationMs: 10, tokensUsed: 10 }, 'in-flight'), /explicit recovery/);
     restarted.recoverUncertain('in-flight', 200, 180);
     assert.equal(restarted.usage().consumedMs, 200);
     assert.equal(restarted.usage().consumedTokens, 180);
