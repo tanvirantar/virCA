@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentPrompt, runAgentLoop } from '../src/index.js';
-import { compactHistory } from '../src/context.js';
+import { compactHistory, trackConversationState } from '../src/context.js';
 
 describe('conversation quality routing', () => {
   it('sends short follow-up turns to the model instead of keyword-only clarification', async () => {
@@ -89,6 +89,31 @@ describe('conversation quality routing', () => {
     assert.match(summary, /JSON exporter, not CSV/);
     assert.match(summary, /preserve the original filenames exactly/);
     assert.match(summary, /newer corrections take precedence/);
+  });
+
+  it('uses one multilingual correction rule for state tracking and compacted summaries', () => {
+    for (const correction of [
+      'Actually, I meant JSON output.',
+      'Na, ami JSON output bolte cheyechi.',
+      'না, আমি JSON output বলতে চেয়েছি।',
+    ]) {
+      const history = [
+        { role: 'user', content: 'Build a CSV exporter.' },
+        { role: 'assistant', content: 'Understood.' },
+        { role: 'user', content: correction },
+      ];
+      const state = trackConversationState(history as any);
+      assert.equal(state.activeGoal, correction);
+      assert.ok(state.corrections.includes(correction));
+      const compacted = compactHistory([
+        ...history,
+        ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Discussion ' + index })),
+      ], { keepLast: 2 });
+      const summary = compacted.find((message: any) =>
+        message.role === 'user' && String(message.content).includes('Earlier conversation summary'),
+      )?.content ?? '';
+      assert.ok(String(summary).includes(correction));
+    }
   });
 
   it('recognizes Bangla corrections as the active direction in compacted context', () => {
