@@ -82,7 +82,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   const activeRequests = correctionIndex >= 0 ? userRequests.slice(correctionIndex) : userRequests;
   const activeGoal = correctionIndex >= 0 ? userRequests[correctionIndex] : userRequests[0];
 
-  const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|charа|rakhbe|bojay rakhbe)\b)/i;
+  const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|chara|rakhbe|bojay rakhbe)\b)/i;
   const constraints: string[] = [];
   for (const request of activeRequests) {
     if (constraintPattern.test(request) && !constraints.includes(request)) constraints.push(request.slice(0, 700));
