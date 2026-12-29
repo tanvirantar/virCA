@@ -82,4 +82,25 @@ describe('planning', () => {
     const failed = updatePlanStep(active, 'understand', 'failed');
     assert.throws(() => updatePlanStep(failed, 'understand', 'active'), /explicit replan/);
   });
+
+  it('analyses dependency layers and explains blocked steps', async () => {
+    const plan = await createPlan({ goal: 'add feature' });
+    const progress = getPlanProgress(plan);
+    assert.deepEqual(progress.dependencyLayers.slice(0, 3), [['understand'], ['inspect'], ['implement']]);
+    assert.ok(progress.blockedStepIds.includes('inspect'));
+    assert.match(progress.blockedReasons.inspect?.[0] ?? '', /understand \(pending\)/);
+    const done = updatePlanStep(plan, 'understand', 'done');
+    assert.deepEqual(getReadyPlanSteps(done).map((step) => step.id), ['inspect']);
+  });
+
+  it('fails closed for missing dependencies, self references, and cycles', async () => {
+    const base = await createPlan({ goal: 'explain a concept' });
+    const missing = { ...base, steps: [{ ...base.steps[0]!, dependsOn: ['absent'] }] };
+    assert.deepEqual(getReadyPlanSteps(missing), []);
+    assert.equal(getPlanProgress(missing).canComplete, false);
+    const self = { ...base, steps: [{ ...base.steps[0]!, dependsOn: [base.steps[0]!.id] }] };
+    assert.deepEqual(getReadyPlanSteps(self), []);
+    const cycle = { ...base, steps: base.steps.map((step, index) => ({ ...step, dependsOn: [base.steps[(index + 1) % base.steps.length]!.id] })) };
+    assert.deepEqual(getReadyPlanSteps(cycle), []);
+  });
 });
