@@ -106,13 +106,30 @@ function terms(value: string): Set<string> {
   return new Set(value.toLowerCase().normalize('NFKC').split(/[^a-z0-9_\u0980-\u09FF-]+/i).filter((term) => term.length > 1));
 }
 
+const RETRIEVAL_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'but', 'by', 'for', 'from', 'how', 'i', 'in',
+  'is', 'it', 'me', 'my', 'of', 'on', 'or', 'our', 'please', 'the', 'this', 'to', 'us',
+  'was', 'we', 'what', 'when', 'where', 'which', 'who', 'why', 'with', 'you', 'your',
+  'আমার', 'আমি', 'এটা', 'ওটা', 'কি', 'কী', 'কেন', 'কিভাবে', 'কোন', 'কোনটা', 'এবং', 'এর',
+  'থেকে', 'জন্য', 'হলো', 'হয়', 'হয়', 'করো', 'করুন', 'দাও', 'দিয়ে', 'নিয়ে',
+  'ami', 'amar', 'eta', 'ota', 'ki', 'kivabe', 'keno', 'kon', 'ebong', 'theke', 'jonno',
+]);
+
+function retrievalTerms(value: string): Set<string> {
+  return new Set([...terms(value)].filter((term) => !RETRIEVAL_STOP_WORDS.has(term)));
+}
+
 function relevance(query: string, memory: MemoryRecord): number {
-  const queryTerms = terms(query);
-  const memoryTerms = terms(memory.content + ' ' + memory.tags.join(' '));
+  const queryTerms = retrievalTerms(query);
+  if (queryTerms.size === 0) return 0;
+  const memoryTerms = retrievalTerms(memory.content + ' ' + memory.tags.join(' '));
   let overlap = 0;
   for (const term of queryTerms) if (memoryTerms.has(term)) overlap++;
-  const lexical = queryTerms.size ? overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size)) : 0;
-  return lexical * 0.7 + memory.importance * 0.2 + memory.confidence * 0.1;
+  // Importance and confidence may rank a relevant memory, but must never
+  // make an unrelated memory eligible for retrieval.
+  if (overlap === 0) return 0;
+  const lexical = overlap / Math.sqrt(queryTerms.size * Math.max(1, memoryTerms.size));
+  return lexical * 0.8 + memory.importance * 0.12 + memory.confidence * 0.08;
 }
 
 export function createPersistentMemoryStore(options: {
