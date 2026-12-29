@@ -28,7 +28,7 @@ describe('COO interrupted execution recovery', () => {
     const coo = createCOO({
       planner: { plan: (input: any) => input },
       departments: new Map([['dept_engineering', { execute: async () => { executions++; return { status: 'completed' }; } }]]),
-      tasks: { get: () => task, recoverOnStartup: () => {}, authorizeRecoveryRetry: () => { task.resumeState.recovery.decision = 'retry'; } },
+      tasks: { get: () => task, recoverOnStartup: () => {}, authorizeRecoveryRetry: () => { (task.resumeState.recovery as any).decision = 'retry'; } },
       runtimeBudget: monitor,
     });
     const result = await coo.recoverInterrupted();
