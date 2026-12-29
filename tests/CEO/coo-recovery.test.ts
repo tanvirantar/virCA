@@ -66,6 +66,27 @@ describe('COO interrupted execution recovery', () => {
     assert.deepEqual(reconciled, [{ reservationId: 'dispatch:pkg-2', actualMs: 350, actualTokens: 425 }]);
   });
 
+  test('does not run global startup recovery while reconciling a live task', async () => {
+    const task = { id: 'task-live', state: 'running' };
+    let startupRecoveryCalls = 0;
+    let executions = 0;
+    const { monitor, reconciled } = makeMonitor([{
+      id: 'dispatch:pkg-live', state: 'uncertain', estimatedMs: 120, estimatedTokens: 210,
+      taskId: 'task-live', departmentId: 'dept_engineering',
+    }]);
+    const coo = createCOO({
+      planner: { plan: (input: any) => input },
+      departments: new Map([['dept_engineering', { execute: async () => { executions++; return { status: 'completed' }; } }]]),
+      tasks: { get: () => task, recoverOnStartup: () => { startupRecoveryCalls++; } },
+      runtimeBudget: monitor,
+    });
+    const result = await coo.recoverInterrupted();
+    assert.equal(result[0]?.status, 'startup_recovery_required');
+    assert.equal(startupRecoveryCalls, 0);
+    assert.equal(executions, 0);
+    assert.equal(reconciled.length, 0);
+  });
+
   test('reconciles already completed tasks at their reservation estimate', async () => {
     const task = { id: 'task-3', state: 'completed' };
     const { monitor, reconciled } = makeMonitor([{
