@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { adviseFailureRecovery, classifyFailure, selectRecoveryStrategies } from '../src/index.js';
+import { adviseFailureRecovery, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from '../src/index.js';
 
 describe('failure recovery advice', () => {
   it('classifies common operational failures', () => {
@@ -46,5 +46,37 @@ describe('alternative recovery strategy selection', () => {
     ]);
     assert.deepEqual(result.alternatives.map((item) => item.name), ['read_file']);
     assert.ok(result.blocked.some((item) => item.name === 'edit_file'));
+  });
+});
+
+describe('run-local recovery learning ledger', () => {
+  it('tracks repeated failures and recommends a different approach', () => {
+    const ledger = createRecoveryLedger();
+    recordRecoveryFailure(ledger, 'read_file', { path: 'missing.txt' }, 'not found');
+    recordRecoveryFailure(ledger, 'read_file', { path: 'missing.txt' }, 'not found');
+    const summary = summarizeRecoveryLedger(ledger);
+    assert.equal(summary.length, 1);
+    assert.ok(summary[0].includes('Do not repeat the same arguments'));
+  });
+
+  it('clears the matching failure after a successful operation', () => {
+    const ledger = createRecoveryLedger();
+    recordRecoveryFailure(ledger, 'read_file', { path: 'a.txt' }, 'not found');
+    recordRecoveryFailure(ledger, 'read_file', { path: 'a.txt' }, 'not found');
+    recordRecoverySuccess(ledger, 'read_file', { path: 'a.txt' });
+    assert.deepEqual(summarizeRecoveryLedger(ledger), []);
+  });
+
+  it('uses stable argument fingerprints regardless of object key order', () => {
+    const ledger = createRecoveryLedger();
+    recordRecoveryFailure(ledger, 'tool', { a: 1, b: 2 }, 'timeout');
+    const entry = recordRecoveryFailure(ledger, 'tool', { b: 2, a: 1 }, 'timeout');
+    assert.equal(entry.failures, 2);
+  });
+
+  it('bounds retained failure history', () => {
+    const ledger = createRecoveryLedger();
+    for (let i = 0; i < 60; i++) recordRecoveryFailure(ledger, 'tool', { i }, 'unknown');
+    assert.equal(ledger.entries.length, 50);
   });
 });
