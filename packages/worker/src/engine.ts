@@ -49,6 +49,29 @@ function lookupWorker(registry: WorkerEngineOptions['registry'], id: string): Wo
   return (registry as Record<string, Worker>)[id];
 }
 
+/** Reads only explicit provider-reported usage fields; never estimates from text length. */
+export function extractReportedTokenUsage(output: unknown): number | undefined {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined;
+  const root = output as Record<string, unknown>;
+  const candidates: unknown[] = [root.usage, root.tokenUsage, root.token_usage];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+    const usage = candidate as Record<string, unknown>;
+    const totals = [usage.total_tokens, usage.totalTokens, usage.total_token_count, usage.totalTokenCount];
+    for (const total of totals) if (typeof total === 'number' && Number.isFinite(total) && total >= 0) return total;
+    const pairs = [
+      [usage.prompt_tokens, usage.completion_tokens],
+      [usage.input_tokens, usage.output_tokens],
+      [usage.inputTokens, usage.outputTokens],
+    ];
+    for (const [input, outputTokens] of pairs) {
+      if (typeof input === 'number' && Number.isFinite(input) && input >= 0 &&
+          typeof outputTokens === 'number' && Number.isFinite(outputTokens) && outputTokens >= 0) return input + outputTokens;
+    }
+  }
+  return undefined;
+}
+
 function freezeResult(r: WorkerExecutionResult): WorkerExecutionResult {
   return Object.freeze({ ...r }) as WorkerExecutionResult;
 }
@@ -171,9 +194,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
 
     const durationMs = clock() - start;
     const metrics: WorkerExecutionMetrics = { workerId, status, durationMs };
-    if (output !== undefined && options.measureTokens) {
+    if (output !== undefined) {
       try {
-        const measured = options.measureTokens(output);
+        const measured = (options.measureTokens ?? extractReportedTokenUsage)(output);
         if (measured !== undefined && Number.isFinite(measured) && measured >= 0) metrics.tokensUsed = measured;
       } catch {
         // Metrics extraction is observational and must not change worker outcome.
