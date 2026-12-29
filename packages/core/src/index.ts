@@ -41,3 +41,5 @@ export * from './agent-loop.js';
 export * from './subagents.js';
 export * from './permissions.js';
 export * from './permission-gate.js';
+
+export * from './reasoning-review.js';
