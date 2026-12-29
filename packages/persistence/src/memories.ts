@@ -219,7 +219,6 @@ export function createPersistentMemoryStore(options: {
     if (options.store.get(COLLECTION, memory.id) !== undefined) bad('MEMORY_CONFLICT', 'Memory already exists');
 
     let previous: MemoryRecord | undefined;
-    let previous: MemoryRecord | undefined;
     if (memory.supersedes) {
       previous = get(memory.supersedes);
       if (!previous) bad('MEMORY_NOT_FOUND', 'The memory being superseded does not exist');
