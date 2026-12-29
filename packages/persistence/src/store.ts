@@ -95,6 +95,7 @@ export function createMemoryStore(): RecordStore {
           if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) throw error;
         }
         const current = latest.get(i) as { revision?: unknown } | undefined;
+        data.set(c, latest);
         if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
         const nextValue = clone(value) as { revision?: unknown };
         if (!Number.isInteger(nextValue.revision) || (nextValue.revision as number) !== (expectedRevision ?? 0) + 1) {
