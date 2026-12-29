@@ -252,13 +252,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const recovery = resumeState.recovery && typeof resumeState.recovery === 'object'
         ? clone(resumeState.recovery as Record<string, unknown>)
         : undefined;
-      if (rec.state !== 'blocked' || recovery?.status !== 'interrupted') {
-        throw new VirError('Task has no unresolved interruption to retry', {
+      const interrupted = rec.state === 'blocked' && recovery?.status === 'interrupted';
+      const failed = rec.state === 'failed';
+      if (!interrupted && !failed) {
+        throw new VirError('Task has no failed or interrupted work pending retry authorization', {
           code: 'RECOVERY_NOT_PENDING', category: 'validation', retryable: false,
         });
       }
       resumeState.recovery = {
-        ...recovery,
+        ...(recovery ?? {}),
+        status: failed ? 'failed' : 'interrupted',
         decision: 'retry',
         authorizedAt: clock(),
       };
