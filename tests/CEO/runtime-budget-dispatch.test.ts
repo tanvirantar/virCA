@@ -47,6 +47,39 @@ describe('COO live runtime budget admission', () => {
     assert.equal(monitor.usage().consumedMs, 100);
   });
 
+  test('persists task linkage and keeps budget reserved while approval is pending', async () => {
+    const base = createRuntimeBudgetMonitor(500, 500);
+    const attached: Array<{ taskId: string; packageKey: string; departmentId: string }> = [];
+    const monitor = Object.assign(base, {
+      attachTask: (_reservationId: string, task: { taskId: string; packageKey: string; departmentId: string }) => attached.push(task),
+    });
+    const runtime = {
+      execute: async (_assignment: unknown, _capability: string, _taskId: string, _signal: AbortSignal,
+        onTaskCreated?: (task: { taskId: string; departmentId: string; capability: string }) => void) => {
+        onTaskCreated?.({ taskId: 'task-approval-1', departmentId: 'dept_a', capability: 'build' });
+        return { status: 'awaiting_approval', departmentReport: null };
+      },
+    };
+    const plan = {
+      id: 'approval-budget-plan', objective: 'Await approval', createdAt: new Date(0).toISOString(),
+      packages: [{ key: 'pkg-a', departmentId: 'dept_a', departmentName: 'A', capability: 'build', objective: 'A', dependsOn: [] }],
+    };
+    const budgetPlan = {
+      id: 'approval-core-plan', goal: 'Await approval', createdAt: new Date(0).toISOString(),
+      source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'step-a', title: 'A', status: 'pending' as const, estimatedDurationMs: 100, estimatedTokens: 120 }],
+    };
+    await dispatchPlan({
+      plan, departments: new Map([['dept_a', runtime]]), assignmentByKey: new Map([['pkg-a', {}]]),
+      concurrency: 1, runtimeBudget: monitor, budgetPlan,
+      packageBudgetStepByKey: new Map([['pkg-a', 'step-a']]),
+    });
+    assert.deepEqual(attached, [{ taskId: 'task-approval-1', packageKey: 'pkg-a', departmentId: 'dept_a' }]);
+    assert.equal(monitor.usage().reservedMs, 100);
+    assert.equal(monitor.usage().reservedTokens, 120);
+    assert.equal(monitor.usage().consumedMs, 0);
+  });
+
   test('rejects incomplete runtime budget wiring before any department executes', async () => {
     let executions = 0;
     const runtime = { execute: async () => { executions++; return { status: 'completed' }; } };
