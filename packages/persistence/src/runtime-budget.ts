@@ -91,7 +91,16 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     }) };
     if (changed) save();
   }
+  function refresh(): void {
+    const latest = options.store.get(COLLECTION, id);
+    if (latest === undefined) throw new Error('Persistent runtime budget record disappeared');
+    record = validateRecord(latest);
+  }
   function save(): void {
+    const latest = options.store.get(COLLECTION, id);
+    if (latest === undefined || validateRecord(latest).revision !== record.revision) {
+      throw new Error('Persistent runtime budget changed concurrently; reload before updating');
+    }
     record = { ...record, updatedAt: now(), revision: record.revision + 1 };
     options.store.put(COLLECTION, id, record, { replace: true });
   }
@@ -100,6 +109,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
   }
   return {
     reserve(reservationId, estimatedMs, estimatedTokens) {
+      refresh();
       if (typeof reservationId !== 'string' || !reservationId.trim() || record.reservations.some((item) => item.id === reservationId) ||
           !Number.isFinite(estimatedMs) || estimatedMs < 0 || !Number.isFinite(estimatedTokens) || estimatedTokens < 0) {
         throw new RangeError('budget reservation requires a unique ID and valid non-negative estimates');
@@ -112,6 +122,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       return true;
     },
     release(reservationId) {
+      refresh();
       const next = record.reservations.filter((item) => item.id !== reservationId);
       if (next.length === record.reservations.length) return false;
       record = { ...record, reservations: next };
@@ -119,6 +130,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       return true;
     },
     record(metric, reservationId) {
+      refresh();
       validMetric(metric);
       if (reservationId !== undefined && !record.reservations.some((item) => item.id === reservationId)) throw new Error('unknown budget reservation: ' + reservationId);
       record = {
@@ -130,6 +142,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       save();
     },
     usage(): RuntimeBudgetUsage {
+      refresh();
       const held = reserved();
       return { totalBudgetMs: record.totalBudgetMs, totalBudgetTokens: record.totalBudgetTokens,
         consumedMs: record.consumedMs, consumedTokens: record.consumedTokens,
@@ -139,6 +152,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
       return reallocateRuntimeBudget(plan, this.usage(), options.scheduleOptions);
     },
     recoverUncertain(reservationId, actualMs, actualTokens) {
+      refresh();
       if (!Number.isFinite(actualMs) || actualMs < 0 || !Number.isFinite(actualTokens) || actualTokens < 0) {
         throw new RangeError('recovered usage must be non-negative finite measurements');
       }
@@ -148,6 +162,6 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
         reservations: record.reservations.filter((item) => item.id !== reservationId) };
       save();
     },
-    snapshot() { return Object.freeze(structuredClone(record)); },
+    snapshot() { refresh(); return Object.freeze(structuredClone(record)); },
   };
 }
