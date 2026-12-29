@@ -70,12 +70,10 @@ function normalizeProviderSteps(raw: unknown): PlanStep[] | undefined {
     const title = typeof source.title === 'string' ? source.title.trim() : typeof source.name === 'string' ? source.name.trim() : '';
     if (!title) return undefined;
     const dependencies = cleanStrings(source.dependsOn ?? source.depends_on, 30);
-    const mappedDependencies = dependencies?.map((dependency) => {
-      if (/^step-\d+$/.test(dependency)) return dependency;
-      const match = ids.find((id, i) => i < index && id === dependency);
-      return match ?? '';
-    }).filter(Boolean);
-    if (mappedDependencies?.some((dependency) => !ids.slice(0, index).includes(dependency))) return undefined;
+    // Unknown, self, and forward references invalidate the whole plan. Never
+    // silently drop a dependency and accidentally mark work as independent.
+    if (dependencies?.some((dependency) => !ids.slice(0, index).includes(dependency))) return undefined;
+    const mappedDependencies = dependencies;
     steps.push({
       id: ids[index], title: title.slice(0, 500), status: 'pending',
       files: cleanStrings(source.files), checks: cleanStrings(source.checks), risks: cleanStrings(source.risks),
