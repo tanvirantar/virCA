@@ -1,5 +1,5 @@
 import { generateId } from './id.js';
-import { manageContext } from './context.js';
+import { manageContext, trackLongHorizonState, formatLongHorizonState } from './context.js';
 import { reviewReasoningQuality } from './reasoning-review.js';
 import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
@@ -509,6 +509,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         keepLast: options.contextKeepLast ?? 10,
         maxToolOutputChars: 4000,
       });
+      const longHorizonContext = formatLongHorizonState(trackLongHorizonState(messages));
+      if (longHorizonContext.trim()) requestMessages.push({ role: 'system', content: longHorizonContext });
       resp = await provider.invoke({ modelId, prompt: '', messages: requestMessages, tools: toolDefs(tools), correlationId, images: options.images, thinking: options.thinking }, signal);
     } catch (e: any) {
       if (timedOut) { reason = 'timeout'; break; }
