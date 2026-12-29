@@ -268,7 +268,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       rec.resumeState = resumeState;
       // This method is the explicit authorization boundary for terminal failed tasks.
       // Reopen only after recording the decision so normal state transitions remain strict.
-      if (failed) rec.state = 'ready';
+      rec.state = 'ready';
       rec.resumable = true;
       rec.updatedAt = clock();
       persist(rec);
