@@ -820,3 +820,21 @@ describe('@virca/persistence - fresh reads across file-store instances', () => {
     }
   });
 });
+
+
+describe('@virca/persistence - symlink-safe fresh reads', () => {
+  it('rejects a collection file that is a symbolic link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-symlink-'));
+    const outside = mkdtempSync(join(tmpdir(), 'virca-store-outside-'));
+    try {
+      writeFileSync(join(outside, 'records.json'), JSON.stringify({ secret: { value: 'outside' } }));
+      symlinkSync(join(outside, 'records.json'), join(dir, 'records.json'));
+      const store = createFileStore({ dir });
+      assert.throws(() => store.get('records', 'secret'),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_STORE_FILE');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
