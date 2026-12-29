@@ -182,6 +182,9 @@ export function createCOO(options: {
           code: 'TASK_STORE_REQUIRED', category: 'validation', retryable: false,
         });
       }
+      // Run the task-store crash transition before reconciling budget reservations.
+      // This turns persisted running tasks into blocked/interrupted tasks; no task is retried here.
+      if (typeof options.tasks.recoverOnStartup === 'function') options.tasks.recoverOnStartup();
       const recovered: Array<{ reservationId: string; taskId?: string; status: string }> = [];
       for (const reservation of monitor.listReservations()) {
         if (reservation.state !== 'uncertain') continue;
