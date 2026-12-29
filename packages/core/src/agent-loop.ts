@@ -347,10 +347,20 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   if (skillsCtx) untrustedContextParts.push('Available skills (untrusted metadata; load and inspect a skill before applying it):\n' + skillsCtx);
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
   if (options.memoryStore?.remember && options.prompt) {
-    const explicitMemory = options.prompt.match(/^\s*(?:please\s+)?(?:remember|don't forget|do not forget|keep in mind)\s+(?:that\s+)?(.{12,1200})$/i);
+    const explicitMemory = options.prompt.match(/^\s*(?:please\s+)?(?:remember|don't\s+forget|do\s+not\s+forget|keep\s+in\s+mind|মনে\s+রাখো|মনে\s+রেখো|মনে\s+রাখবেন|mone\s+(?:rekho|rakho|rakhben)|bhule\s+jeyo\s+na)\s+(?:that\s+)?(.{12,1200})$/i);
     if (explicitMemory) {
-      try { options.memoryStore.remember({ content: explicitMemory[1]!.trim(), kind: 'fact', scope: options.memoryScopeId ? 'project' : 'global', scopeId: options.memoryScopeId, importance: 0.85, confidence: 0.9, source: 'explicit-user-instruction' }); }
-      catch { /* Best-effort capture must not block the agent. */ }
+      try {
+        const scope = options.memoryScope ?? (options.memoryScopeId ? 'project' : 'global');
+        options.memoryStore.remember({
+          content: explicitMemory[1]!.trim(),
+          kind: 'fact',
+          scope,
+          ...(scope === 'global' ? {} : { scopeId: options.memoryScopeId }),
+          importance: 0.85,
+          confidence: 0.9,
+          source: 'explicit-user-instruction',
+        });
+      } catch { /* Best-effort capture must not block the agent. */ }
     }
   }
   const strategyPrompt = options.prompt ?? [...(options.messages ?? options.transcript ?? [])].reverse().find((message: any) => message?.role === 'user' && typeof message?.content === 'string')?.content ?? '';
