@@ -332,7 +332,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   if (!analysis.valid) return {
     valid: false, errors: analysis.errors, batches: [],
     unscheduledStepIds: plan.steps.filter((step) => step.status === 'pending').map((step) => step.id),
-    budgetBlockedReasons: {}, estimatedDurationMs: 0, estimatedTokens: 0, effectiveParallelCapacity, workerLoads,
+    budgetBlockedReasons: {}, estimatedDurationMs: 0, estimatedTokens: 0, effectiveParallelCapacity, workerLoads, budgetAllocations: {},
   };
   const pending = new Set(plan.steps.filter((step) => step.status === 'pending').map((step) => step.id));
   const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
