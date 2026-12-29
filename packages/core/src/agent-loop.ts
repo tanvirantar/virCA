@@ -1,7 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
-import { adviseFailureRecovery, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
+import { adviseFailureRecovery, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
@@ -752,6 +752,10 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
           const guidance = 'Failure-recovery review for ' + name + ' (' + recovery.category + '): ' + recovery.guidance.join(' ') + alternatives + blocked + learned + persistentLearned + ' Automatic retry or automatic alternative execution is not authorized. Inspect state first, then choose a materially different safe approach; request fresh approval if required.';
           messages.push({ role: 'system', content: guidance });
           transcript.push({ role: 'system', content: 'Failure recovery guidance added for ' + name + ' (' + recovery.category + ').' });
+        }
+        if (persistentFailureCount >= 2) {
+          messages.push({ role: 'system', content: 'Persistent recovery memory warning: ' + name + ' with these same arguments has failed ' + persistentFailureCount + ' times across sessions in this project. Do not repeat it unchanged; inspect current state and choose a materially different approach.' });
+          transcript.push({ role: 'system', content: 'Persistent recovery memory identified a repeated failure pattern for ' + name + '.' });
         }
         if (n >= 3) { reason = 'repeated_failures'; break; }
       } else {
