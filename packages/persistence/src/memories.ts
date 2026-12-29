@@ -296,9 +296,15 @@ export function createPersistentMemoryStore(options: {
       const timestamp = now();
       const limit = recallOptions.limit ?? 5;
       const recencyHalfLifeMs = recallOptions.recencyHalfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
-      if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Recall limit must be positive');
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) bad('INVALID_LIMIT', 'Recall limit must be a positive safe integer no greater than 100');
       if (!Number.isFinite(recencyHalfLifeMs) || recencyHalfLifeMs <= 0) bad('INVALID_RECENCY_HALF_LIFE', 'recencyHalfLifeMs must be a positive finite number');
-      if (recallOptions.scopeId !== undefined && !recallOptions.scopeId.trim()) bad('INVALID_MEMORY_SCOPE', 'scopeId must be non-blank');
+      if (recallOptions.scope !== undefined && !SCOPES.includes(recallOptions.scope)) bad('INVALID_MEMORY_SCOPE', 'Invalid memory scope');
+      if (recallOptions.scopeId !== undefined && (typeof recallOptions.scopeId !== 'string' || !recallOptions.scopeId.trim())) bad('INVALID_MEMORY_SCOPE', 'scopeId must be a non-blank string');
+      if (recallOptions.minImportance !== undefined &&
+          (typeof recallOptions.minImportance !== 'number' || !Number.isFinite(recallOptions.minImportance) ||
+           recallOptions.minImportance < 0 || recallOptions.minImportance > 1)) {
+        bad('INVALID_MEMORY_IMPORTANCE', 'minImportance must be between 0 and 1');
+      }
       return options.store.list(COLLECTION).map(check)
         .filter((memory) => memory.expiresAt === undefined || memory.expiresAt > timestamp)
         .filter((memory) => memory.forgottenAt === undefined)
