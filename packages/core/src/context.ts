@@ -280,23 +280,31 @@ export function trackLongHorizonState(messages: ContextMessage[]): LongHorizonSt
   const artifacts = new Set<string>();
   const latestEvidence: string[] = [];
   const latestCorrectionIndex = messages.reduce((latest, message, index) =>
-    message.role === 'user' && EXPLICIT_CORRECTION.test(messageText(message).trim()) ? index : latest, -1);
+    message.role === 'user' && message.metadata?.contextualReference !== true &&
+    EXPLICIT_CORRECTION.test(messageText(message).trim()) ? index : latest, -1);
   const addUnique = (list: string[], value: string, limit: number) => {
     const clean = value.trim().replace(/\s+/g, ' ').slice(0, 260);
     if (clean && !list.includes(clean)) list.push(clean);
     if (list.length > limit) list.shift();
   };
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]!;
+    // Injected repository, memory, skill and other reference payloads are not
+    // conversation history and must never become goals, blockers or artifacts.
+    if (message.metadata?.contextualReference === true) continue;
     const content = messageText(message).trim();
     if (!content) continue;
+    const belongsToCurrentGoal = index > latestCorrectionIndex;
     if (message.role === 'assistant') {
       if (/\b(?:completed|finished|implemented|added|fixed|created|committed)\b|(?:সম্পন্ন|শেষ করেছি|যোগ করেছি|ঠিক করেছি)/i.test(content)) addUnique(completedWork, content, 10);
-      if (messages.indexOf(message) > latestCorrectionIndex && /\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
+      if (belongsToCurrentGoal && /\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
     }
-    if (/\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/i.test(content)) addUnique(blockers, content, 8);
-    if (message.role === 'tool') addUnique(latestEvidence, content, 8);
-    const matches = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
-    for (const match of matches) { const value = match.trim(); if (value.length <= 180) artifacts.add(value); }
+    if (belongsToCurrentGoal && /\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/i.test(content)) addUnique(blockers, content, 8);
+    if (belongsToCurrentGoal && message.role === 'tool') addUnique(latestEvidence, content, 8);
+    if (belongsToCurrentGoal) {
+      const matches = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
+      for (const match of matches) { const value = match.trim(); if (value.length <= 180) artifacts.add(value); }
+    }
   }
   return { ...base, completedWork: completedWork.slice(-8), pendingWork: pendingWork.slice(-8), blockers: blockers.slice(-6), artifacts: [...artifacts].slice(-20), latestEvidence: latestEvidence.slice(-6) };
 }
