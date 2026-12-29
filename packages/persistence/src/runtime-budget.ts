@@ -140,15 +140,17 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     record(metric, reservationId) {
       refresh();
       validMetric(metric);
+      let reservation: Reservation | undefined;
       if (reservationId !== undefined) {
-        const reservation = record.reservations.find((item) => item.id === reservationId);
+        reservation = record.reservations.find((item) => item.id === reservationId);
         if (!reservation) throw new Error('unknown budget reservation: ' + reservationId);
         if (reservation.state !== 'active') throw new Error('uncertain reservation requires explicit recovery: ' + reservationId);
       }
       record = {
         ...record,
         consumedMs: record.consumedMs + metric.durationMs,
-        consumedTokens: record.consumedTokens + (metric.tokensUsed ?? 0),
+        // If provider usage is absent, conservatively charge the reserved token estimate.
+        consumedTokens: record.consumedTokens + (metric.tokensUsed ?? reservation?.estimatedTokens ?? 0),
         reservations: reservationId === undefined ? record.reservations : record.reservations.filter((item) => item.id !== reservationId),
       };
       save();
