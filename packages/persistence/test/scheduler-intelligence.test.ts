@@ -134,6 +134,32 @@ describe('persistent scheduler intelligence', () => {
     assert.equal(persisted.samples, 2);
   });
 
+  it('rejects corrupt persisted worker metrics instead of blending invalid state', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 3000 });
+    const initial = intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 100, actualTokens: 50, workerId: 'w',
+    });
+    store.put('scheduler_worker_performance', initial.worker!.id, {
+      ...initial.worker!, successes: -1, revision: initial.worker!.revision + 1,
+    });
+    assert.throws(() => intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step-2',
+      outcome: 'completed', actualDurationMs: 100, actualTokens: 50, workerId: 'w',
+    }), /Invalid worker performance fields/);
+  });
+
+  it('rejects an invalid persistence clock before writing feedback', () => {
+    const store = createMemoryStore();
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => Number.NaN });
+    assert.throws(() => intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 10, actualTokens: 20,
+    }), /clock/);
+    assert.equal(store.list('scheduler_step_estimates').length, 0);
+  });
+
   it('retries a feedback update after a competing CAS writer wins', () => {
     const store = createMemoryStore();
     const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => 3000 });
