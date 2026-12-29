@@ -94,6 +94,29 @@ describe('persistent scheduler intelligence', () => {
     assert.equal(intelligence.getWorkerPerformance({ projectId: 'p', workerId: 'w' }), undefined);
   });
 
+  it('does not prune a record whose revision changed after the prune snapshot', () => {
+    const store = createMemoryStore();
+    let now = 1000;
+    const intelligence = createPersistentSchedulerIntelligenceStore({ store, now: () => now });
+    const initial = intelligence.recordFeedback({
+      projectId: 'p', planId: 'plan', stepId: 'step',
+      outcome: 'completed', actualDurationMs: 10, actualTokens: 20,
+    }).estimate;
+    now += 91 * 24 * 60 * 60 * 1000;
+    const original = store.compareAndDelete.bind(store);
+    let injected = false;
+    store.compareAndDelete = (collection, id, expectedRevision) => {
+      if (!injected && collection === 'scheduler_step_estimates') {
+        injected = true;
+        assert.equal(original(collection, id, expectedRevision), false);
+        return false;
+      }
+      return original(collection, id, expectedRevision);
+    };
+    assert.equal(intelligence.pruneExpired(), 0);
+    assert.equal(store.get('scheduler_step_estimates', initial.id) !== undefined, true);
+  });
+
   it('hydrates a plan with persisted estimates without changing unrelated steps', () => {
     const intelligence = createPersistentSchedulerIntelligenceStore({ store: createMemoryStore(), now: () => 5000 });
     intelligence.recordFeedback({
