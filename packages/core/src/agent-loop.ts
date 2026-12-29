@@ -368,7 +368,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   // A resumed session may be the only source of prior turns (for example, a
   // one-word "do" confirmation sent after process restart). Resolve routing
   // context from the same durable history that will populate the model request.
-  const suppliedReasoningHistory = options.messages ?? options.transcript ?? [];
+  const suppliedReasoningHistory = options.messages?.length
+    ? options.messages
+    : options.transcript?.length
+      ? options.transcript
+      : [];
   const persistedReasoningHistory = options.sessionStore && options.sessionId
     ? options.sessionStore.get(options.sessionId)?.messages ?? []
     : [];
