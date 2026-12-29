@@ -190,6 +190,12 @@ export function createFileStore(options: { dir: string }): RecordStore {
       if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT') {
         return new Map();
       }
+      if (error instanceof SyntaxError) {
+        throw new VirError('Invalid JSON in record-store collection', {
+          code: 'INVALID_STORE_FILE', category: 'validation', retryable: false,
+          details: { collection }, cause: error,
+        });
+      }
       throw new VirError('Failed to read record-store collection', {
         code: 'STORE_READ_FAILED', category: 'storage', retryable: true,
         details: { collection }, cause: error,
