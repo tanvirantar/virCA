@@ -5,3 +5,4 @@ export * from './backup.js';
 export * from './sessions.js';
 export * from './memories.js';
 export * from './tasks.js';
+export * from './recovery-memory.js';
