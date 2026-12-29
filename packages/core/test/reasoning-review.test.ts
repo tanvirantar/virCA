@@ -87,6 +87,23 @@ describe('reasoning quality controller', () => {
       assert.equal(report.acceptable, true, name);
     }
   });
+  it('requires an explicit successful outcome before accepting test evidence', () => {
+    for (const result of [{}, { content: 'Tests appear to have passed.' }, { output: 'PASS all tests' }]) {
+      const report = reviewReasoningQuality({
+        draft: 'All tests passed.',
+        toolResults: [{ name: 'run_tests', result }],
+      });
+      assert.equal(report.acceptable, false, JSON.stringify(result));
+      assert.equal(report.dimensions.completionClaims, false);
+    }
+    for (const result of [{ status: 'passed' }, { status: 'success' }, { exitCode: 0 }]) {
+      const report = reviewReasoningQuality({
+        draft: 'All tests passed.',
+        toolResults: [{ name: 'run_tests', result }],
+      });
+      assert.equal(report.acceptable, true, JSON.stringify(result));
+    }
+  });
   it('does not accept explicit failure statuses as successful test evidence', () => {
     for (const result of [{ success: false }, { status: 'failed' }, { status: 'timeout' }]) {
       const report = reviewReasoningQuality({
