@@ -37,16 +37,23 @@ export async function dispatchPlan(options: {
   }
 
   const results = new Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>();
+  const completedBudgetSteps = new Set<string>();
 
   const runner = async (nodeId: string, ctx: { signal: AbortSignal }) => {
     const pkg = plan.packages.find((p) => p.key === nodeId)!;
     const assignment = assignmentByKey.get(nodeId);
     const runtime = getDepartmentRuntime(departments, pkg.departmentId)!;
+    let startedAt: number | undefined;
+    let measuredStatus: 'success' | 'failure' | 'timeout' | 'cancelled' = 'failure';
     try {
       if (signal?.aborted) throw new Error('Plan cancelled before department execution');
       if (runtimeBudget && budgetPlan) {
         const stepId = packageBudgetStepByKey!.get(nodeId)!;
-        const proposal = runtimeBudget.reallocate(budgetPlan);
+        const currentBudgetPlan: CorePlan = {
+          ...budgetPlan,
+          steps: budgetPlan.steps.map((step) => completedBudgetSteps.has(step.id) ? { ...step, status: 'done' as const } : step),
+        };
+        const proposal = runtimeBudget.reallocate(currentBudgetPlan);
         const admitted = proposal.schedule.batches.some((batch) => batch.stepIds.includes(stepId));
         if (!admitted) {
           throw new VirError(`Runtime budget does not admit package ${nodeId}`, {
@@ -54,16 +61,19 @@ export async function dispatchPlan(options: {
           });
         }
       }
-      const startedAt = clockFn();
+      startedAt = clockFn();
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
-      if (runtimeBudget) {
-        runtimeBudget.record({ workerId: pkg.departmentId, status: 'success', durationMs: Math.max(0, clockFn() - startedAt) });
-      }
       const status = res.status;
+      measuredStatus = status === 'completed' || status === 'completed_with_warnings' ? 'success'
+        : status === 'cancelled' ? 'cancelled' : 'failure';
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
       // Only a completed department may unlock dependent plan packages.
       // Approval, denial, recovery, and failure states remain visible in results
       // while the scheduler marks this node non-successful and blocks dependents.
+      if (status === 'completed' || status === 'completed_with_warnings') {
+        const budgetStepId = packageBudgetStepByKey?.get(nodeId);
+        if (budgetStepId) completedBudgetSteps.add(budgetStepId);
+      }
       if (status !== 'completed' && status !== 'completed_with_warnings') {
         throw new VirError(`Department package ${nodeId} ended with status: ${status}`, {
           code: status === 'awaiting_approval' ? 'APPROVAL_REQUIRED' : status === 'recovery_required' ? 'RECOVERY_REQUIRED' : 'DEPARTMENT_NOT_COMPLETED',
@@ -72,13 +82,17 @@ export async function dispatchPlan(options: {
         });
       }
     } catch (err) {
-      if (runtimeBudget && !(err instanceof VirError && err.code === 'RUNTIME_BUDGET_EXHAUSTED')) {
-        // Record elapsed failed-attempt cost without inferring token usage.
-        // Duration is captured by the execution timer below in the catch-safe path.
-      }
-      if (ctx.signal.aborted || signal?.aborted) throw err;
-      if (!results.has(nodeId)) results.set(nodeId, { status: 'failed', report: null });
+      if (ctx.signal.aborted || signal?.aborted) measuredStatus = 'cancelled';
+      if (!results.has(nodeId)) results.set(nodeId, { status: measuredStatus === 'cancelled' ? 'cancelled' : 'failed', report: null });
       throw err;
+    } finally {
+      if (runtimeBudget && startedAt !== undefined) {
+        runtimeBudget.record({
+          workerId: pkg.departmentId,
+          status: measuredStatus,
+          durationMs: Math.max(0, clockFn() - startedAt),
+        });
+      }
     }
     return results.get(nodeId);
   };
