@@ -1,6 +1,6 @@
 import { generateId } from './id.js';
 import { manageContext } from './context.js';
-import { reviewReasoningDraft } from './reasoning-review.js';
+import { reviewReasoningQuality } from './reasoning-review.js';
 import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { selectReasoningStrategy, formatReasoningStrategy, adaptReasoningStrategy } from './reasoning-strategy.js';
@@ -572,8 +572,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         continue;
       }
       const candidateFinalText = text.replace(/<tool_call>[\\s\\S]*?<\\/tool_call>/g, '').replace(/<tool[\\s\\S]*?<\\/tool>/g, '').trim();
-      const reasoningReview = reviewReasoningDraft({
+      const reasoningReview = reviewReasoningQuality({
         draft: candidateFinalText,
+        userRequest: String(strategyPrompt),
         toolResults: toolCalls.map((call: any) => ({ name: call.name, result: call.result })),
       });
       if (!reasoningReview.acceptable && !reasoningReviewRetried && !signal.aborted) {
