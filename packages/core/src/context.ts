@@ -89,7 +89,6 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   }
 
   const decisionPattern = /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i;
-  const decisions: string[] = [];
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     const content = messageText(message).trim();
@@ -122,13 +121,6 @@ function summarizeMessages(messages: ContextMessage[]): string {
     if (message.role === 'assistant' && /(?:\b(?:pending|not yet|still need(?:s)?|remaining work|next step|unfinished|incomplete|awaiting)\b|(?:এখনো বাকি|বাকি আছে|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ))/i.test(content)) {
       const line = content.slice(0, 320);
       if (!pendingWork.includes(line)) pendingWork.push(line);
-    }
-    if (
-      message.role === 'assistant' &&
-      /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i.test(content)
-    ) {
-      const line = content.slice(0, 220);
-      if (!decisions.includes(line)) decisions.push(line);
     }
     const paths = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
     for (const candidate of paths) files.add(candidate.trim());
