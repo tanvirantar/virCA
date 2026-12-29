@@ -277,9 +277,26 @@ export function createPersistentMemoryStore(options: {
       const timestamp = now();
       const incomingTerms = terms(content);
       const incomingNegated = hasNegation(content);
-      const candidates = options.store.list(COLLECTION).map(check)
+      const allMemories = options.store.list(COLLECTION).map(check);
+      const successorGroups = new Map<string, MemoryRecord[]>();
+      for (const candidate of allMemories) {
+        if (!candidate.supersedes) continue;
+        const group = successorGroups.get(candidate.supersedes) ?? [];
+        group.push(candidate);
+        successorGroups.set(candidate.supersedes, group);
+      }
+      const hiddenIds = new Set<string>();
+      for (const [previousId, successors] of successorGroups) {
+        const previous = allMemories.find((item) => item.id === previousId);
+        const linked = previous?.supersededBy ? successors.find((item) => item.id === previous.supersededBy) : undefined;
+        const winner = linked ?? [...successors].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+        hiddenIds.add(previousId);
+        for (const successor of successors) if (successor.id !== winner?.id) hiddenIds.add(successor.id);
+      }
+      const candidates = allMemories
         .filter((memory) => memory.scope === scope && memory.scopeId === input.scopeId &&
-          (memory.expiresAt === undefined || memory.expiresAt > timestamp) && memory.forgottenAt === undefined && !memory.supersededBy &&
+          (memory.expiresAt === undefined || memory.expiresAt > timestamp) && memory.forgottenAt === undefined &&
+          !memory.supersededBy && !hiddenIds.has(memory.id) &&
           hasNegation(memory.content) === incomingNegated)
         .map((memory) => {
           const existing = terms(memory.content);
