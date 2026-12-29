@@ -69,12 +69,20 @@ export interface ReasoningQualityReport extends ReasoningReview {
   missingConstraints: string[];
 }
 
+function isExplicitlySuccessfulToolResult(result: Record<string, unknown>): boolean {
+  if (isFailedToolResult(result)) return false;
+  const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
+  return result.ok === true || result.success === true ||
+    ['success', 'succeeded', 'passed', 'completed'].includes(status) ||
+    result.exitCode === 0 || result.exit_code === 0;
+}
+
 function successfulEvidence(toolResults: ReasoningReviewInput['toolResults'], pattern: RegExp): boolean {
   return (toolResults ?? []).some((call) => {
     if (!pattern.test(String(call?.name ?? ''))) return false;
     const result = call?.result;
     if (!isRecord(result)) return false;
-    return !isFailedToolResult(result);
+    return isExplicitlySuccessfulToolResult(result);
   });
 }
 
