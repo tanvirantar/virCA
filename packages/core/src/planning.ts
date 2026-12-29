@@ -286,7 +286,14 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   }
   const workerLoads = Object.fromEntries(workers.map((worker) => [worker.workerId, worker.inFlight]));
   const availableWorkers = workers.filter((worker) => worker.available !== false && worker.inFlight < worker.capacity);
-  const freeWorkerSlots = availableWorkers.reduce((sum, worker) => sum + worker.capacity - worker.inFlight, 0);
+  const effectiveCapacity = (worker: WorkerCapacity): number => {
+    const performance = worker.performance;
+    const observedRisk = !!performance && performance.samples >= 3 && performance.reliability < minimumWorkerReliability;
+    // Degrade concurrency conservatively for repeatedly unreliable workers;
+    // never remove the final slot, so recovery work remains possible.
+    return observedRisk ? Math.max(worker.inFlight + 1, worker.inFlight + Math.ceil((worker.capacity - worker.inFlight) / 2)) : worker.capacity;
+  };
+  const freeWorkerSlots = availableWorkers.reduce((sum, worker) => sum + Math.max(0, effectiveCapacity(worker) - worker.inFlight), 0);
   const effectiveParallelCapacity = workers.length ? Math.min(maxParallel, freeWorkerSlots) : maxParallel;
   const budgetMs = options.budgetMs ?? Number.POSITIVE_INFINITY;
   const budgetTokens = options.budgetTokens ?? Number.POSITIVE_INFINITY;
@@ -360,7 +367,7 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     const assignments: Record<string, string> = {};
     if (workers.length) {
       for (const candidate of selected) {
-        const eligible = availableWorkers.filter((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < item.capacity);
+        const eligible = availableWorkers.filter((item) => (mutableLoads.get(item.workerId) ?? item.capacity) < effectiveCapacity(item));
         const rankedWorkers = eligible.slice().sort((a, b) => {
           const ap = a.performance, bp = b.performance;
           // After at least three observations, prefer reliable workers; below the
