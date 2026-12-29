@@ -9,6 +9,11 @@ export interface ReasoningReview {
   failedToolNames: string[];
 }
 
+const SUCCESS_CLAIM = /\\b(?:completed successfully|successfully completed|all done|everything is done|fully implemented|fixed it|created successfully|tests? (?:all )?passed|build passed|verified successfully)\\b|(?:সব\\s*(?:কাজ|কিছু|টেস্ট|পরীক্ষা).{0,45}(?:শেষ|সম্পন্ন|পাস)|(?:কাজ|সবকিছু).{0,35}সফলভাবে\\s*(?:হয়েছে|সম্পন্ন)|যাচাই.{0,30}(?:সম্পন্ন|পাস))|\\b(?:shob\\s*(?:kaj|kichu|test).{0,45}(?:sesh|complete|pass)|(?:kaj|shobkichu).{0,35}safolbhabe\\s*(?:hoyeche|complete)|verify\\s*(?:hoyeche|complete|passed))\\b/i;
+const TEST_PASS_CLAIM = /\\b(?:tests? (?:all )?passed|test suite passed|all tests are green)\\b|(?:সব\\s*(?:টেস্ট|পরীক্ষা).{0,25}পাস|সব\\s*test.{0,25}pass)|\\b(?:shob\\s*(?:test|tests).{0,25}pass)\\b/i;
+const BUILD_PASS_CLAIM = /\\b(?:build passed|build is successful|built successfully)\\b|(?:বিল্ড.{0,25}(?:পাস|সফল|সম্পন্ন))|\\bbuild.{0,25}(?:pass|successful|complete)\\b/i;
+const VERIFIED_CLAIM = /\\b(?:verified successfully|verification passed|independently verified)\\b|(?:যাচাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস)|ভেরিফাই.{0,30}(?:হয়েছে|সম্পন্ন|পাস))|\\b(?:verify|verification).{0,30}(?:hoyeche|complete|passed)\\b/i;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
