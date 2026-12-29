@@ -3,7 +3,7 @@ import { manageContext } from './context.js';
 import { reviewReasoningDraft } from './reasoning-review.js';
 import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
-import { selectReasoningStrategy, formatReasoningStrategy } from './reasoning-strategy.js';
+import { selectReasoningStrategy, formatReasoningStrategy, adaptReasoningStrategy } from './reasoning-strategy.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
 import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
@@ -352,14 +352,12 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     }
   }
   const strategyPrompt = options.prompt ?? [...(options.messages ?? options.transcript ?? [])].reverse().find((message: any) => message?.role === 'user' && typeof message?.content === 'string')?.content ?? '';
-  if (String(strategyPrompt).trim()) {
-    const strategy = selectReasoningStrategy({
-      prompt: String(strategyPrompt),
-      history: (options.messages ?? options.transcript ?? []).map((message: any) => ({ role: message?.role, content: typeof message?.content === 'string' ? message.content : '' })),
-      hasTools: tools.length > 0,
-    });
-    sysParts.push(formatReasoningStrategy(strategy));
-  }
+  let activeReasoningStrategy = selectReasoningStrategy({
+    prompt: String(strategyPrompt),
+    history: (options.messages ?? options.transcript ?? []).map((message: any) => ({ role: message?.role, content: typeof message?.content === 'string' ? message.content : '' })),
+    hasTools: tools.length > 0,
+  });
+  if (String(strategyPrompt).trim()) sysParts.push(formatReasoningStrategy(activeReasoningStrategy));
   const systemPrompt = sysParts.join('\n\n');
 
   let sessionRevision: number | undefined;
@@ -528,6 +526,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         const content = 'Steering: ' + String(steering);
         messages.push({ role: 'user', content });
         transcript.push({ role: 'user', content });
+        const revised = adaptReasoningStrategy({ current: activeReasoningStrategy, latestUserMessage: String(steering) });
+        if (revised !== activeReasoningStrategy) {
+          activeReasoningStrategy = revised;
+          messages.push({ role: 'system', content: 'Adaptive reasoning update: ' + formatReasoningStrategy(activeReasoningStrategy) });
+        }
       }
       continue;
     }
@@ -734,7 +737,12 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
       // repeated failure detection
       const sig = name + '::' + JSON.stringify(args);
-      if (result && (result.error || result.ok === false || result.denied)) {
+      if (result && (result.error || result.ok === false || result.denied || result.cancelled || result.failed)) {
+        const revisedStrategy = adaptReasoningStrategy({ current: activeReasoningStrategy, latestToolOutcome: { toolName: name, result } });
+        if (revisedStrategy !== activeReasoningStrategy) {
+          activeReasoningStrategy = revisedStrategy;
+          messages.push({ role: 'system', content: 'Adaptive reasoning update after tool outcome: ' + formatReasoningStrategy(activeReasoningStrategy) });
+        }
         const ledgerEntry = recordRecoveryFailure(recoveryLedger, name, args, result);
         let persistentFailureCount = 0;
         try { persistentFailureCount = options.recoveryMemoryStore?.recordFailure({ projectId: recoveryProjectId, toolName: name, category: classifyFailure(result), args }).failures ?? 0; } catch { /* persistent recovery is best-effort */ }
