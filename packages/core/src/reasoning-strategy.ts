@@ -26,6 +26,7 @@ const COMPARE = /\b(compare|versus|\bvs\.?\b|trade[- ]offs?|pros and cons|which 
 const RETRIEVE = /\b(latest|current|today|recent|look up|search|find|source|cite|verify|check whether|is it true|what happened)\b|(?:সর্বশেষ|বর্তমান|আজকে|খুঁজে দেখ|যাচাই কর|সূত্র দাও|সত্যি কিনা)|\b(?:sorbosesh|bortoman|ajke|khuje dekho|jachai koro|sotti kina)\b/i;
 const ACTION = /\b(create|write|edit|fix|add|remove|delete|update|implement|run|execute|deploy|install|generate|change|modify|make|build)\b|(?:তৈরি কর|লিখে দাও|ঠিক কর|যোগ কর|বাদ দাও|মুছে ফেল|চালাও|বাস্তবায়ন কর|বানাও)|\b(?:toiri koro|likhe dao|thik koro|jog koro|bad dao|muche felo|banao|chalao|bastobayon koro)\b/i;
 const QUESTION = /\b(what|who|when|where|why|how|explain|define|meaning)\b|(?:কি|কী|কে|কখন|কোথায়|কেন|কিভাবে|ব্যাখ্যা|মানে)|\b(?:ki|ke|kokhon|kothay|keno|kivabe|bujhiye bolo|mane ki)\b/i;
+const SHORT_EXECUTION_CONFIRMATION = /^(?:do|go ahead|proceed|continue|next|yes|ok|okay|koro|kor|chaliye jao|egiye jao|shuru koro|kaj chalu koro)$/i;
 const AMBIGUOUS = /\b(this|that|it|them|those|same|there)\b|(?:এটা|ওটা|সেটা|আগেরটা|একইটা)|\b(?:eta|ota|seta|ager ta|eki)\b/i;
 
 export function selectReasoningStrategy(options: SelectReasoningStrategyOptions): ReasoningStrategySelection {
@@ -39,6 +40,16 @@ export function selectReasoningStrategy(options: SelectReasoningStrategyOptions)
     strategy: 'clarify', confidence: 1,
     rationale: 'No actionable request text is available.',
     guidance: ['Ask one concise question about the intended outcome.'],
+  };
+
+  if (SHORT_EXECUTION_CONFIRMATION.test(prompt) && history.length > 0 && hasTools) return {
+    strategy: 'plan_and_execute', confidence: 0.84,
+    rationale: 'A short execution confirmation relies on the preceding conversation and available tools.',
+    guidance: [
+      'Resolve the confirmation against the latest actionable request and any later corrections in conversation history.',
+      'Continue only the still-authorized, unfinished portion; do not repeat completed work or infer new permissions.',
+      'Inspect current state before acting and report concrete outcomes and verification status.',
+    ],
   };
 
   if (DEBUG.test(prompt)) return {
