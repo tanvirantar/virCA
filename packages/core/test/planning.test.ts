@@ -219,4 +219,57 @@ describe('planning', () => {
     assert.match(schedule.budgetBlockedReasons.large?.[0] ?? '', /token budget/);
     assert.equal(schedule.estimatedTokens, 0);
   });
+
+  it('limits parallel work to free worker slots and assigns least-loaded workers', async () => {
+    const plan = {
+      id: 'workers', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [
+        { id: 'a', title: 'A', status: 'pending' as const },
+        { id: 'b', title: 'B', status: 'pending' as const },
+        { id: 'c', title: 'C', status: 'pending' as const },
+      ],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      maxParallel: 3,
+      workers: [
+        { workerId: 'busy', capacity: 2, inFlight: 1 },
+        { workerId: 'free', capacity: 2, inFlight: 0 },
+      ],
+    });
+    assert.equal(schedule.effectiveParallelCapacity, 3);
+    assert.deepEqual(schedule.batches[0]?.stepIds, ['a', 'b', 'c']);
+    assert.deepEqual(schedule.batches[0]?.workerAssignments, { a: 'free', b: 'busy', c: 'free' });
+    assert.deepEqual(schedule.workerLoads, { busy: 1, free: 0 });
+  });
+
+  it('does not schedule when every worker is unavailable or at capacity', async () => {
+    const plan = {
+      id: 'no-workers', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    const schedule = createExecutionSchedule(plan, {
+      workers: [
+        { workerId: 'full', capacity: 1, inFlight: 1 },
+        { workerId: 'offline', capacity: 2, inFlight: 0, available: false },
+      ],
+    });
+    assert.equal(schedule.effectiveParallelCapacity, 0);
+    assert.deepEqual(schedule.batches, []);
+    assert.deepEqual(schedule.unscheduledStepIds, ['a']);
+    assert.match(schedule.budgetBlockedReasons.a?.[0] ?? '', /no available worker/);
+  });
+
+  it('validates worker identity and load snapshots', async () => {
+    const plan = {
+      id: 'worker-validation', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    assert.throws(() => createExecutionSchedule(plan, { workers: [
+      { workerId: 'same', capacity: 1, inFlight: 0 },
+      { workerId: 'same', capacity: 1, inFlight: 0 },
+    ] }), /unique IDs/);
+    assert.throws(() => createExecutionSchedule(plan, { workers: [
+      { workerId: 'bad', capacity: 1, inFlight: 2 },
+    ] }), /valid capacity/);
+  });
 });
