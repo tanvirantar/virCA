@@ -202,6 +202,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
 
   async function execute(...args: unknown[]): Promise<DepartmentExecutionResult> {
     const parentSignal = args[3] instanceof AbortSignal ? args[3] as AbortSignal : undefined;
+    const onTaskCreated = typeof args[4] === 'function' ? args[4] as (task: { taskId: string; departmentId: string; capability: string }) => void : undefined;
     // Resume by task id when called with a string first argument.
     if (typeof args[0] === 'string') {
       const tid = args[0] as string;
@@ -219,7 +220,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
         constraints: [],
         metadata: { contractVersion: '1.0.0', createdAt: new Date().toISOString(), correlationId: existing.correlationId },
       };
-      return execute(reconstructed, existing.capability, tid, parentSignal);
+      return execute(reconstructed, existing.capability, tid, parentSignal, onTaskCreated);
     }
 
     // parse args
@@ -287,6 +288,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       });
     }
 
+    onTaskCreated?.({ taskId: task.id, departmentId, capability });
     auditEvent('department.start', { taskId: task.id, departmentId, capability });
 
     if (isResume) {
