@@ -740,3 +740,50 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 });
+
+describe('@virca/persistence - serialized file-store mutations', () => {
+  it('preserves records when independent stale store instances perform puts', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-put-race-'));
+    try {
+      const first = createFileStore({ dir });
+      const second = createFileStore({ dir });
+      first.put('items', 'first', { value: 1 });
+      second.put('items', 'second', { value: 2 });
+      const fresh = createFileStore({ dir });
+      assert.deepEqual(fresh.get('items', 'first'), { value: 1 });
+      assert.deepEqual(fresh.get('items', 'second'), { value: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('serializes ordinary puts with CAS and preserves the latest disk revision', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-put-cas-'));
+    try {
+      const first = createFileStore({ dir });
+      const second = createFileStore({ dir });
+      assert.equal(first.compareAndSwap('items', 'budget', null, { revision: 1, value: 'initial' }), true);
+      assert.equal(second.compareAndSwap('items', 'budget', 1, { revision: 2, value: 'cas-writer' }), true);
+      first.put('items', 'unrelated', { value: 'put-writer' });
+      const fresh = createFileStore({ dir });
+      assert.deepEqual(fresh.get('items', 'budget'), { revision: 2, value: 'cas-writer' });
+      assert.deepEqual(fresh.get('items', 'unrelated'), { value: 'put-writer' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses ordinary writes while a collection lock is held', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-store-held-lock-'));
+    try {
+      const store = createFileStore({ dir });
+      const lockPath = join(dir, 'items.json.lock');
+      writeFileSync(lockPath, 'owned-by-another-writer', { flag: 'wx' });
+      assert.throws(() => store.put('items', 'record', { value: 1 }),
+        (error: unknown) => error instanceof VirError && error.code === 'STORE_LOCKED');
+      assert.equal(store.get('items', 'record'), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
