@@ -37,6 +37,30 @@ describe('reasoning strategy selection', () => {
     assert.equal(result.strategy, 'direct_answer');
   });
 
+  it('treats short execution confirmations as contextual actions when tools are available', () => {
+    for (const prompt of ['do', 'continue', 'next', 'koro', 'chaliye jao']) {
+      const result = selectReasoningStrategy({
+        prompt,
+        hasTools: true,
+        history: [
+          { role: 'user', content: 'Implement the remaining AI Brain improvements.' },
+          { role: 'assistant', content: 'I can continue with the next implementation batch.' },
+        ],
+      });
+      assert.equal(result.strategy, 'plan_and_execute', prompt);
+      assert.match(result.rationale, /preceding conversation/i);
+    }
+  });
+
+  it('does not treat an isolated short confirmation as authorization to execute', () => {
+    assert.notEqual(selectReasoningStrategy({ prompt: 'do', hasTools: true }).strategy, 'plan_and_execute');
+    assert.notEqual(selectReasoningStrategy({
+      prompt: 'do',
+      hasTools: false,
+      history: [{ role: 'assistant', content: 'I can implement the next step.' }],
+    }).strategy, 'plan_and_execute');
+  });
+
   it('requests clarification when no actionable request exists', () => {
     assert.equal(selectReasoningStrategy({ prompt: '' }).strategy, 'clarify');
   });
