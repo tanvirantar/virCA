@@ -131,3 +131,45 @@ export function formatReasoningStrategy(selection: ReasoningStrategySelection): 
     'This is a lightweight routing hint, not proof of correctness. Reassess the approach when new evidence or user steering changes the task.',
   ].join('\n');
 }
+
+export interface AdaptiveReasoningInput {
+  current: ReasoningStrategySelection;
+  latestUserMessage?: string;
+  latestToolOutcome?: { toolName?: string; result?: unknown };
+  newEvidence?: boolean;
+}
+
+export function adaptReasoningStrategy(input: AdaptiveReasoningInput): ReasoningStrategySelection {
+  const current = input.current;
+  const latestUserMessage = String(input.latestUserMessage ?? '').trim();
+  const outcome = input.latestToolOutcome?.result as any;
+  const failed = !!outcome && typeof outcome === 'object' &&
+    (outcome.error != null || outcome.ok === false || outcome.denied === true || outcome.cancelled === true || outcome.failed === true);
+  const correction = /\b(actually|instead|correction|change of plan|not that|I meant|rather)\b/i.test(latestUserMessage);
+  let next = current;
+  let reason = '';
+  if (failed) {
+    next = selectReasoningStrategy({ prompt: 'Debug the failed tool outcome and determine a safe alternative.', hasTools: true });
+    reason = 'A tool outcome failed; switch to evidence-led debugging before any retry or alternative.';
+  } else if (correction && latestUserMessage) {
+    next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
+    reason = 'The user corrected or redirected the task; re-evaluate the strategy against the latest instruction.';
+  } else if (latestUserMessage && DEBUG.test(latestUserMessage)) {
+    next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
+    reason = 'New failure evidence requires hypothesis-driven diagnosis.';
+  } else if (latestUserMessage && COMPARE.test(latestUserMessage)) {
+    next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
+    reason = 'The user shifted the task toward evaluating alternatives.';
+  } else if (latestUserMessage && RETRIEVE.test(latestUserMessage)) {
+    next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
+    reason = 'The latest instruction requires fresh information or verification.';
+  } else if (latestUserMessage && ACTION.test(latestUserMessage) && MULTI_STEP.test(latestUserMessage)) {
+    next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
+    reason = 'The task now requires coordinated multi-step execution.';
+  } else if (input.newEvidence && current.strategy === 'retrieve_and_verify') {
+    next = { ...current, confidence: Math.min(0.95, current.confidence + 0.05) };
+    reason = 'New evidence arrived; retain verification mode and cross-check it before concluding.';
+  }
+  if (!reason || (next.strategy === current.strategy && next.confidence === current.confidence)) return current;
+  return { ...next, rationale: reason + ' ' + next.rationale };
+}
