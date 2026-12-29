@@ -84,6 +84,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
 
   const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|chara|rakhbe|bojay rakhbe)\b)/i;
   const constraints: string[] = [];
+  const decisions: string[] = [];
   for (const request of activeRequests) {
     if (constraintPattern.test(request) && !constraints.includes(request)) constraints.push(request.slice(0, 700));
   }
@@ -107,7 +108,6 @@ function summarizeMessages(messages: ContextMessage[]): string {
   const requests: string[] = [];
   const assistantNotes: string[] = [];
   const toolEvidence: string[] = [];
-  const decisions: string[] = [];
   const files = new Set<string>();
   const errors: string[] = [];
   const pendingWork: string[] = [];
