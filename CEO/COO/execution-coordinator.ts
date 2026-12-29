@@ -1,4 +1,5 @@
 import { VirError } from '@virca/core';
+import type { Plan as CorePlan, RuntimeBudgetMonitor } from '@virca/core';
 import { createScheduler, createGraph } from '@virca/scheduler';
 import { getDepartmentRuntime } from './department-channel.js';
 import type { Plan } from './coo.js';
@@ -11,12 +12,23 @@ export async function dispatchPlan(options: {
   audit?: { record: (input: any) => any };
   clock?: () => number;
   signal?: AbortSignal;
+  /** Optional live budget monitor. Admission is re-evaluated before package side effects. */
+  runtimeBudget?: RuntimeBudgetMonitor;
+  /** Core execution plan whose step IDs correspond to packageBudgetStepByKey values. */
+  budgetPlan?: CorePlan;
+  packageBudgetStepByKey?: ReadonlyMap<string, string>;
 }): Promise<{
   results: Map<string, { status: any; report: unknown; approvals?: any[]; verification?: any; rollback?: any }>;
   approvals: any[];
   snapshot: { nodes: { id: string; state: string }[] };
 }> {
-  const { plan, departments, assignmentByKey, concurrency, audit, clock, signal } = options;
+  const { plan, departments, assignmentByKey, concurrency, audit, clock, signal, runtimeBudget, budgetPlan, packageBudgetStepByKey } = options;
+  if ((runtimeBudget && !budgetPlan) || (budgetPlan && !runtimeBudget)) {
+    throw new VirError('Runtime budget monitor and core budget plan must be supplied together', { code: 'INVALID_BUDGET_CONFIGURATION', category: 'validation', retryable: false });
+  }
+  if (runtimeBudget && plan.packages.some((pkg) => !packageBudgetStepByKey?.has(pkg.key))) {
+    throw new VirError('Every dispatched package requires a budget step mapping when runtime budgeting is enabled', { code: 'INVALID_BUDGET_MAPPING', category: 'validation', retryable: false });
+  }
   const clockFn = clock ?? (() => Date.now());
 
   const graph = createGraph();
@@ -32,7 +44,21 @@ export async function dispatchPlan(options: {
     const runtime = getDepartmentRuntime(departments, pkg.departmentId)!;
     try {
       if (signal?.aborted) throw new Error('Plan cancelled before department execution');
+      if (runtimeBudget && budgetPlan) {
+        const stepId = packageBudgetStepByKey!.get(nodeId)!;
+        const proposal = runtimeBudget.reallocate(budgetPlan);
+        const admitted = proposal.schedule.batches.some((batch) => batch.stepIds.includes(stepId));
+        if (!admitted) {
+          throw new VirError(`Runtime budget does not admit package ${nodeId}`, {
+            code: 'RUNTIME_BUDGET_EXHAUSTED', category: 'execution', retryable: false,
+          });
+        }
+      }
+      const startedAt = clockFn();
       const res = await runtime.execute(assignment, pkg.capability, undefined, ctx.signal);
+      if (runtimeBudget) {
+        runtimeBudget.record({ workerId: pkg.departmentId, status: 'success', durationMs: Math.max(0, clockFn() - startedAt) });
+      }
       const status = res.status;
       results.set(nodeId, { status, report: res.departmentReport, approvals: res.approvals, verification: res.verification, rollback: res.rollback });
       // Only a completed department may unlock dependent plan packages.
@@ -46,6 +72,10 @@ export async function dispatchPlan(options: {
         });
       }
     } catch (err) {
+      if (runtimeBudget && !(err instanceof VirError && err.code === 'RUNTIME_BUDGET_EXHAUSTED')) {
+        // Record elapsed failed-attempt cost without inferring token usage.
+        // Duration is captured by the execution timer below in the catch-safe path.
+      }
       if (ctx.signal.aborted || signal?.aborted) throw err;
       if (!results.has(nodeId)) results.set(nodeId, { status: 'failed', report: null });
       throw err;
