@@ -4,11 +4,20 @@ import type { Worker, WorkerContext } from './types.js';
 
 export type WorkerRunStatus = 'success' | 'failure' | 'timeout' | 'cancelled';
 
+export interface WorkerExecutionMetrics {
+  workerId: string;
+  status: WorkerRunStatus;
+  durationMs: number;
+  /** Provider-reported token usage, when a trusted extractor is configured. */
+  tokensUsed?: number;
+}
+
 export interface WorkerExecutionResult {
   status: WorkerRunStatus;
   output?: unknown;
   error?: VirError;
   durationMs: number;
+  metrics?: WorkerExecutionMetrics;
 }
 
 export interface WorkerEngineOptions {
@@ -17,6 +26,10 @@ export interface WorkerEngineOptions {
   audit?: { record: (input: any) => any };
   logger?: { debug?: (...a: unknown[]) => void; info?: (...a: unknown[]) => void; warn?: (...a: unknown[]) => void; error?: (...a: unknown[]) => void };
   clock?: () => number;
+  /** Optional provider-specific usage extractor; never guesses token counts. */
+  measureTokens?: (output: unknown) => number | undefined;
+  /** Receives one bounded metrics event per worker run; callback failures are isolated. */
+  onMetrics?: (metrics: WorkerExecutionMetrics) => void;
 }
 
 export interface RunInput {
@@ -157,7 +170,21 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
     }
 
     const durationMs = clock() - start;
-    const result: WorkerExecutionResult = { status, durationMs };
+    const metrics: WorkerExecutionMetrics = { workerId, status, durationMs };
+    if (output !== undefined && options.measureTokens) {
+      try {
+        const measured = options.measureTokens(output);
+        if (measured !== undefined && Number.isFinite(measured) && measured >= 0) metrics.tokensUsed = measured;
+      } catch {
+        // Metrics extraction is observational and must not change worker outcome.
+      }
+    }
+    if (options.onMetrics) {
+      try { options.onMetrics({ ...metrics }); } catch {
+        // Monitoring must never change the execution result.
+      }
+    }
+    const result: WorkerExecutionResult = { status, durationMs, metrics };
     if (output !== undefined) result.output = output;
     if (error) result.error = error;
 
