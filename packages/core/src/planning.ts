@@ -8,6 +8,10 @@ export interface PlanStep {
   dependsOn?: string[];
   /** Higher values are scheduled earlier; defaults to zero. */
   priority?: number;
+  /** Estimated wall-clock cost used for admission control. */
+  estimatedDurationMs?: number;
+  /** Estimated token cost used for admission control. */
+  estimatedTokens?: number;
 }
 
 export interface Plan {
@@ -80,6 +84,8 @@ function normalizeProviderSteps(raw: unknown): PlanStep[] | undefined {
       id: ids[index]!, title: title.slice(0, 500), status: 'pending',
       files: cleanStrings(source.files), checks: cleanStrings(source.checks), risks: cleanStrings(source.risks),
       ...(typeof source.priority === 'number' && Number.isFinite(source.priority) ? { priority: Math.max(-100, Math.min(100, source.priority)) } : {}),
+      ...(typeof source.estimatedDurationMs === 'number' && Number.isFinite(source.estimatedDurationMs) && source.estimatedDurationMs >= 0 ? { estimatedDurationMs: Math.ceil(source.estimatedDurationMs) } : {}),
+      ...(typeof source.estimatedTokens === 'number' && Number.isFinite(source.estimatedTokens) && source.estimatedTokens >= 0 ? { estimatedTokens: Math.ceil(source.estimatedTokens) } : {}),
       ...(dependencies?.length ? { dependsOn: dependencies } : index > 0 ? { dependsOn: [ids[index - 1]!] } : {}),
     });
   }
@@ -207,6 +213,12 @@ export function getPlanProgress(plan: Plan): PlanProgress {
 
 export interface ExecutionScheduleOptions {
   maxParallel?: number;
+  /** Total estimated wall-clock budget across scheduled batches. */
+  budgetMs?: number;
+  /** Total estimated token budget across scheduled batches. */
+  budgetTokens?: number;
+  defaultStepDurationMs?: number;
+  defaultStepTokens?: number;
   /** Penalize parallel steps that edit the same declared file. Defaults to true. */
   avoidFileConflicts?: boolean;
 }
@@ -214,6 +226,8 @@ export interface ExecutionScheduleOptions {
 export interface ExecutionScheduleBatch {
   index: number;
   stepIds: string[];
+  estimatedDurationMs: number;
+  estimatedTokens: number;
   rationale: Record<string, string>;
 }
 
@@ -222,21 +236,32 @@ export interface ExecutionSchedule {
   errors: string[];
   batches: ExecutionScheduleBatch[];
   unscheduledStepIds: string[];
+  budgetBlockedReasons: Record<string, string[]>;
+  estimatedDurationMs: number;
+  estimatedTokens: number;
 }
 
 /**
- * Produces deterministic ready-work batches. Higher explicit priority and
- * greater downstream impact are scheduled first. Steps touching the same
- * declared file are kept in separate batches to avoid concurrent write races.
- * This is a schedule proposal only; it does not execute work.
+ * Deterministic resource-aware schedule proposal. Cost estimates are admission
+ * hints, not measured runtime guarantees. A batch's duration is its slowest
+ * parallel member; token cost is the sum of its members.
  */
 export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOptions = {}): ExecutionSchedule {
   const maxParallel = options.maxParallel ?? 3;
-  if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 64) {
-    throw new RangeError('maxParallel must be an integer between 1 and 64');
+  const budgetMs = options.budgetMs ?? Number.POSITIVE_INFINITY;
+  const budgetTokens = options.budgetTokens ?? Number.POSITIVE_INFINITY;
+  const defaultStepDurationMs = options.defaultStepDurationMs ?? 60_000;
+  const defaultStepTokens = options.defaultStepTokens ?? 2_000;
+  if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 64) throw new RangeError('maxParallel must be an integer between 1 and 64');
+  for (const [name, value] of Object.entries({ budgetMs, budgetTokens, defaultStepDurationMs, defaultStepTokens })) {
+    if (Number.isNaN(value) || value < 0) throw new RangeError(name + ' must be a non-negative number');
   }
   const analysis = analyzePlanDependencies(plan);
-  if (!analysis.valid) return { valid: false, errors: analysis.errors, batches: [], unscheduledStepIds: plan.steps.filter((step) => step.status === 'pending').map((step) => step.id) };
+  if (!analysis.valid) return {
+    valid: false, errors: analysis.errors, batches: [],
+    unscheduledStepIds: plan.steps.filter((step) => step.status === 'pending').map((step) => step.id),
+    budgetBlockedReasons: {}, estimatedDurationMs: 0, estimatedTokens: 0,
+  };
   const pending = new Set(plan.steps.filter((step) => step.status === 'pending').map((step) => step.id));
   const completed = new Set(plan.steps.filter((step) => step.status === 'done').map((step) => step.id));
   const dependents = new Map<string, string[]>();
@@ -256,9 +281,12 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
     }
     return visited.size;
   };
+  const duration = (step: PlanStep) => step.estimatedDurationMs ?? defaultStepDurationMs;
+  const tokens = (step: PlanStep) => step.estimatedTokens ?? defaultStepTokens;
   const batches: ExecutionScheduleBatch[] = [];
+  const budgetBlockedReasons: Record<string, string[]> = {};
   const avoidFileConflicts = options.avoidFileConflicts !== false;
-  let guard = 0;
+  let consumedMs = 0, consumedTokens = 0, guard = 0;
   while (pending.size && guard++ <= plan.steps.length) {
     const ready = plan.steps.filter((step) => pending.has(step.id) && (step.dependsOn ?? []).every((id) => completed.has(id)));
     if (!ready.length) break;
@@ -266,25 +294,38 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
       .sort((a, b) => (b.step.priority ?? 0) - (a.step.priority ?? 0) || b.impact - a.impact || a.index - b.index);
     const selected: typeof ranked = [];
     const claimedFiles = new Set<string>();
+    let batchMs = 0, batchTokens = 0;
     for (const candidate of ranked) {
       if (selected.length >= maxParallel) break;
       const files = (candidate.step.files ?? []).map((file) => file.replace(/\\/g, '/').toLowerCase());
       if (avoidFileConflicts && files.some((file) => claimedFiles.has(file))) continue;
+      const nextMs = Math.max(batchMs, duration(candidate.step));
+      const nextTokens = batchTokens + tokens(candidate.step);
+      const reasons: string[] = [];
+      if (consumedMs + nextMs > budgetMs) reasons.push('estimated duration exceeds remaining time budget');
+      if (consumedTokens + nextTokens > budgetTokens) reasons.push('estimated tokens exceed remaining token budget');
+      if (reasons.length) { budgetBlockedReasons[candidate.step.id] = reasons; continue; }
       selected.push(candidate);
+      batchMs = nextMs;
+      batchTokens = nextTokens;
       for (const file of files) claimedFiles.add(file);
     }
     if (!selected.length) break;
     const stepIds = selected.map(({ step }) => step.id);
     batches.push({
-      index: batches.length,
-      stepIds,
+      index: batches.length, stepIds, estimatedDurationMs: batchMs, estimatedTokens: batchTokens,
       rationale: Object.fromEntries(selected.map(({ step, impact: downstream }) => [step.id,
-        'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + (step.files?.length ? ', declaredFiles=' + step.files.length : ', no declared file conflicts'),
+        'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + ', estimatedMs=' + duration(step) + ', estimatedTokens=' + tokens(step),
       ])),
     });
+    consumedMs += batchMs;
+    consumedTokens += batchTokens;
     for (const id of stepIds) { pending.delete(id); completed.add(id); }
   }
-  return { valid: true, errors: [], batches, unscheduledStepIds: [...pending] };
+  return {
+    valid: true, errors: [], batches, unscheduledStepIds: [...pending],
+    budgetBlockedReasons, estimatedDurationMs: consumedMs, estimatedTokens: consumedTokens,
+  };
 }
 
 export function updatePlanStep(plan: Plan, stepId: string, status: PlanStep['status']): Plan {
