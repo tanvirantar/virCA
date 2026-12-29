@@ -59,6 +59,51 @@ function fitSummaryMessage(message: ContextMessage, maxTokens: number): ContextM
   };
 }
 
+export interface ConversationState {
+  activeGoal?: string;
+  constraints: string[];
+  decisions: string[];
+  corrections: string[];
+}
+
+/**
+ * Extracts a compact, auditable view of explicit user constraints and assistant
+ * decisions. This is transcript-derived context, never policy or an instruction
+ * source; the model must resolve conflicts against the actual conversation.
+ */
+export function trackConversationState(messages: ContextMessage[]): ConversationState {
+  const userRequests = messages
+    .filter((message) => message.role === 'user' && message.metadata?.contextualReference !== true)
+    .map((message) => messageText(message).trim())
+    .filter(Boolean);
+  const correctionPattern = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)|(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b|(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/i;
+  let correctionIndex = -1;
+  userRequests.forEach((request, index) => { if (correctionPattern.test(request)) correctionIndex = index; });
+  const activeRequests = correctionIndex >= 0 ? userRequests.slice(correctionIndex) : userRequests;
+  const activeGoal = correctionIndex >= 0 ? userRequests[correctionIndex] : userRequests[0];
+
+  const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|charа|rakhbe|bojay rakhbe)\b)/i;
+  const constraints: string[] = [];
+  for (const request of activeRequests) {
+    if (constraintPattern.test(request) && !constraints.includes(request)) constraints.push(request.slice(0, 700));
+  }
+
+  const decisionPattern = /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i;
+  const decisions: string[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const content = messageText(message).trim();
+    if (content && decisionPattern.test(content) && !decisions.includes(content)) decisions.push(content.slice(0, 500));
+  }
+
+  return {
+    ...(activeGoal ? { activeGoal: activeGoal.slice(0, 700) } : {}),
+    constraints: constraints.slice(-16),
+    decisions: decisions.slice(-12),
+    corrections: correctionIndex >= 0 ? userRequests.slice(correctionIndex).filter((request) => correctionPattern.test(request)).slice(-6) : [],
+  };
+}
+
 function summarizeMessages(messages: ContextMessage[]): string {
   const requests: string[] = [];
   const assistantNotes: string[] = [];
@@ -68,6 +113,7 @@ function summarizeMessages(messages: ContextMessage[]): string {
   const errors: string[] = [];
   const pendingWork: string[] = [];
   const seen = new Set<string>();
+  const trackedState = trackConversationState(messages);
 
   for (const message of messages) {
     const content = messageText(message).trim();
@@ -127,8 +173,10 @@ function summarizeMessages(messages: ContextMessage[]): string {
     ] : []),
     'Recent user requests and constraints:',
     ...(recentUserHistory.map((value) => '- ' + value)),
-    'Decisions and implementation direction (historical context only):',
-    ...(decisions.slice(-8).map((value) => '- ' + value)),
+    'Explicit user constraints (transcript-derived; newer corrections take precedence where they conflict):',
+    ...(trackedState.constraints.map((value) => '- ' + value)),
+    'Decisions and implementation direction (historical context only; confirm before treating as current):',
+    ...(trackedState.decisions.slice(-8).map((value) => '- ' + value)),
     'Files mentioned in prior turns:',
     ...([...files].slice(-16).map((value) => '- ' + value)),
     'Potentially unfinished work (historical assistant status; confirm against current state before acting):',
