@@ -100,7 +100,11 @@ export async function dispatchPlan(options: {
     return results.get(nodeId);
   };
 
-  const schedOpts: Record<string, unknown> = { graph, runner, concurrency, clock: clockFn, signal };
+  // Until budget reservations are modeled per in-flight step, serialize budgeted
+  // dispatches so each admission observes the previous package's measured usage.
+  // This prevents concurrent packages from spending the same remaining budget.
+  const dispatchConcurrency = runtimeBudget ? 1 : concurrency;
+  const schedOpts: Record<string, unknown> = { graph, runner, concurrency: dispatchConcurrency, clock: clockFn, signal };
   if (audit) schedOpts.audit = audit;
   const scheduler = createScheduler(schedOpts as any);
 
