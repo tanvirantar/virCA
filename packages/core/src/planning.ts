@@ -489,6 +489,8 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
       index: batches.length, stepIds, estimatedDurationMs: batchMs, estimatedTokens: batchTokens, workerAssignments: assignments,
       rationale: Object.fromEntries(selected.map(({ step, impact: downstream }) => [step.id,
         'priority=' + (step.priority ?? 0) + ', downstreamImpact=' + downstream + ', estimatedMs=' + duration(step) + ', estimatedTokens=' + tokens(step) +
+        ', allocatedBudgetMs=' + (budgetAllocations[step.id]?.budgetMs ?? 0) +
+        ', allocatedBudgetTokens=' + (budgetAllocations[step.id]?.budgetTokens ?? 0) +
         (assignments[step.id] ? ', predictiveWorker=' + assignments[step.id] : ''),
       ])),
     });
