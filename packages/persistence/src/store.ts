@@ -6,6 +6,7 @@ import * as path from 'node:path';
 export interface RecordStore {
   get(collection: string, id: string): unknown;
   put(collection: string, id: string, value: unknown, options?: { replace?: boolean }): void;
+  compareAndSwap(collection: string, id: string, expectedRevision: number | null, value: unknown): boolean;
   delete(collection: string, id: string): void;
   list(collection: string): readonly unknown[];
   ids(collection: string): readonly string[];
@@ -55,6 +56,57 @@ export function createMemoryStore(): RecordStore {
         fail('CONFLICT', 'conflict', `Record already exists: ${c}/${i}`);
       }
       m.set(i, clone(value));
+    },
+    compareAndSwap(collection, id, expectedRevision, value) {
+      const c = nonBlank(collection, 'collection');
+      const i = nonBlank(id, 'id');
+      const m = collectionMap(c);
+      const current = m.get(i) as { revision?: unknown } | undefined;
+      if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
+      const next = clone(value) as { revision?: unknown };
+      if (!Number.isInteger(next.revision) || (next.revision as number) !== (expectedRevision ?? 0) + 1) {
+        fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
+      }
+      m.set(i, next);
+      return true;
+    },
+    compareAndSwap(collection, id, expectedRevision, value) {
+      const c = nonBlank(collection, 'collection');
+      const i = nonBlank(id, 'id');
+      const destination = filePath(c);
+      const lockPath = destination + '.lock';
+      let lockFd: number;
+      try {
+        fsSync.mkdirSync(dir, { recursive: true });
+        lockFd = fsSync.openSync(lockPath, 'wx', 0o600);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'EEXIST') return false;
+        throw new VirError('Failed to acquire record-store CAS lock', { code: 'STORE_LOCK_FAILED', category: 'storage', retryable: true, details: { collection: c }, cause: error });
+      }
+      try {
+        let latest = new Map<string, unknown>();
+        try {
+          const stat = fsSync.lstatSync(destination);
+          if (!stat.isFile() || stat.isSymbolicLink()) throw new VirError('CAS collection must be a regular file', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
+          const parsed: unknown = JSON.parse(fsSync.readFileSync(destination, 'utf8'));
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new VirError('Invalid CAS collection data', { code: 'INVALID_STORE_FILE', category: 'validation', retryable: false });
+          latest = new Map(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, clone(v)]));
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) throw error;
+        }
+        const current = latest.get(i) as { revision?: unknown } | undefined;
+        if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
+        const nextValue = clone(value) as { revision?: unknown };
+        if (!Number.isInteger(nextValue.revision) || (nextValue.revision as number) !== (expectedRevision ?? 0) + 1) {
+          fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
+        }
+        latest.set(i, nextValue);
+        persistCollection(c, latest);
+        data.set(c, latest);
+        return true;
+      } finally {
+        try { fsSync.closeSync(lockFd); } finally { try { fsSync.unlinkSync(lockPath); } catch { /* best effort */ } }
+      }
     },
     delete(collection, id) {
       const c = nonBlank(collection, 'collection');
