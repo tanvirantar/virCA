@@ -291,7 +291,7 @@ export function trackLongHorizonState(messages: ContextMessage[]): LongHorizonSt
     if (!content) continue;
     if (message.role === 'assistant') {
       if (/\b(?:completed|finished|implemented|added|fixed|created|committed)\b|(?:সম্পন্ন|শেষ করেছি|যোগ করেছি|ঠিক করেছি)/i.test(content)) addUnique(completedWork, content, 10);
-      if (/\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
+      if (messages.indexOf(message) > latestCorrectionIndex && /\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
     }
     if (/\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/i.test(content)) addUnique(blockers, content, 8);
     if (message.role === 'tool') addUnique(latestEvidence, content, 8);
