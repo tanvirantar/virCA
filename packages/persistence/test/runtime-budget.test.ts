@@ -10,6 +10,11 @@ describe('persistent runtime budget', () => {
     assert.equal(first.reserve('pkg-a', 300, 400), true);
     assert.equal(first.reserve('pkg-b', 300, 400), true);
     first.record({ workerId: 'dept-a', status: 'success', durationMs: 250, tokensUsed: 350 }, 'pkg-a');
+    const beforeRestart = first.snapshot();
+    store.put('runtime_budget_runs', beforeRestart.id, {
+      ...beforeRestart,
+      reservations: beforeRestart.reservations.map((reservation) => ({ ...reservation, ownerId: 'previous-process' })),
+    }, { replace: true });
     const restarted = createPersistentRuntimeBudgetMonitor({ store, runId: 'run-a', totalBudgetMs: 1000, totalBudgetTokens: 2000, now: () => 200 });
     assert.equal(restarted.usage().consumedMs, 250);
     assert.equal(restarted.usage().consumedTokens, 350);
