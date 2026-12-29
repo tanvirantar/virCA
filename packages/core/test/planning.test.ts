@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule } from '../src/index.js';
+import { createPlan, getPlanProgress, getReadyPlanSteps, updatePlanStep, replan, replanWithRecovery, analyzePlanDependencies, createExecutionSchedule, applySchedulerFeedback, recommendWorkerCapacity } from '../src/index.js';
 
 describe('planning', () => {
   it('generates ordered steps and persists source fallback', async () => {
@@ -271,5 +271,63 @@ describe('planning', () => {
     assert.throws(() => createExecutionSchedule(plan, { workers: [
       { workerId: 'bad', capacity: 1, inFlight: 2 },
     ] }), /valid capacity/);
+  });
+
+  it('updates task estimates from measured execution using bounded EWMA', async () => {
+    const plan = {
+      id: 'feedback', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'done' as const, estimatedDurationMs: 100, estimatedTokens: 1000 }],
+    };
+    const result = applySchedulerFeedback(plan, {
+      stepId: 'a', outcome: 'completed', actualDurationMs: 200, actualTokens: 500, workerId: 'worker-a',
+    });
+    assert.equal(result.plan.steps[0]?.estimatedDurationMs, 130);
+    assert.equal(result.plan.steps[0]?.estimatedTokens, 850);
+    assert.deepEqual(result.state.workers['worker-a'], {
+      workerId: 'worker-a', samples: 1, successes: 1, failures: 0,
+      averageDurationMs: 200, averageTokens: 500, reliability: 1,
+    });
+    assert.equal(result.state.observations, 1);
+  });
+
+  it('tracks worker reliability and recommends conservative capacity after repeated failures', async () => {
+    const plan = {
+      id: 'reliability', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'failed' as const }],
+    };
+    let state = { workers: {}, observations: 0 };
+    for (let index = 0; index < 3; index++) {
+      const result = applySchedulerFeedback(plan, {
+        stepId: 'a', outcome: 'failed', actualDurationMs: 100 + index * 10,
+        actualTokens: 50, workerId: 'unstable',
+      }, state);
+      state = result.state;
+    }
+    assert.equal(state.workers['unstable']?.failures, 3);
+    assert.equal(state.workers['unstable']?.reliability, 0);
+    assert.equal(recommendWorkerCapacity(4, state.workers['unstable']), 2);
+    assert.equal(recommendWorkerCapacity(4), 4);
+  });
+
+  it('rejects invalid feedback, unknown steps and invalid reliability settings', async () => {
+    const plan = {
+      id: 'feedback-invalid', goal: 'work', createdAt: new Date(0).toISOString(), source: 'fallback' as const, replanCount: 0, maxReplans: 1,
+      steps: [{ id: 'a', title: 'A', status: 'pending' as const }],
+    };
+    assert.throws(() => applySchedulerFeedback(plan, {
+      stepId: 'a', outcome: 'completed', actualDurationMs: 1, actualTokens: 1,
+    }), /active or terminal/);
+    assert.throws(() => applySchedulerFeedback(plan, {
+      stepId: 'missing', outcome: 'failed', actualDurationMs: 1, actualTokens: 1,
+    }), /unknown plan step/);
+    const done = { ...plan, steps: [{ ...plan.steps[0]!, status: 'done' as const }] };
+    assert.throws(() => applySchedulerFeedback(done, {
+      stepId: 'a', outcome: 'completed', actualDurationMs: -1, actualTokens: 1,
+    }), /non-negative finite/);
+    assert.throws(() => applySchedulerFeedback(done, {
+      stepId: 'a', outcome: 'completed', actualDurationMs: 1, actualTokens: 1,
+    }, undefined, 2), /alpha/);
+    assert.throws(() => recommendWorkerCapacity(0), /configuredCapacity/);
+    assert.throws(() => recommendWorkerCapacity(2, undefined, 2), /minimumReliability/);
   });
 });
