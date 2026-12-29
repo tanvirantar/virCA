@@ -374,16 +374,40 @@ export function createExecutionSchedule(plan: Plan, options: ExecutionScheduleOp
   const totalWeight = allocationWeights.reduce((sum, item) => sum + item.weight, 0) || 1;
   const demandMs = allocationSteps.reduce((sum, step) => sum + duration(step), 0);
   const demandTokens = allocationSteps.reduce((sum, step) => sum + tokens(step), 0);
-  const allocate = (budget: number, demand: number, weight: number): number => {
-    if (!Number.isFinite(budget)) return demand;
-    if (demand <= budget) return demand;
-    return Math.max(0, budget * weight / totalWeight);
+  const allocateShares = (budget: number, demandFor: (step: PlanStep) => number): Record<string, number> => {
+    const shares: Record<string, number> = {};
+    const active = allocationWeights.map((item) => ({ ...item, demand: demandFor(item.step) }))
+      .filter((item) => item.demand > 0);
+    if (!Number.isFinite(budget)) {
+      for (const item of active) shares[item.step.id] = item.demand;
+      return shares;
+    }
+    let remaining = budget;
+    let pool = active.slice();
+    while (pool.length && remaining > 0) {
+      const weightSum = pool.reduce((sum, item) => sum + item.weight, 0) || 1;
+      const capped = pool.filter((item) => remaining * item.weight / weightSum >= item.demand);
+      if (!capped.length) {
+        for (const item of pool) shares[item.step.id] = remaining * item.weight / weightSum;
+        remaining = 0;
+        break;
+      }
+      for (const item of capped) {
+        shares[item.step.id] = item.demand;
+        remaining -= item.demand;
+      }
+      const cappedIds = new Set(capped.map((item) => item.step.id));
+      pool = pool.filter((item) => !cappedIds.has(item.step.id));
+    }
+    return shares;
   };
+  const timeShares = allocateShares(budgetMs, duration);
+  const tokenShares = allocateShares(budgetTokens, tokens);
   const budgetAllocations: Record<string, StepBudgetAllocation> = Object.fromEntries(
     allocationWeights.map(({ step, weight }) => [step.id, {
       stepId: step.id,
-      budgetMs: Math.round(allocate(budgetMs, demandMs, weight)),
-      budgetTokens: Math.round(allocate(budgetTokens, demandTokens, weight)),
+      budgetMs: timeShares[step.id] ?? 0,
+      budgetTokens: tokenShares[step.id] ?? 0,
       weight: Number(weight.toFixed(2)),
     }]),
   );
