@@ -189,9 +189,9 @@ describe('planning', () => {
       ],
     };
     const schedule = createExecutionSchedule(plan, { maxParallel: 2, budgetMs: 100, budgetTokens: 900 });
-    assert.deepEqual(schedule.batches[0]?.stepIds, ['a']);
-    assert.deepEqual(schedule.batches[1]?.stepIds, ['c']);
-    assert.equal(schedule.estimatedDurationMs, 110);
+    assert.deepEqual(schedule.batches[0]?.stepIds, ['a', 'c']);
+    assert.equal(schedule.batches.length, 1);
+    assert.equal(schedule.estimatedDurationMs, 80);
     assert.equal(schedule.estimatedTokens, 900);
     assert.deepEqual(schedule.unscheduledStepIds, ['b']);
     assert.match(schedule.budgetBlockedReasons.b?.join(' '), /remaining/);
