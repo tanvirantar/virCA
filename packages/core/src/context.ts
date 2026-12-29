@@ -279,6 +279,8 @@ export function trackLongHorizonState(messages: ContextMessage[]): LongHorizonSt
   const blockers: string[] = [];
   const artifacts = new Set<string>();
   const latestEvidence: string[] = [];
+  const latestCorrectionIndex = messages.reduce((latest, message, index) =>
+    message.role === 'user' && EXPLICIT_CORRECTION.test(messageText(message).trim()) ? index : latest, -1);
   const addUnique = (list: string[], value: string, limit: number) => {
     const clean = value.trim().replace(/\s+/g, ' ').slice(0, 260);
     if (clean && !list.includes(clean)) list.push(clean);
