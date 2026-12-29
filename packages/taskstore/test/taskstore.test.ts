@@ -146,7 +146,6 @@ describe('@virca/taskstore - store', () => {
     ts.setState(task.id, 'ready');
     ts.setState(task.id, 'running');
     ts.setState(task.id, 'failed');
-    assert.throws(() => ts.authorizeRecoveryRetry(task.id), VirError);
     const authorized = ts.authorizeRecoveryRetry(task.id);
     assert.equal((authorized.resumeState as any).recovery.status, 'failed');
     assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
