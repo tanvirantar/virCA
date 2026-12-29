@@ -381,7 +381,22 @@ export function createFileStore(options: { dir: string }): RecordStore {
       return Object.freeze([...m.keys()]);
     },
     collections() {
-      return Object.freeze([...data.keys()]);
-    },
-  };
+      let entries: string[];
+      try {
+        entries = fsSync.readdirSync(dir);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT') {
+          data.clear();
+          return Object.freeze([]);
+        }
+        throw new VirError('Failed to list record-store collections', {
+          code: 'STORE_READ_FAILED', category: 'storage', retryable: true, cause: error,
+        });
+      }
+      const names = entries.filter((entry) => entry.endsWith('.json')).map((entry) => entry.slice(0, -5));
+      const present = new Set(names);
+      for (const name of [...data.keys()]) if (!present.has(name)) data.delete(name);
+      for (const name of names) refreshCollection(name);
+      return Object.freeze([...names]);
+    },  };
 }
