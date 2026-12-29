@@ -322,7 +322,7 @@ export function createFileStore(options: { dir: string }): RecordStore {
       const i = nonBlank(id, 'id');
       return withCollectionLock(c, () => false, (latest) => {
         const current = latest.get(i) as { revision?: unknown } | undefined;
-        if (expectedRevision === null ? current !== undefined : !current || current.revision !== expectedRevision) return false;
+        if (expectedRevision === null ? current !== undefined : !current || (expectedRevision === 0 ? current.revision !== undefined : current.revision !== expectedRevision)) return false;
         const nextValue = clone(value) as { revision?: unknown };
         if (!Number.isInteger(nextValue.revision) || (nextValue.revision as number) !== (expectedRevision ?? 0) + 1) {
           fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
