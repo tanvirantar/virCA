@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentPrompt, runAgentLoop } from '../src/index.js';
-import { compactHistory, trackConversationState } from '../src/context.js';
+import { compactHistory, trackConversationState, trackLongHorizonState } from '../src/context.js';
 
 describe('conversation quality routing', () => {
   it('sends short follow-up turns to the model instead of keyword-only clarification', async () => {
@@ -227,6 +227,31 @@ describe('conversation quality routing', () => {
     assert.ok(observed.messages.some((message: any) => String(message.content).includes('LATEST FOLLOW-UP')));
     assert.ok(observed.messages.some((message: any) => message.role === 'system' && message.content.includes('system policy')));
     assert.equal(history.length, originalLength);
+  });
+
+  it('sends transcript-derived long-horizon state as untrusted user context, not system policy', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-ledger-role-'));
+    let observed: any;
+    const provider = {
+      invoke: async (request: any) => {
+        observed = request;
+        return { modelId: request.modelId, text: 'Continuing with the task.' };
+      },
+    };
+    await runAgentLoop({
+      provider,
+      root,
+      prompt: 'Continue.',
+      messages: [{ role: 'user', content: 'Build the exporter.' }],
+      maxSteps: 1,
+      timeoutMs: 5000,
+    });
+    const ledger = observed.messages.find((message: any) =>
+      String(message.content).includes('Long-horizon working ledger'),
+    );
+    assert.ok(ledger);
+    assert.equal(ledger.role, 'user');
+    assert.match(ledger.content, /transcript-derived/);
   });
 
   it('routes Bangla and Banglish follow-ups to the model unchanged', async () => {
@@ -499,6 +524,17 @@ describe('long-horizon working state', () => {
     assert.ok(state.blockers.some((value) => value.includes('permission denied')));
     assert.ok(state.artifacts.includes('packages/core/src/parser.ts'));
   });
+  it('drops obsolete pending work when a user explicitly corrects the goal', () => {
+    const state = trackLongHorizonState([
+      { role: 'user', content: 'Build a CSV exporter.' },
+      { role: 'assistant', content: 'Next step: implement CSV serialization.' },
+      { role: 'user', content: 'Actually, I meant a JSON exporter.' },
+      { role: 'assistant', content: 'Next step: implement JSON serialization.' },
+    ] as any);
+    assert.ok(state.pendingWork.some((item) => item.includes('JSON serialization')));
+    assert.ok(!state.pendingWork.some((item) => item.includes('CSV serialization')));
+  });
+
   it('bounds the ledger and formats evidence caveats', () => {
     const messages = Array.from({ length: 30 }, (_, index) => ({ role: 'assistant', content: 'Completed item ' + index + '. Next step: item ' + (index + 1) }));
     const state = trackLongHorizonState(messages as any);
