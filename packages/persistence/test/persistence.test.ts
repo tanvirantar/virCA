@@ -787,3 +787,36 @@ describe('@virca/persistence - serialized file-store mutations', () => {
     }
   });
 });
+
+
+describe('@virca/persistence - fresh reads across file-store instances', () => {
+  it('refreshes get/list/ids after another instance writes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-fresh-read-'));
+    try {
+      const reader = createFileStore({ dir });
+      const writer = createFileStore({ dir });
+      writer.put('records', 'one', { value: 1 });
+      writer.put('records', 'two', { value: 2 });
+      assert.deepEqual(reader.get('records', 'one'), { value: 1 });
+      assert.deepEqual(reader.list('records'), [{ value: 1 }, { value: 2 }]);
+      assert.deepEqual(reader.ids('records').sort(), ['one', 'two']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refreshes collection names and observes external deletion', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-fresh-collections-'));
+    try {
+      const reader = createFileStore({ dir });
+      const writer = createFileStore({ dir });
+      writer.put('external', 'item', { value: true });
+      assert.deepEqual(reader.collections(), ['external']);
+      writer.delete('external', 'item');
+      assert.deepEqual(reader.collections(), []);
+      assert.equal(reader.get('external', 'item'), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
