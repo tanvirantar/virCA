@@ -43,6 +43,25 @@ describe('provider auth file safety', () => {
     }
   });
 
+  it('reads bounded text without following symlinks and appends bounded JSON lines', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-bounded-log-'));
+    const log = path.join(root, 'events.jsonl');
+    const outside = path.join(root, 'outside.txt');
+    try {
+      assert.equal(readBoundedTextFile(log, 128), undefined);
+      assert.equal(appendBoundedJsonLine(log, { event: 'created' }, 128), true);
+      assert.match(readBoundedTextFile(log, 128) ?? '', /created/);
+      assert.equal(appendBoundedJsonLine(log, { event: 'too-large', payload: 'x'.repeat(256) }, 128), false);
+      assert.equal(appendBoundedJsonLine(log, { event: 'next' }, 128), true);
+      fs.writeFileSync(outside, 'do-not-touch');
+      const link = path.join(root, 'linked.jsonl');
+      fs.symlinkSync(outside, link);
+      assert.equal(appendBoundedJsonLine(link, { event: 'unsafe' }, 128), false);
+      assert.equal(readBoundedTextFile(link, 128), null);
+      assert.equal(fs.readFileSync(outside, 'utf8'), 'do-not-touch');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('bounds atomic JSON writes and preserves the previous file on rejection', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-json-write-limit-'));
     const target = path.join(root, 'state.json');
