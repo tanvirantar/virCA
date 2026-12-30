@@ -60,8 +60,15 @@ export function createScheduler(options: CreateSchedulerOptions): {
 } {
   const graph = options.graph;
   const runner = options.runner;
-  const concurrency = Math.max(1, options.concurrency);
+  if (typeof options.runner !== 'function') throw new VirError('Scheduler runner must be a function', { code: 'INVALID_SCHEDULER_RUNNER', category: 'validation', retryable: false });
+  if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 64) {
+    throw new VirError('Scheduler concurrency must be an integer between 1 and 64', { code: 'INVALID_CONCURRENCY', category: 'validation', retryable: false });
+  }
+  const concurrency = options.concurrency;
   const retryPolicy = options.retryPolicy;
+  if (retryPolicy && (typeof retryPolicy.retryable !== 'function' || !Number.isSafeInteger(retryPolicy.maxAttempts) || retryPolicy.maxAttempts < 1 || retryPolicy.maxAttempts > 100)) {
+    throw new VirError('Retry policy must provide a retryable function and maxAttempts between 1 and 100', { code: 'INVALID_RETRY_POLICY', category: 'validation', retryable: false });
+  }
   const audit = options.audit;
   const clock = options.clock ?? (() => Date.now());
 
@@ -324,12 +331,14 @@ export function createScheduler(options: CreateSchedulerOptions): {
   }
 
   function pause(): void {
+    if (overallState === 'completed' || overallState === 'cancelled' || overallState === 'failed') return;
     paused = true;
     overallState = 'paused';
     auditEvent('scheduler.paused');
   }
 
   function resume(): void {
+    if (overallState === 'completed' || overallState === 'cancelled' || overallState === 'failed') return;
     paused = false;
     overallState = 'running';
     auditEvent('scheduler.resumed');
@@ -340,6 +349,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
   }
 
   function cancel(): void {
+    if (overallState === 'completed' || overallState === 'cancelled' || overallState === 'failed') return;
     cancelled = true;
     auditEvent('scheduler.cancelled');
     for (const n of nodes.values()) {
