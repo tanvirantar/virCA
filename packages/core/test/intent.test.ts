@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyConversationIntent, formatConversationIntentHint } from '../src/intent.js';
+import { hasAffirmativeMatch } from '../src/negation.js';
 
 describe('conversation intent classification', () => {
   it('distinguishes information questions from delegated actions', () => {
