@@ -48,8 +48,36 @@ function resolveTarget(models: ModelRegistry, providers: ProviderRuntimeOptions[
   return { model, provider };
 }
 
+const MAX_PROVIDER_TIMEOUT_MS = 300_000;
+const MAX_FALLBACK_MODELS = 8;
+
+function validateTimeout(value: unknown, label: string): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > MAX_PROVIDER_TIMEOUT_MS) {
+    throw new VirError(`${label} must be an integer between 1 and ${MAX_PROVIDER_TIMEOUT_MS} ms`, {
+      code: 'INVALID_PROVIDER_TIMEOUT', category: 'validation', retryable: false,
+    });
+  }
+  return value as number;
+}
+
+function validateRequest(request: ProviderRequest, defaultTimeoutMs: number): number {
+  if (!request || typeof request !== 'object' || Array.isArray(request) ||
+      typeof request.modelId !== 'string' || request.modelId.trim() === '') {
+    throw new VirError('A non-empty modelId is required', { code: 'INVALID_PROVIDER_REQUEST', category: 'validation', retryable: false });
+  }
+  const timeoutMs = validateTimeout(request.options?.timeoutMs ?? defaultTimeoutMs, 'timeoutMs');
+  const fallbacks = request.options?.fallbackModelIds;
+  if (fallbacks !== undefined && (!Array.isArray(fallbacks) || fallbacks.length > MAX_FALLBACK_MODELS ||
+      fallbacks.some((id) => typeof id !== 'string' || id.trim() === ''))) {
+    throw new VirError(`fallbackModelIds must contain at most ${MAX_FALLBACK_MODELS} non-empty model IDs`, {
+      code: 'INVALID_PROVIDER_FALLBACKS', category: 'validation', retryable: false,
+    });
+  }
+  return timeoutMs;
+}
+
 export function createProviderRuntime(options: ProviderRuntimeOptions): ProviderRuntime {
-  const defaultTimeoutMs = options.defaultTimeoutMs ?? 30000;
+  const defaultTimeoutMs = validateTimeout(options.defaultTimeoutMs ?? 30000, 'defaultTimeoutMs');
   const models = options.models;
   const providers = options.providers;
 
@@ -83,13 +111,13 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
 
   function candidateIds(request: ProviderRequest): string[] {
     const fallbacks = request.options?.fallbackModelIds ?? [];
-    return [...new Set([request.modelId, ...fallbacks].filter((id) => typeof id === 'string' && id.length > 0))];
+    return [...new Set([request.modelId.trim(), ...fallbacks.map((id) => id.trim())])];
   }
 
   const rt: any = {
     usageCallback: undefined,
     async invoke(request: ProviderRequest, signal?: AbortSignal) {
-      const timeoutMs = request.options?.timeoutMs ?? defaultTimeoutMs;
+      const timeoutMs = validateRequest(request, defaultTimeoutMs);
       const ids = candidateIds(request);
       let lastErr: VirError | undefined;
 
@@ -133,7 +161,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
       throw lastErr ?? new VirError('No usable model was available', { code: 'NO_MODEL_AVAILABLE', category: 'provider', retryable: false });
     },
     async stream(request: ProviderRequest, onChunk: (chunk: string) => void, signal?: AbortSignal) {
-      const timeoutMs = request.options?.timeoutMs ?? defaultTimeoutMs;
+      const timeoutMs = validateRequest(request, defaultTimeoutMs);
       const ids = candidateIds(request);
       let lastErr: VirError | undefined;
 
