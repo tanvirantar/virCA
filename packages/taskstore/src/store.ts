@@ -186,6 +186,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   function assertDependencyGraphsValid(dependencyIds: string[]): void {
     const visiting = new Set<string>();
     const visited = new Set<string>();
+    const maxVisitedTasks = 4096;
     function visit(taskId: string, depth: number): void {
       if (visiting.has(taskId)) {
         throw new VirError('Task dependency graph contains a cycle', {
@@ -193,6 +194,12 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         });
       }
       if (visited.has(taskId)) return;
+      if (visited.size + visiting.size >= maxVisitedTasks) {
+        throw new VirError('Task dependency graph exceeds the supported size', {
+          code: 'TASK_DEPENDENCY_GRAPH_TOO_LARGE', category: 'validation', retryable: false,
+          details: { maxTasks: maxVisitedTasks },
+        });
+      }
       if (depth > 256) {
         throw new VirError('Task dependency graph exceeds the supported nesting depth', {
           code: 'TASK_DEPENDENCY_GRAPH_TOO_DEEP', category: 'validation', retryable: false,
@@ -217,7 +224,46 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     create(input) {
       const now = clock();
       const parentTaskId = input.parentTaskId;
-      const dependsOnTaskIds = [...new Set(input.dependsOnTaskIds ?? [])];
+      const requiredFields: Array<[string, unknown]> = [
+        ['assignmentId', input.assignmentId],
+        ['department', input.department],
+        ['capability', input.capability],
+        ['correlationId', input.correlationId],
+      ];
+      for (const [field, value] of requiredFields) {
+        if (typeof value !== 'string' || value.trim().length === 0) {
+          throw new VirError(`Task ${field} must be a non-empty string`, {
+            code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
+            details: { field },
+          });
+        }
+      }
+      if (parentTaskId !== undefined && (typeof parentTaskId !== 'string' || parentTaskId.trim().length === 0)) {
+        throw new VirError('Task parent ID must be a non-empty string', {
+          code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
+          details: { field: 'parentTaskId' },
+        });
+      }
+      if (input.dependsOnTaskIds !== undefined && !Array.isArray(input.dependsOnTaskIds)) {
+        throw new VirError('Task dependency IDs must be an array', {
+          code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
+          details: { field: 'dependsOnTaskIds' },
+        });
+      }
+      const suppliedDependencies = input.dependsOnTaskIds ?? [];
+      if (suppliedDependencies.length > 256) {
+        throw new VirError('Task has too many direct dependencies', {
+          code: 'TASK_TOO_MANY_DEPENDENCIES', category: 'validation', retryable: false,
+          details: { maxDependencies: 256, supplied: suppliedDependencies.length },
+        });
+      }
+      if (suppliedDependencies.some((id) => typeof id !== 'string' || id.trim().length === 0)) {
+        throw new VirError('Every task dependency ID must be a non-empty string', {
+          code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
+          details: { field: 'dependsOnTaskIds' },
+        });
+      }
+      const dependsOnTaskIds = [...new Set(suppliedDependencies)];
       if (dependsOnTaskIds.includes(parentTaskId ?? '')) {
         throw new VirError('A task cannot depend on its parent task', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
       }
