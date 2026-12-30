@@ -437,6 +437,7 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /models must contain at most 100 valid model names/);
       assert.match(webSource, /A maximum of 32 providers is supported/);
       assert.match(webSource, /A provider can have at most 100 models/);
+      assert.match(webSource, /Model enabled state must be a boolean/);
       assert.match(webSource, /Parameter filters contain invalid values/);
       assert.match(webSource, /Web tool interception settings must be boolean values/);
       assert.match(webSource, /autoCommit must be a boolean/);
