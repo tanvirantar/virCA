@@ -213,6 +213,42 @@ describe('@virca/taskstore - store', () => {
     ]);
   });
 
+  it('continues recovering independent tasks when one task remains contended', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing, clock: () => 1000 });
+    const contended = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    const recoverable = ts.create({ assignmentId: 'a2', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    for (const task of [contended, recoverable]) {
+      ts.setState(task.id, 'ready');
+      ts.setState(task.id, 'running');
+    }
+    let rejected = 0;
+    const racingStore = {
+      ...backing,
+      compareAndSwap(collection: string, id: string, expectedRevision: number | null, value: unknown) {
+        if (collection === 'tasks' && id === contended.id && expectedRevision !== null) {
+          rejected += 1;
+          return false;
+        }
+        return backing.compareAndSwap(collection, id, expectedRevision, value);
+      },
+    };
+    const recovering = createTaskStore({ store: racingStore, clock: () => 2000 });
+    assert.throws(() => recovering.recoverOnStartup(), (error: unknown) => {
+      assert(error instanceof VirError);
+      assert.equal((error as VirError).code, 'TASK_RECOVERY_CONTENTION');
+      assert.deepEqual((error as VirError).details, {
+        taskIds: [contended.id],
+        recoveredTaskIds: [recoverable.id],
+        attemptsPerTask: 3,
+      });
+      return true;
+    });
+    assert.equal(rejected, 3);
+    assert.equal(ts.get(contended.id)?.state, 'running');
+    assert.equal(ts.get(recoverable.id)?.state, 'blocked');
+  });
+
   it('does not interrupt a task that became terminal after startup snapshot', () => {
     const backing = createMemoryStore();
     const ts = createTaskStore({ store: backing, clock: () => 1000 });
