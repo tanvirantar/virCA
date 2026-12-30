@@ -174,3 +174,17 @@ describe('@virca/config - Configuration', () => {
     assert.equal(providers['defaultProviderId'], undefined);
   });
 });
+
+describe('configuration resource bounds', () => {
+  it('rejects excessive concurrency, queue depth and timeout values', () => {
+    expectValidationError(() => loadConfig({ file: { limits: { maxTaskConcurrency: 65, maxQueueDepth: 1, defaultTimeoutMs: 1 } } }), 'resource bounds');
+    expectValidationError(() => loadConfig({ file: { limits: { maxTaskConcurrency: 1, maxQueueDepth: 100_001, defaultTimeoutMs: 1 } } }), 'resource bounds');
+    expectValidationError(() => loadConfig({ file: { limits: { maxTaskConcurrency: 1, maxQueueDepth: 1, defaultTimeoutMs: 600_001 } } }), 'resource bounds');
+  });
+
+  it('bounds provider identifiers, department lists and environment values', () => {
+    expectValidationError(() => loadConfig({ file: { providers: { defaultProviderId: 'p'.repeat(129) } } }), 'too long');
+    expectValidationError(() => loadConfig({ file: { org: { enabledDepartments: Array.from({ length: 65 }, (_, i) => 'd' + i) } } }), 'supported bounds');
+    expectValidationError(() => loadConfig({ env: { VIRCA_PROFILE: 'x'.repeat(16_385) } }), '16384');
+  });
+});
