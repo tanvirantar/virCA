@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
+import { normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
 
 describe('provider auth file safety', () => {
   it('rejects symlinked auth files and symlinked parent directories', () => {
@@ -69,4 +69,42 @@ describe('provider auth file safety', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('normalizes provider auth with bounded collections and valid references', () => {
+    const providers = Array.from({ length: 40 }, (_, index) => ({
+      id: `provider-${index}`,
+      name: 'x'.repeat(200),
+      apiKey: 'k'.repeat(9000),
+      model: 'm'.repeat(300),
+      models: Array.from({ length: 120 }, (_, modelIndex) => `model-${modelIndex}`),
+    }));
+    const normalized = normalizeAuth({
+      providers,
+      activeProviderId: 'missing-provider',
+      backupProviderId: 'missing-backup',
+      activeComboId: 'missing-combo',
+      combos: [{
+        id: 'combo-1',
+        name: 'x'.repeat(200),
+        strategy: 'unknown',
+        steps: [
+          { providerId: 'provider-0', model: 'models/model-a', weight: 2 },
+          { providerId: 'missing-provider', model: 'model-b', weight: 1 },
+        ],
+      }],
+    });
+    assert.equal(normalized.providers.length, 32);
+    assert.equal(normalized.providers[0].apiKey.length, 8192);
+    assert.equal(normalized.providers[0].model.length, 256);
+    assert.equal(normalized.providers[0].models.length, 100);
+    assert.equal(normalized.activeProviderId, 'provider-0');
+    assert.equal(normalized.backupProviderId, null);
+    assert.equal(normalized.activeComboId, null);
+    assert.equal(normalized.combos.length, 1);
+    assert.equal(normalized.combos[0].name.length, 128);
+    assert.equal(normalized.combos[0].strategy, 'priority');
+    assert.equal(normalized.combos[0].steps.length, 1);
+    assert.equal(normalized.combos[0].steps[0].model, 'model-a');
+  });
+
 });
