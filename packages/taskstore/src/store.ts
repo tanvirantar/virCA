@@ -389,30 +389,56 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     recoverOnStartup() {
       const recovered: string[] = [];
       const all = store.list(collection).map((r) => clone(r as TaskRecord));
-      for (const rec of all) {
-        if (rec.state === 'running') {
+      for (const listed of all) {
+        let rec = listed;
+        // A concurrent worker may have checkpointed the task after the startup
+        // snapshot. Reload and retry a small bounded number of times; never
+        // overwrite a newer state or let one conflict prevent other tasks
+        // from being recovered.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (rec.state !== 'running') break;
           assertTransition('running', 'blocked');
           const recoveredAt = clock();
           const previousResumeState = rec.resumeState && typeof rec.resumeState === 'object'
             ? clone(rec.resumeState as Record<string, unknown>)
             : {};
-          rec.state = 'blocked';
-          rec.resumeState = {
-            ...previousResumeState,
-            recovery: {
-              status: 'interrupted',
-              recoveredAt,
-              previousState: 'running',
-              attempts: rec.attempts,
-              progressCount: rec.progress.length,
+          const next: TaskRecord = {
+            ...rec,
+            state: 'blocked',
+            resumeState: {
+              ...previousResumeState,
+              recovery: {
+                status: 'interrupted',
+                recoveredAt,
+                previousState: 'running',
+                attempts: rec.attempts,
+                progressCount: rec.progress.length,
+              },
+              resumable: true,
             },
             resumable: true,
+            progress: [...rec.progress, { at: recoveredAt, message: 'recovered on startup; task is blocked pending explicit resume' }],
+            updatedAt: recoveredAt,
           };
-          rec.resumable = true;
-          rec.progress.push({ at: recoveredAt, message: 'recovered on startup; task is blocked pending explicit resume' });
-          rec.updatedAt = recoveredAt;
-          persist(rec);
-          recovered.push(rec.id);
+          try {
+            persist(next);
+            recovered.push(rec.id);
+            break;
+          } catch (error) {
+            if (!(error instanceof VirError) || error.code !== 'TASK_REVISION_CONFLICT') throw error;
+            const latest = load(rec.id);
+            if (latest.state !== 'running') break;
+            rec = latest;
+            if (attempt === 2) {
+              throw new VirError('Task changed repeatedly during startup recovery; retry recovery after workers settle', {
+                code: 'TASK_RECOVERY_CONTENTION',
+                category: 'conflict',
+                retryable: true,
+                details: { taskId: rec.id, attempts: attempt + 1 },
+                cause: error,
+              });
+            }
+          }
         }
       }
       return recovered;
