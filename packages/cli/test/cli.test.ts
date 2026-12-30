@@ -136,3 +136,29 @@ describe('@virca/cli', () => {
     assert.ok(parsed.requestId);
   });
 });
+
+describe('CLI provider combo failover policy', () => {
+  it('does not fail over after streaming begins or on cancellation', async () => {
+    const { shouldFailoverComboError } = await import('../src/session.js');
+    assert.equal(shouldFailoverComboError(new Error('connection lost'), true), false);
+    const controller = new AbortController();
+    controller.abort();
+    assert.equal(shouldFailoverComboError(new Error('connection lost'), false, controller.signal), false);
+    assert.equal(shouldFailoverComboError(Object.assign(new Error('cancelled'), { code: 'ABORT_ERR' }), false), false);
+  });
+
+  it('does not fail over for authentication and non-retryable client errors', async () => {
+    const { shouldFailoverComboError } = await import('../src/session.js');
+    assert.equal(shouldFailoverComboError({ status: 401 }, false), false);
+    assert.equal(shouldFailoverComboError({ status: 403 }, false), false);
+    assert.equal(shouldFailoverComboError({ status: 422 }, false), false);
+    assert.equal(shouldFailoverComboError({ code: 'INVALID_REQUEST' }, false), false);
+  });
+
+  it('permits fallback for rate limits, transient failures and server errors', async () => {
+    const { shouldFailoverComboError } = await import('../src/session.js');
+    assert.equal(shouldFailoverComboError({ status: 429 }, false), true);
+    assert.equal(shouldFailoverComboError({ status: 503 }, false), true);
+    assert.equal(shouldFailoverComboError(Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }), false), true);
+  });
+});
