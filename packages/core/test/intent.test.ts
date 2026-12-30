@@ -32,7 +32,7 @@ describe('conversation intent classification', () => {
 
   it('does not classify Bangla and Banglish negative imperatives as delegated actions', () => {
     for (const prompt of [
-      "ফাইলটি মুছে ফেলো না",
+      "ফাইলটি ঠিক করো না",
       "এটা চালাও না",
       "file ta delete koro na",
       "command ta run koro na",
