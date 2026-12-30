@@ -7,6 +7,15 @@ import { createWebServer, normalizeLegacyWebSession, normalizeOAuthConnections, 
 import { readBoundedJsonFile } from '../src/session.js';
 
 describe('@virca/cli - agent settings API', () => {
+  it('rejects invalid Web UI ports before starting runtime resources', async () => {
+    for (const port of [-1, 65_536, 1.5, Number.NaN]) {
+      await assert.rejects(
+        createWebServer({ port }),
+        { name: 'RangeError', message: 'Web UI port must be an integer between 0 and 65535' },
+      );
+    }
+  });
+
   it('reads the default tool budget and persists custom and unlimited selections', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-'));
     const web = await createWebServer({ port: 0, dir });
