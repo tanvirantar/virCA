@@ -50,6 +50,32 @@ describe('@virca/providers - runtime', () => {
     return { models, fp, providers };
   }
 
+  it('rejects invalid timeout and fallback configuration before provider execution', async () => {
+    const { models, providers } = setup();
+    const rt = createProviderRuntime({ models, providers });
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 300_001]) {
+      await assert.rejects(
+        () => rt.invoke({ modelId: 'm1', prompt: 'hi', correlationId: 'bad-timeout', options: { timeoutMs } }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_PROVIDER_TIMEOUT',
+      );
+    }
+    for (const fallbackModelIds of ['backup' as any, [''] as any, Array.from({ length: 9 }, (_, index) => 'm' + index)]) {
+      await assert.rejects(
+        () => rt.invoke({ modelId: 'm1', prompt: 'hi', correlationId: 'bad-fallback', options: { fallbackModelIds } }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_PROVIDER_FALLBACKS',
+      );
+    }
+    assert.equal(providers[0]!.calls.length, 0);
+  });
+
+  it('rejects invalid runtime default timeout at construction', () => {
+    const { models, providers } = setup();
+    assert.throws(
+      () => createProviderRuntime({ models, providers, defaultTimeoutMs: 0 }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_PROVIDER_TIMEOUT',
+    );
+  });
+
   it('unknown model rejected', async () => {
     const { models, providers } = setup();
     const rt = createProviderRuntime({ models, providers });
