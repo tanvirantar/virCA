@@ -97,3 +97,43 @@ describe('safe shell command execution', () => {
     assert.equal(result.risky, true);
   });
 });
+
+describe('safe shell approval and resource boundaries', () => {
+  it('does not execute a command when approved permission consumption fails', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-consume-'));
+    const file = path.join(root, 'keep.txt');
+    fs.writeFileSync(file, 'keep');
+    const command = `rm ${file}`;
+    const approvals = {
+      list: () => [{ id: 'approved-but-stale', action: 'shell.exec', resource: command, requestedBy: { id: 'shell' }, status: 'approved' }],
+      get: () => ({ status: 'approved' }),
+      consume: () => { throw new Error('approval expired during consume'); },
+    };
+    assert.throws(
+      () => runShellCommand({ command, cwd: root, approvals, requestedBy: { kind: 'system', id: 'shell', capabilities: [] } }),
+      (error: any) => error.code === 'APPROVAL_CONSUMPTION_FAILED',
+    );
+    assert.equal(fs.existsSync(file), true);
+  });
+
+  it('rejects invalid timeout and approval TTL before command execution', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-limits-'));
+    for (const timeoutMs of [0, -1, Number.NaN, 600_001]) {
+      assert.throws(() => runShellCommand({ command: 'pwd', cwd: root, root, timeoutMs }), (error: any) => error.code === 'INVALID_SHELL_TIMEOUT');
+    }
+    assert.throws(() => runShellCommand({ command: 'rm file', cwd: root, root, ttlMs: 0 }), (error: any) => error.code === 'INVALID_APPROVAL_TTL');
+  });
+
+  it('fails closed when approval store cannot consume one-time approvals', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-no-consume-'));
+    const command = 'rm target';
+    const approvals = {
+      list: () => [{ id: 'approved-1', action: 'shell.exec', resource: command, requestedBy: { id: 'shell' }, status: 'approved' }],
+      get: () => ({ status: 'approved' }),
+    };
+    assert.throws(
+      () => runShellCommand({ command, cwd: root, approvals, requestedBy: { kind: 'system', id: 'shell', capabilities: [] } }),
+      (error: any) => error.code === 'APPROVAL_CONSUMPTION_UNAVAILABLE',
+    );
+  });
+});
