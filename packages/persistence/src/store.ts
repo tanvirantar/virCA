@@ -79,6 +79,7 @@ export function createMemoryStore(): RecordStore {
       const current = m?.get(i) as { revision?: unknown } | undefined;
       if (!current || current.revision !== expectedRevision) return false;
       m!.delete(i);
+      if (m!.size === 0) data.delete(c);
       return true;
     },
     delete(collection, id) {
