@@ -874,6 +874,8 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     assert.throws(() => competing.releaseExecutionLease(task.id, 'worker-b', lease.executionLease!.token),
       (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
     time = 1501;
+    assert.throws(() => first.releaseExecutionLease(task.id, 'worker-a', lease.executionLease!.token),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
     assert.throws(() => first.transition(task.id, {
       status: 'completed', result: { stale: true }, workerId: 'worker-a', leaseToken: lease.executionLease!.token,
     }), (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
@@ -887,6 +889,23 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     const restarted = competing.transition(task.id, { status: 'running', expectedRevision: reviewed.revision });
     assert.equal(restarted.attempts, 2);
     assert.equal(restarted.executionLease, undefined);
+  });
+
+  it('atomically starts a queued task with its first worker lease', () => {
+    let time = 1000;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time });
+    const task = store.create({ id: 'atomic-start', title: 'Atomic lease start', maxAttempts: 2 });
+    const started = store.startWithExecutionLease(task.id, 'atomic-worker', 5000, task.revision);
+    assert.equal(started.status, 'running');
+    assert.equal(started.attempts, 1);
+    assert.equal(started.executionLease?.workerId, 'atomic-worker');
+    assert.equal(started.executionLease?.expiresAt, 6000);
+    assert.equal(started.events.at(-1)?.reason, 'atomically claimed by leased worker');
+    assert.throws(() => store.startWithExecutionLease(task.id, 'second-worker', 5000),
+      (error: unknown) => error instanceof VirError && error.code === 'LEASE_TASK_NOT_QUEUED');
+    time = 1001;
+    assert.throws(() => store.startWithExecutionLease(task.id, 'stale-revision-worker', 5000, task.revision),
+      (error: unknown) => error instanceof VirError && error.code === 'LEASE_TASK_NOT_QUEUED');
   });
 
 });
