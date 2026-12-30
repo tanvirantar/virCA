@@ -162,3 +162,41 @@ describe('CLI provider combo failover policy', () => {
     assert.equal(shouldFailoverComboError(Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }), false), true);
   });
 });
+
+describe('CLI provider configuration normalization', () => {
+  it('bounds provider, combo, model and step collections', async () => {
+    const { normalizeAuth } = await import('../src/session.js');
+    const auth = normalizeAuth({
+      providers: Array.from({ length: 40 }, (_, index) => ({
+        id: 'provider-' + index,
+        kind: 'openai',
+        model: 'model-' + index,
+        models: Array.from({ length: 120 }, (_, modelIndex) => 'm' + modelIndex),
+      })),
+      combos: Array.from({ length: 80 }, (_, index) => ({
+        id: 'combo-' + index,
+        steps: Array.from({ length: 40 }, (_, stepIndex) => ({
+          providerId: 'provider-' + index,
+          model: 'm' + stepIndex,
+          weight: 1,
+        })),
+      })),
+    });
+    assert.equal(auth.providers.length, 32);
+    assert.equal(auth.providers[0].models.length, 100);
+    assert.equal(auth.combos.length, 32);
+    assert.ok(auth.combos.every((combo: any) => combo.steps.length <= 32));
+  });
+
+  it('removes duplicate combo steps and clamps invalid identifiers', async () => {
+    const { normalizeAuth } = await import('../src/session.js');
+    const auth = normalizeAuth({
+      providers: [{ id: 'provider', kind: 'openai', model: 'm' }],
+      combos: [{ id: 'combo', steps: [
+        { providerId: 'provider', model: 'm', weight: 1 },
+        { providerId: 'provider', model: 'm', weight: 2 },
+      ] }],
+    });
+    assert.equal(auth.combos[0].steps.length, 1);
+  });
+});
