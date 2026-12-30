@@ -432,6 +432,16 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /API key must be text of at most 8192 characters/);
       assert.match(webSource, /Approval mode must be manual or auto/);
       assert.match(webSource, /const inputError = validateProviderSetupInput\(body\)/);
+      assert.match(webSource, /function validateProviderRecordInput/);
+      assert.match(webSource, /Provider name must be 1–120 characters/);
+      assert.match(webSource, /models must contain at most 100 valid model names/);
+      assert.match(webSource, /A maximum of 32 providers is supported/);
+      assert.match(webSource, /A provider can have at most 100 models/);
+      assert.match(webSource, /Parameter filters contain invalid values/);
+      assert.match(webSource, /Web tool interception settings must be boolean values/);
+      assert.match(webSource, /autoCommit must be a boolean/);
+      assert.match(webSource, /Active provider not found/);
+      assert.match(webSource, /Active combo not found/);
       assert.match(webSource, /reqImages\.length > 4/);
       assert.match(webSource, /valid base64 data/);
       assert.match(webSource, /imageBytes > 8 \* 1_048_576/);
