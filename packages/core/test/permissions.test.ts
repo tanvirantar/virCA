@@ -35,3 +35,12 @@ describe('permission rules', () => {
     assert.equal(d.effect, 'deny');
   });
 });
+
+describe('permission input bounds', () => {
+  it('fails closed to approval for oversized or malformed rule sets', () => {
+    const tooMany = Array.from({ length: 257 }, () => ({ effect: 'allow', tool: '*' })) as any;
+    assert.equal(checkPermission(tooMany, { tool: 'read' }).effect, 'ask');
+    assert.equal(checkPermission([{ effect: 'allow', tool: 'read', command: 'x'.repeat(257) } as any], { tool: 'read' }).effect, 'ask');
+    assert.equal(checkPermission([{ effect: 'allow', tool: 'read' } as any], { tool: 'read', command: 'x'.repeat(16_385) }).effect, 'ask');
+  });
+});
