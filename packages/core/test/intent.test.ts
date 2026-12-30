@@ -25,6 +25,8 @@ describe('conversation intent classification', () => {
       "You mustn't deploy this service.",
       "You are not allowed to run this command.",
       "Do not ever push this branch.",
+      "Don't just run the migration.",
+      "I don't want you to delete the source file.",
     ]) {
       assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
     }
@@ -42,6 +44,8 @@ describe('conversation intent classification', () => {
       "file ta delete koro na",
       "command ta run koro na",
       "file ta edit korish na",
+      "file ta delete koro na!",
+      "ফাইলটা চালাও না।",
     ]) {
       assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
     }
