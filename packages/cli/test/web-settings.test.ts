@@ -443,6 +443,14 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /autoCommit must be a boolean/);
       assert.match(webSource, /Active provider not found/);
       assert.match(webSource, /Active combo not found/);
+      assert.match(webSource, /Settings must be a JSON object/);
+      assert.match(webSource, /!body\.activeProviderId\.trim\(\)/);
+      assert.match(webSource, /const auth = \{ \.\.\.current, providers: \(current\.providers \?\? \[\]\)\.map/);
+      assert.match(webSource, /const selectedProviderId = body\.activeProviderId \?\? auth\.activeProviderId/);
+      assert.match(webSource, /const selectedProvider = \(auth\.providers \?\? \[\]\)\.find/);
+      assert.match(webSource, /Add a provider before changing provider settings/);
+      assert.match(webSource, /const nextModel = body\.defaultModel \?\? body\.model/);
+
       assert.match(webSource, /Model name must be at most 256 characters/);
       assert.match(webSource, /A combo must contain between 1 and 32 steps/);
       assert.match(webSource, /function normalizeComboSteps/);
