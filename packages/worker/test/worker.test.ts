@@ -368,3 +368,34 @@ describe('@virca/worker - runBounded', () => {
     );
     assert.equal(invoked, false);
   });
+
+  it('applies the worker timeout while the initial lease renewal is pending', async () => {
+    let executed = false;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => { executed = true; return 'unexpected'; } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'lease-renew-timeout',
+      timeoutMs: 30,
+      lease: { intervalMs: 100, renew: () => new Promise<void>(() => {}) },
+    });
+    assert.equal(result.status, 'timeout');
+    assert.equal(executed, false);
+  });
+
+  it('propagates parent cancellation while the initial lease renewal is pending', async () => {
+    let executed = false;
+    const controller = new AbortController();
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => { executed = true; return 'unexpected'; } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const pending = eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'lease-renew-cancel',
+      timeoutMs: 1000, signal: controller.signal,
+      lease: { intervalMs: 100, renew: () => new Promise<void>(() => {}) },
+    });
+    setTimeout(() => controller.abort(), 10);
+    const result = await pending;
+    assert.equal(result.status, 'cancelled');
+    assert.equal(executed, false);
+  });
