@@ -54,3 +54,18 @@ describe('skill file boundaries', () => {
     }
   });
 });
+
+
+describe('skill resource bounds', () => {
+  it('caps skill context size and ignores oversized metadata', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-bounds-'));
+    const skillsRoot = path.join(root, '.virca', 'skills');
+    fs.mkdirSync(skillsRoot, { recursive: true });
+    for (let i = 0; i < 220; i++) {
+      const dir = path.join(skillsRoot, 'skill-' + String(i).padStart(3, '0'));
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: skill-' + String(i).padStart(3, '0') + '\\ndescription: ' + 'd'.repeat(600) + '\\n---\\nbody');
+    }
+    assert.equal(discoverSkills(root).length, 0);
+  });
+});
