@@ -1447,3 +1447,61 @@ export function startDurableOrchestration(
   if (parent.status !== 'queued') fail('only a queued orchestration can be started; interrupted work requires explicit retry authorization');
   return store.transition(parentTaskId, { status: 'running', expectedRevision: parent.revision });
 }
+
+
+/**
+ * Resume a crashed/failed orchestration only after an explicit parent review.
+ * Child retries are an explicit allow-list; prerequisites must already be
+ * completed, so a downstream child cannot be re-authorized ahead of its inputs.
+ */
+export function resumeDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+  reviewedRetryChildIds: readonly string[] = [],
+): {
+  readonly parent: import('@virca/persistence').TaskRecord;
+  readonly requeuedChildren: readonly import('@virca/persistence').TaskRecord[];
+} {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim() || !Array.isArray(reviewedRetryChildIds)) {
+    fail('task store, parent id and reviewed retry list are required');
+  }
+  const parent = store.get(parentTaskId);
+  if (!parent || (parent.status !== 'failed' && parent.status !== 'interrupted')) {
+    fail('only a failed or interrupted orchestration can be resumed after review');
+  }
+  const uniqueIds = new Set<string>();
+  const children = store.children(parentTaskId);
+  const byId = new Map(children.map((child) => [child.id, child]));
+  const completedSubtasks = new Set(children
+    .filter((child) => child.status === 'completed')
+    .map((child) => child.metadata?.subtaskId)
+    .filter((id): id is string => typeof id === 'string'));
+  const retryTasks: import('@virca/persistence').TaskRecord[] = [];
+  for (const id of reviewedRetryChildIds) {
+    if (typeof id !== 'string' || !id.trim() || uniqueIds.has(id)) fail('reviewed retry child IDs must be unique non-blank strings');
+    uniqueIds.add(id);
+    const child = byId.get(id);
+    if (!child || (child.status !== 'failed' && child.status !== 'interrupted')) {
+      fail('reviewed retry list contains a child that is not failed or interrupted');
+    }
+    const dependencies = child.metadata?.dependsOn;
+    if (Array.isArray(dependencies) && !dependencies.every((dependency) =>
+      typeof dependency === 'string' && completedSubtasks.has(dependency))) {
+      fail('reviewed child retry is blocked until every prerequisite is completed');
+    }
+    retryTasks.push(child);
+  }
+
+  // Validate parent retry budget and lifecycle before changing any child.
+  if (parent.attempts >= parent.maxAttempts) fail('orchestration parent retry budget is exhausted');
+  const requeuedParent = store.authorizeRetry(parent.id, parent.revision);
+  const runningParent = store.transition(requeuedParent.id, {
+    status: 'running', expectedRevision: requeuedParent.revision,
+    reason: 'orchestration resumed after explicit recovery review',
+  });
+  const requeuedChildren = retryTasks.map((child) => store.authorizeRetry(child.id, child.revision));
+  return freezeCopy({ parent: runningParent, requeuedChildren }) as {
+    readonly parent: import('@virca/persistence').TaskRecord;
+    readonly requeuedChildren: readonly import('@virca/persistence').TaskRecord[];
+  };
+}
