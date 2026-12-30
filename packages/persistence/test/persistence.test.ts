@@ -879,6 +879,10 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     assert.throws(() => first.transition(task.id, {
       status: 'completed', result: { stale: true }, workerId: 'worker-a', leaseToken: lease.executionLease!.token,
     }), (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
+    assert.throws(() => first.transition(task.id, {
+      status: 'interrupted', workerId: 'worker-a', leaseToken: lease.executionLease!.token,
+      reason: 'stale worker interruption',
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
     const reaped = competing.reapExpiredExecutionLeases();
     assert.equal(reaped.length, 1);
     assert.equal(reaped[0]!.status, 'interrupted');
