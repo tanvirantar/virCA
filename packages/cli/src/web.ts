@@ -1767,7 +1767,32 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/settings' && req.method === 'POST') {
         const body = await readBody(req);
+        if (body.defaultModel !== undefined && (typeof body.defaultModel !== 'string' || body.defaultModel.length > 256)) {
+          json(res, 400, { error: 'Default model must be text of at most 256 characters.' }); return;
+        }
+        if (body.approvals !== undefined && !['manual', 'auto'].includes(body.approvals)) {
+          json(res, 400, { error: 'Approval mode must be manual or auto.' }); return;
+        }
+        if (body.autoCommit !== undefined && typeof body.autoCommit !== 'boolean') {
+          json(res, 400, { error: 'autoCommit must be a boolean.' }); return;
+        }
+        if (body.activeProviderId !== undefined && (typeof body.activeProviderId !== 'string' || body.activeProviderId.length > 128)) {
+          json(res, 400, { error: 'Active provider ID is invalid.' }); return;
+        }
+        if (body.activeComboId !== undefined && body.activeComboId !== null && (typeof body.activeComboId !== 'string' || body.activeComboId.length > 128)) {
+          json(res, 400, { error: 'Active combo ID is invalid.' }); return;
+        }
+        if (body.preset !== undefined || body.baseUrl !== undefined || body.apiKey !== undefined || body.model !== undefined) {
+          const inputError = validateProviderRecordInput(body);
+          if (inputError) { json(res, 400, { error: inputError }); return; }
+        }
         const auth = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
+        if (body.activeProviderId && !(auth.providers ?? []).some((p: any) => p.id === body.activeProviderId)) {
+          json(res, 404, { error: 'Active provider not found.' }); return;
+        }
+        if (body.activeComboId && !(auth.combos ?? []).some((c: any) => c.id === body.activeComboId)) {
+          json(res, 404, { error: 'Active combo not found.' }); return;
+        }
         if (body.defaultModel) {
           const p = (auth.providers ?? []).find((x: any) => x.id === auth.activeProviderId) ?? (auth.providers ?? [])[0];
           if (p) p.model = body.defaultModel;
