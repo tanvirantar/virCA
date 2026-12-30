@@ -332,3 +332,39 @@ describe('@virca/worker - runBounded', () => {
     assert.equal(result.output, undefined);
     assert.equal(result.error?.code, 'TASK_LEASE_LOST');
   });
+
+  it('rejects invalid bounded concurrency limits', async () => {
+    await assert.rejects(() => runBounded([1], 0, async (item) => item), VirError);
+    await assert.rejects(() => runBounded([1], Number.NaN, async (item) => item), VirError);
+    assert.deepEqual(await runBounded([], 2, async (item) => item), []);
+  });
+
+  it('stops scheduling after the first bounded batch failure and drains in-flight work', async () => {
+    const started: number[] = [];
+    let drained = false;
+    await assert.rejects(
+      () => runBounded([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item);
+        if (item === 0) throw new Error('first worker failed');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        drained = true;
+        return item;
+      }),
+      /first worker failed/,
+    );
+    assert.deepEqual(started, [0, 1]);
+    assert.equal(drained, true);
+  });
+
+  it('validates dispatch arguments before invoking the engine', async () => {
+    let invoked = false;
+    const engine = { run: async () => {
+      invoked = true;
+      return { status: 'success' as const, durationMs: 0 };
+    } };
+    await assert.rejects(
+      () => dispatch(engine, 'w1', {}, { capabilities: ['worker:dispatch'] }, 'c', 0),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_TIMEOUT',
+    );
+    assert.equal(invoked, false);
+  });
