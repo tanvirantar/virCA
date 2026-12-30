@@ -134,7 +134,9 @@ describe('context manager', () => {
     const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
     assert.match(summary, /later user correction exists in the retained conversation/);
     assert.match(summary, /historical only/);
-    assert.doesNotMatch(summary, /CSV format/);
+    const activeConstraints = summary.split('Explicit user constraints')[1]?.split('Decisions and implementation direction')[0] ?? '';
+    assert.match(activeConstraints, /JSON format/);
+    assert.doesNotMatch(activeConstraints, /CSV format/);
     assert.match(String(result[result.length - 2]!.content), /Correction: use JSON format instead/);
   });
 
@@ -148,9 +150,10 @@ describe('context manager', () => {
     ];
     const result = compactHistory(messages, { keepLast: 2 });
     const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
-    assert.match(summary, /JSON format/);
-    assert.match(summary, /preserve every column/);
-    assert.doesNotMatch(summary, /CSV format/);
+    const activeConstraints = summary.split('Explicit user constraints')[1]?.split('Decisions and implementation direction')[0] ?? '';
+    assert.match(activeConstraints, /JSON format/);
+    assert.match(activeConstraints, /preserve every column/);
+    assert.doesNotMatch(activeConstraints, /CSV format/);
   });
 
   it('tracks explicit constraints and assistant decisions across conversation history', () => {
