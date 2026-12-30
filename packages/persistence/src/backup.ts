@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { VirError } from '@virca/core';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
+import { TextDecoder } from 'node:util';
 import type { RecordStore } from './store.js';
 
 const FORMAT_VERSION = 1;
