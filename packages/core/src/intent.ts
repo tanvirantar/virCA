@@ -1,3 +1,5 @@
+import { hasAffirmativeMatch } from './negation.js';
+
 export type ConversationIntent = 'conversation' | 'information' | 'decision' | 'delegated_action' | 'uncertain';
 
 export interface ConversationIntentResult {
@@ -23,21 +25,6 @@ const patterns: Array<{ intent: ConversationIntent; pattern: RegExp; signal: str
   { intent: 'conversation', pattern: /^(?:hi|hello|hey|thanks|thank you|good morning|good night|হ্যালো|ধন্যবাদ|সুপ্রভাত|শুভরাত্রি)[!. ]*$/i, signal: 'greeting or social exchange', weight: 3 },
 ];
 
-function hasAffirmativeActionSignal(value: string, pattern: RegExp): boolean {
-  const matcher = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
-  const matches = [...value.matchAll(matcher)];
-  return matches.some((match) => {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    const before = value.slice(Math.max(0, start - 36), start);
-    const after = value.slice(end, Math.min(value.length, end + 24));
-    const negatedBefore = /(?:\b(?:do\s+not(?:\s+ever)?|don['’]?t(?:\s+ever)?|does\s+not|doesn['’]?t|did\s+not|didn['’]?t|never|avoid|without|stop|should\s+not|shouldn['’]?t|should\s+never|would\s+not|wouldn['’]?t|might\s+not|may\s+not|shall\s+not|must\s+not|mustn['’]?t|cannot|can['’]?t|not\s+allowed\s+to|refrain\s+from)\s+)$/iu.test(before);
-    const negatedAfter = /^\s*(?:না|নয়|নেই|nai|noy|na)(?:\s|$)/iu.test(after) ||
-      /^\s+(?:not|na|noy)\b/iu.test(after) ||
-      /^\s+(?:koro|korbe|korben|korish|করো|করবেন|করবে)\s+না(?:\s|$)/iu.test(after);
-    return !negatedBefore && !negatedAfter;
-  });
-}
 
 function isShortFollowUp(value: string): boolean {
   const normalized = value.normalize('NFKC').toLocaleLowerCase().trim()
@@ -57,7 +44,7 @@ export function classifyConversationIntent(
   const evidence = new Map<ConversationIntent, string[]>();
   for (const item of patterns) {
     const matched = item.intent === 'delegated_action'
-      ? hasAffirmativeActionSignal(current, item.pattern)
+      ? hasAffirmativeMatch(current, item.pattern)
       : item.pattern.test(current);
     if (!matched) continue;
     scores.set(item.intent, (scores.get(item.intent) ?? 0) + item.weight);
@@ -77,7 +64,7 @@ export function classifyConversationIntent(
     if (previousSubstantive) {
       const previousText = String(previousSubstantive.content);
       const inherited = patterns
-        .filter((item) => item.intent === 'delegated_action' && hasAffirmativeActionSignal(previousText, item.pattern))
+        .filter((item) => item.intent === 'delegated_action' && hasAffirmativeMatch(previousText, item.pattern))
         .map((item) => item.signal);
       if (inherited.length) {
         scores.set('delegated_action', Math.max(scores.get('delegated_action') ?? 0, 2));
