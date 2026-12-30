@@ -24,6 +24,19 @@ describe('reasoning strategy selection', () => {
     assert.equal(result.strategy, 'plan_and_execute');
   });
 
+  it('does not route explicitly negated actions or debugging commands into execution', () => {
+    for (const prompt of [
+      'Do not run the deployment command.',
+      "I don't want you to delete the source file.",
+      'You are not allowed to install dependencies.',
+      "Don't debug the production service; just explain the risk.",
+    ]) {
+      const result = selectReasoningStrategy({ prompt, hasTools: true });
+      assert.notEqual(result.strategy, 'plan_and_execute', prompt);
+      assert.notEqual(result.strategy, 'debug_hypotheses', prompt);
+    }
+  });
+
   it('selects direct answers for ordinary questions', () => {
     const result = selectReasoningStrategy({ prompt: 'What is a TypeScript interface?' });
     assert.equal(result.strategy, 'direct_answer');
@@ -120,6 +133,12 @@ describe('adaptive reasoning strategy', () => {
       assert.equal(next.strategy, 'debug_hypotheses', JSON.stringify(result));
     }
   });
+  it('does not reinterpret a negated latest instruction as a new execution request', () => {
+    const current = selectReasoningStrategy({ prompt: 'Explain the architecture' });
+    const next = adaptReasoningStrategy({ current, latestUserMessage: "I don't want you to implement anything; explain the design." });
+    assert.equal(next, current);
+  });
+
   it('re-evaluates the strategy when the user redirects the task', () => {
     const current = selectReasoningStrategy({ prompt: 'Explain the architecture' });
     const next = adaptReasoningStrategy({ current, latestUserMessage: 'Instead, compare the two architecture options and their trade-offs' });
