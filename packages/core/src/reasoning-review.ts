@@ -40,10 +40,14 @@ export function isToolFailureResult(result: unknown): boolean {
     result.error ||
     result.denied ||
     result.cancelled ||
+    result.aborted === true ||
+    result.interrupted === true ||
+    result.timedOut === true ||
+    result.isError === true ||
     result.ok === false ||
     result.success === false ||
     result.failed === true ||
-    ['error', 'failed', 'failure', 'cancelled', 'canceled', 'denied', 'timeout', 'timed_out'].includes(status)
+    ['error', 'failed', 'failure', 'cancelled', 'canceled', 'aborted', 'interrupted', 'rejected', 'expired', 'denied', 'timeout', 'timed_out', 'rate_limited', 'rate-limited', 'rate limited'].includes(status)
   );
 }
 
