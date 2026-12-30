@@ -775,6 +775,23 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('fails export rather than silently omitting an undefined record value', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-undefined-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('items', 'undefined-record', undefined);
+      assert.throws(
+        () => exportSnapshot({ store: source, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(existsSync(snapshotPath), false);
+      assert.deepEqual(source.ids('items'), ['undefined-record']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects collection names that cannot be restored safely during export', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-unsafe-export-'));
     const snapshotPath = join(dir, 'snapshot.json');
