@@ -74,7 +74,7 @@ export function createMemoryStore(): RecordStore {
     compareAndDelete(collection, id, expectedRevision) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      if (!Number.isInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive expected revision');
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive safe-integer expected revision');
       const m = data.get(c);
       const current = m?.get(i) as { revision?: unknown } | undefined;
       if (!current || current.revision !== expectedRevision) return false;
@@ -311,7 +311,7 @@ export function createFileStore(options: { dir: string }): RecordStore {
     compareAndDelete(collection, id, expectedRevision) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
-      if (!Number.isInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive expected revision');
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive safe-integer expected revision');
       return withCollectionLock(c, () => false, (latest) => {
         const current = latest.get(i) as { revision?: unknown } | undefined;
         if (!current || current.revision !== expectedRevision) return false;
