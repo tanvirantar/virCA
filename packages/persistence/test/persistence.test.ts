@@ -374,6 +374,30 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.equal(sessions.delete('session-delete'), false);
   });
 
+  it('does not delete a session that changes concurrently', () => {
+    const store = createMemoryStore();
+    const sessions = createSessionStore({ store });
+    sessions.create({ id: 'session-delete-race' });
+    const originalCompareAndDelete = store.compareAndDelete.bind(store);
+    const originalCompareAndSwap = store.compareAndSwap.bind(store);
+    let injected = false;
+    store.compareAndDelete = (collection, id, expectedRevision) => {
+      if (!injected) {
+        injected = true;
+        const current = store.get(collection, id) as any;
+        assert.equal(originalCompareAndSwap(collection, id, expectedRevision, {
+          ...current, revision: expectedRevision + 1, title: 'newer session data',
+        }), true);
+      }
+      return originalCompareAndDelete(collection, id, expectedRevision);
+    };
+    assert.throws(
+      () => sessions.delete('session-delete-race'),
+      (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT',
+    );
+    assert.equal(sessions.get('session-delete-race')!.title, 'newer session data');
+  });
+
   it('rejects malformed session imports without writing records', () => {
     const sessions = createSessionStore({ store: createMemoryStore() });
     assert.throws(
