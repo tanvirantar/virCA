@@ -71,40 +71,60 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   const draft = String(input.draft ?? '').trim();
   const failedToolNames: string[] = [];
   const calls = input.toolResults ?? [];
-  const stableArguments = (value: unknown, seen = new WeakSet<object>(), depth = 0): string | undefined => {
-    // Operation recovery must fail closed when identity cannot be represented
-    // completely. Truncating containers or replacing cycles/depth with shared
-    // sentinels could make distinct side effects compare equal.
-    if (depth > 32) return undefined;
-    if (Array.isArray(value)) {
-      if (seen.has(value) || value.length > 1_000) return undefined;
-      seen.add(value);
-      const items: string[] = [];
-      for (const item of value) {
-        const serialized = stableArguments(item, seen, depth + 1);
-        if (serialized === undefined) { seen.delete(value); return undefined; }
-        items.push(serialized);
+  const stableArguments = (value: unknown): string | undefined => {
+    // Compare complete JSON-like argument graphs only. Bound total traversal,
+    // reject cycles/non-plain objects, and fail closed on hostile accessors/proxies.
+    const seen = new WeakSet<object>();
+    let visited = 0;
+    const serialize = (current: unknown, depth: number): string | undefined => {
+      if (depth > 32 || ++visited > 10_000) return undefined;
+      if (current === undefined) return '"[Undefined]"';
+      if (current === null || typeof current !== 'object') {
+        if (typeof current === 'number' && !Number.isFinite(current)) return JSON.stringify(String(current));
+        try {
+          const encoded = JSON.stringify(current);
+          return encoded === undefined ? undefined : encoded;
+        } catch {
+          return undefined;
+        }
       }
-      seen.delete(value);
-      return '[' + items.join(',') + ']';
-    }
-    if (isRecord(value)) {
-      if (seen.has(value)) return undefined;
-      const keys = Object.keys(value).sort();
-      if (keys.length > 1_000) return undefined;
-      seen.add(value);
-      const entries: string[] = [];
-      for (const key of keys) {
-        const serialized = stableArguments(value[key], seen, depth + 1);
-        if (serialized === undefined) { seen.delete(value); return undefined; }
-        entries.push(JSON.stringify(key) + ':' + serialized);
+      if (seen.has(current)) return undefined;
+      seen.add(current);
+      try {
+        if (Array.isArray(current)) {
+          if (current.length > 1_000) return undefined;
+          const items: string[] = [];
+          for (const item of current) {
+            const encoded = serialize(item, depth + 1);
+            if (encoded === undefined) return undefined;
+            items.push(encoded);
+          }
+          return '[' + items.join(',') + ']';
+        }
+        const prototype = Object.getPrototypeOf(current);
+        if (prototype !== Object.prototype && prototype !== null) return undefined;
+        const keys = Object.keys(current).sort();
+        if (keys.length > 1_000) return undefined;
+        const entries: string[] = [];
+        for (const key of keys) {
+          const encoded = serialize((current as Record<string, unknown>)[key], depth + 1);
+          if (encoded === undefined) return undefined;
+          entries.push(JSON.stringify(key) + ':' + encoded);
+        }
+        return '{' + entries.join(',') + '}';
+      } catch {
+        // Getters and proxy traps are not trusted input; comparison must not throw.
+        return undefined;
+      } finally {
+        seen.delete(current);
       }
-      seen.delete(value);
-      return '{' + entries.join(',') + '}';
-    }
-    if (value === undefined) return '"[Undefined]"';
-    if (typeof value === 'number' && !Number.isFinite(value)) return JSON.stringify(String(value));
-    try { return JSON.stringify(value); } catch { return undefined; }
+    };
+    return serialize(value, 0);
+  };
+  const argumentKeys = new Map<number, string | undefined>();
+  const getArgumentKey = (index: number): string | undefined => {
+    if (!argumentKeys.has(index)) argumentKeys.set(index, stableArguments(calls[index]?.arguments));
+    return argumentKeys.get(index);
   };
   for (let index = 0; index < calls.length; index++) {
     const call = calls[index];
@@ -113,13 +133,15 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
     const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
     // A later successful retry of the exact same tool operation resolves the
     // earlier failure. A different operation using the same tool never does.
-    const recovered = call.arguments !== undefined && calls.slice(index + 1).some((later) =>
-      later?.name === call.name &&
-      later.arguments !== undefined &&
-      stableArguments(later.arguments) !== undefined &&
-      stableArguments(later.arguments) === stableArguments(call.arguments) &&
-      isRecord(later.result) &&
-      isExplicitlySuccessfulToolResult(later.result));
+    const failedOperationKey = call.arguments === undefined ? undefined : getArgumentKey(index);
+    const recovered = failedOperationKey !== undefined && calls.slice(index + 1).some((later, offset) => {
+      const laterIndex = index + 1 + offset;
+      return later?.name === call.name &&
+        later.arguments !== undefined &&
+        getArgumentKey(laterIndex) === failedOperationKey &&
+        isRecord(later.result) &&
+        isExplicitlySuccessfulToolResult(later.result);
+    });
     if (!recovered && !failedToolNames.includes(name)) failedToolNames.push(name);
   }
   const issues: string[] = [];
