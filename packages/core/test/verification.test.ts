@@ -40,3 +40,19 @@ function allowProjectBash(root: string): void {
     assert.ok(r.commands[0].reason);
   });
 });
+
+describe('verification input bounds', () => {
+  it('rejects invalid timeout and malformed command specs before execution', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-verify-input-'));
+    assert.throws(() => runVerification(root, { timeoutMs: 0, commands: [{ name: 'noop', command: null }] }), /timeout/i);
+    assert.throws(() => runVerification(root, { commands: [{ name: 'bad', command: 42 as any }] }), /specification/i);
+    assert.throws(() => runVerification(root, { commands: [{ name: 'duplicate', command: null }, { name: 'duplicate', command: null }] }), /unique/i);
+    assert.throws(() => runVerification(root, { commands: Array.from({ length: 65 }, (_, index) => ({ name: 'c' + index, command: null })) }), /at most 64/i);
+  });
+
+  it('rejects oversized command text and unsafe command timeouts', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-verify-command-limit-'));
+    assert.throws(() => runVerification(root, { commands: [{ name: 'long', command: 'x'.repeat(16_385) }] }), /specification/i);
+    assert.throws(() => runVerification(root, { timeoutMs: 600_001, commands: [{ name: 'noop', command: null }] }), /timeout/i);
+  });
+});
