@@ -383,7 +383,33 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.equal(sessions.get('bad'), undefined);
   });
 
-  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('rejects duplicate message ids and invalid message metadata', () => {
+  it('uses revision checks to reject stale writes', () => {\n    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });\n    const created = sessions.create({ id: 'session-2' });\n    sessions.append('session-2', { role: 'user', content: 'first', expectedRevision: created.revision });\n    assert.throws(() => sessions.append('session-2', { role: 'user', content: 'stale', expectedRevision: created.revision }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT');\n    assert.equal(sessions.get('session-2')!.messages.length, 1);\n  });\n\n  it('uses atomic compare-and-swap so concurrent session updates cannot overwrite each other', () => {
+    const store = createMemoryStore();
+    const sessions = createSessionStore({ store, now: () => 10 });
+    sessions.create({ id: 'session-race' });
+    const originalCompareAndSwap = store.compareAndSwap.bind(store);
+    let injected = false;
+    store.compareAndSwap = (collection, id, expectedRevision, value) => {
+      if (!injected) {
+        injected = true;
+        const current = store.get(collection, id) as any;
+        assert.equal(originalCompareAndSwap(collection, id, expectedRevision, {
+          ...current, revision: expectedRevision! + 1, title: 'concurrent update',
+        }), true);
+      }
+      return originalCompareAndSwap(collection, id, expectedRevision, value);
+    };
+    assert.throws(
+      () => sessions.append('session-race', { role: 'user', content: 'must not overwrite concurrent state' }),
+      (err: unknown) => err instanceof VirError && err.code === 'SESSION_CONFLICT',
+    );
+    const latest = sessions.get('session-race')!;
+    assert.equal(latest.title, 'concurrent update');
+    assert.equal(latest.messages.length, 0);
+    assert.equal(latest.revision, 2);
+  });
+
+  it('rejects duplicate message ids and invalid message metadata', () => {
     const store = createMemoryStore();
     const sessions = createSessionStore({ store, now: () => 10, idFactory: () => 'message-fixed' });
     sessions.create({ id: 'session-integrity' });
