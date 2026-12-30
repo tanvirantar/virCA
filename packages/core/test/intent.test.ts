@@ -23,7 +23,7 @@ describe('conversation intent classification', () => {
       { role: 'assistant', content: 'I will inspect the session store.' },
     ]);
     assert.equal(result.intent, 'delegated_action');
-    assert.ok(result.signals.includes('short follow-up inherits prior task context'));
+    assert.ok(result.signals.includes('short follow-up chain inherits the latest substantive task context'));
   });
 
   it('preserves delegated intent across consecutive short follow-ups', () => {
@@ -35,6 +35,40 @@ describe('conversation intent classification', () => {
     ]);
     assert.equal(result.intent, 'delegated_action');
     assert.ok(result.signals.includes('short follow-up chain inherits the latest substantive task context'));
+  });
+
+  it('walks past punctuated and multilingual short follow-ups to the latest substantive task', () => {
+    const histories = [
+      [
+        { role: 'user', content: 'Implement persistent session recovery.' },
+        { role: 'user', content: 'why?' },
+        { role: 'assistant', content: 'The recovery flow needs durable state.' },
+        { role: 'user', content: 'continue.' },
+      ],
+      [
+        { role: 'user', content: 'Build the repository index.' },
+        { role: 'user', content: 'কেন?' },
+        { role: 'user', content: 'thik ache' },
+      ],
+      [
+        { role: 'user', content: 'Create the migration tool.' },
+        { role: 'user', content: 'হুম।' },
+        { role: 'user', content: 'porer ta' },
+      ],
+    ];
+    for (const history of histories) {
+      const result = classifyConversationIntent('do', history);
+      assert.equal(result.intent, 'delegated_action');
+      assert.ok(result.signals.includes('short follow-up chain inherits the latest substantive task context'));
+    }
+  });
+
+  it('does not skip a substantive information question while resolving a follow-up chain', () => {
+    const result = classifyConversationIntent('do', [
+      { role: 'user', content: 'Implement persistent session recovery.' },
+      { role: 'user', content: 'Why is the session store failing?' },
+    ]);
+    assert.equal(result.intent, 'uncertain');
   });
 
   it('does not inherit task intent from contextual reference messages', () => {
