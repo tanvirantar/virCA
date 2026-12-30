@@ -150,6 +150,69 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     }
   }
 
+  function assertParentChainValid(parentTaskId?: string): void {
+    const visited = new Set<string>();
+    let currentId = parentTaskId;
+    let depth = 0;
+    while (currentId) {
+      if (visited.has(currentId)) {
+        throw new VirError('Task hierarchy contains a cycle', {
+          code: 'TASK_HIERARCHY_CYCLE', category: 'validation', retryable: false,
+        });
+      }
+      if (depth >= 256) {
+        throw new VirError('Task hierarchy exceeds the supported nesting depth', {
+          code: 'TASK_HIERARCHY_TOO_DEEP', category: 'validation', retryable: false,
+          details: { maxDepth: 256 },
+        });
+      }
+      visited.add(currentId);
+      const parent = store.get(collection, currentId) as TaskRecord | undefined;
+      if (!parent) {
+        throw new VirError(`Task parent not found: ${currentId}`, {
+          code: 'TASK_PARENT_NOT_FOUND', category: 'not_found' as never, retryable: false,
+        });
+      }
+      if (currentId === parentTaskId && ['completed', 'failed', 'cancelled'].includes(parent.state)) {
+        throw new VirError('Cannot attach a child to a terminal parent task', {
+          code: 'TASK_PARENT_TERMINAL', category: 'validation', retryable: false,
+        });
+      }
+      currentId = parent.parentTaskId;
+      depth += 1;
+    }
+  }
+
+  function assertDependencyGraphsValid(dependencyIds: string[]): void {
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    function visit(taskId: string, depth: number): void {
+      if (visiting.has(taskId)) {
+        throw new VirError('Task dependency graph contains a cycle', {
+          code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false,
+        });
+      }
+      if (visited.has(taskId)) return;
+      if (depth > 256) {
+        throw new VirError('Task dependency graph exceeds the supported nesting depth', {
+          code: 'TASK_DEPENDENCY_GRAPH_TOO_DEEP', category: 'validation', retryable: false,
+          details: { maxDepth: 256 },
+        });
+      }
+      const task = store.get(collection, taskId) as TaskRecord | undefined;
+      if (!task) {
+        throw new VirError(`Task dependency not found: ${taskId}`, {
+          code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false,
+        });
+      }
+      visiting.add(taskId);
+      for (const prerequisiteId of task.dependsOnTaskIds ?? []) visit(prerequisiteId, depth + 1);
+      visiting.delete(taskId);
+      visited.add(taskId);
+    }
+    for (const dependencyId of dependencyIds) visit(dependencyId, 1);
+  }
+
   return {
     create(input) {
       const now = clock();
@@ -158,15 +221,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       if (dependsOnTaskIds.includes(parentTaskId ?? '')) {
         throw new VirError('A task cannot depend on its parent task', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
       }
-      for (const dependencyId of [...dependsOnTaskIds, ...(parentTaskId ? [parentTaskId] : [])]) {
-        const dependency = store.get(collection, dependencyId) as TaskRecord | undefined;
-        if (!dependency) {
-          throw new VirError(`Task dependency not found: ${dependencyId}`, { code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false });
-        }
-        if (dependencyId === parentTaskId && ['completed', 'failed', 'cancelled'].includes(dependency.state)) {
-          throw new VirError('Cannot attach a child to a terminal parent task', { code: 'TASK_PARENT_TERMINAL', category: 'validation', retryable: false });
-        }
-      }
+      assertParentChainValid(parentTaskId);
+      assertDependencyGraphsValid(dependsOnTaskIds);
       const rec: TaskRecord = {
         id: generateId('task'),
         assignmentId: input.assignmentId,
