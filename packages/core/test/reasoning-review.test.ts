@@ -108,6 +108,15 @@ describe('reasoning review', () => {
       { status: 'failed' },
       { status: 'cancelled' },
       { status: 'timeout' },
+      { status: 'aborted' },
+      { status: 'interrupted' },
+      { status: 'rejected' },
+      { status: 'expired' },
+      { status: 'rate_limited' },
+      { aborted: true },
+      { interrupted: true },
+      { timedOut: true },
+      { isError: true },
     ]) {
       const review = reviewReasoningDraft({
         draft: 'Everything is done successfully.',
