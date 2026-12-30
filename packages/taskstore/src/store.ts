@@ -128,7 +128,14 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   function assertRunningAncestors(task: TaskRecord): void {
     const visited = new Set<string>([task.id]);
     let parentTaskId = task.parentTaskId;
+    let depth = 0;
     while (parentTaskId) {
+      if (depth >= 256) {
+        throw new VirError('Task hierarchy exceeds the supported nesting depth during execution', {
+          code: 'TASK_HIERARCHY_TOO_DEEP', category: 'validation', retryable: false,
+          details: { maxDepth: 256 },
+        });
+      }
       if (visited.has(parentTaskId)) {
         throw new VirError('Task hierarchy contains a cycle', {
           code: 'TASK_HIERARCHY_CYCLE', category: 'validation', retryable: false,
@@ -147,6 +154,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         });
       }
       parentTaskId = parent.parentTaskId;
+      depth += 1;
     }
   }
 
@@ -212,8 +220,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false,
         });
       }
+      const prerequisites = task.dependsOnTaskIds ?? [];
+      if (!Array.isArray(prerequisites) || prerequisites.length > 256 ||
+          prerequisites.some((id) => typeof id !== 'string' || id.trim().length === 0)) {
+        throw new VirError('Existing task contains invalid dependency metadata', {
+          code: 'TASK_DEPENDENCY_METADATA_INVALID', category: 'validation', retryable: false,
+          details: { taskId, maxDependencies: 256 },
+        });
+      }
       visiting.add(taskId);
-      for (const prerequisiteId of task.dependsOnTaskIds ?? []) visit(prerequisiteId, depth + 1);
+      for (const prerequisiteId of prerequisites) visit(prerequisiteId, depth + 1);
       visiting.delete(taskId);
       visited.add(taskId);
     }
