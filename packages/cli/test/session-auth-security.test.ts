@@ -1,0 +1,72 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
+
+describe('provider auth file safety', () => {
+  it('rejects symlinked auth files and symlinked parent directories', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-link-'));
+    const outside = path.join(root, 'outside.json');
+    const realDir = path.join(root, 'real-auth');
+    const linkedDir = path.join(root, 'linked-auth');
+    fs.mkdirSync(realDir);
+    fs.writeFileSync(outside, JSON.stringify({ providers: [] }));
+    fs.symlinkSync(outside, path.join(realDir, 'auth.json'));
+    try {
+      assert.equal(readBoundedAuthFile(path.join(realDir, 'auth.json')), null);
+      fs.symlinkSync(realDir, linkedDir, 'dir');
+      assert.equal(readBoundedAuthFile(path.join(linkedDir, 'auth.json')), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects oversized, invalid UTF-8, malformed JSON, and non-object auth data', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-bounds-'));
+    try {
+      const oversized = path.join(root, 'oversized.json');
+      fs.writeFileSync(oversized, Buffer.alloc(2 * 1_048_576 + 1, 0x61));
+      assert.equal(readBoundedAuthFile(oversized), null);
+      const invalid = path.join(root, 'invalid.json');
+      fs.writeFileSync(invalid, Buffer.from([0xff, 0xfe]));
+      assert.equal(readBoundedAuthFile(invalid), null);
+      const malformed = path.join(root, 'malformed.json');
+      fs.writeFileSync(malformed, '{');
+      assert.equal(readBoundedAuthFile(malformed), null);
+      const array = path.join(root, 'array.json');
+      fs.writeFileSync(array, '[]');
+      assert.equal(readBoundedAuthFile(array), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('writes normalized auth atomically with owner-only permissions', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-write-'));
+    const authFile = path.join(root, 'auth.json');
+    try {
+      writeNormalizedAuthFile(authFile, { providers: [{ id: 'local' }] });
+      assert.deepEqual(JSON.parse(fs.readFileSync(authFile, 'utf8')), { providers: [{ id: 'local' }] });
+      if (process.platform !== 'win32') assert.equal(fs.statSync(authFile).mode & 0o777, 0o600);
+      assert.deepEqual(fs.readdirSync(root), ['auth.json']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to write through a symlinked auth directory', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-write-link-'));
+    const outside = path.join(root, 'outside');
+    const linked = path.join(root, 'linked');
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, linked, 'dir');
+    try {
+      assert.throws(() => writeNormalizedAuthFile(path.join(linked, 'auth.json'), {}), /real directory/);
+      assert.deepEqual(fs.readdirSync(outside), []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
