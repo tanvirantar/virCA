@@ -384,6 +384,9 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(source, /validSignature/);
       assert.match(ui, /imageUploadInProgress = false; inp\.disabled = false/);
       assert.match(ui, /Please wait for the image upload to finish before sending this message/);
+      assert.match(ui, /maxQueuedMessages = 20/);
+      assert.match(ui, /The message queue is full \(20 waiting\)/);
+      assert.match(ui, /if\(__msgQueue\.length >= maxQueuedMessages\)/);
       assert.match(ui, /try \{\s*reader\.readAsDataURL\(f\);\s*\} catch/);
 
       const malformedBase64 = await fetch(`${base}/api/attach/image?token=${web.token}`, {
