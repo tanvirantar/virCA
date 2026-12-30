@@ -517,15 +517,30 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         : undefined;
       const interrupted = rec.state === 'blocked' && recovery?.status === 'interrupted';
       const failed = rec.state === 'failed';
-      const pendingDependencies = (rec.dependsOnTaskIds ?? []).filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
-      if (pendingDependencies.length) {
-        throw new VirError(`Task retry is blocked by incomplete dependencies: ${pendingDependencies.join(', ')}`, {
-          code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false,
-        });
-      }
       if (!interrupted && !failed) {
         throw new VirError('Task has no failed or interrupted work pending retry authorization', {
           code: 'RECOVERY_NOT_PENDING', category: 'validation', retryable: false,
+        });
+      }
+      if (!Number.isSafeInteger(rec.attempts) || rec.attempts < 0) {
+        throw new VirError('Task retry metadata contains an invalid attempt counter', {
+          code: 'TASK_ATTEMPT_METADATA_INVALID', category: 'storage', retryable: false,
+          details: { taskId: id },
+        });
+      }
+      const dependencyIds = rec.dependsOnTaskIds ?? [];
+      if (!Array.isArray(dependencyIds) || dependencyIds.length > 256 ||
+          dependencyIds.some((dependencyId) => typeof dependencyId !== 'string' || dependencyId.trim().length === 0)) {
+        throw new VirError('Task retry metadata contains an invalid dependency list', {
+          code: 'TASK_DEPENDENCY_METADATA_INVALID', category: 'storage', retryable: false,
+          details: { taskId: id, maxDependencies: 256 },
+        });
+      }
+      const pendingDependencies = dependencyIds.filter((dependencyId) =>
+        store.get(collection, dependencyId)?.state !== 'completed');
+      if (pendingDependencies.length) {
+        throw new VirError(`Task retry is blocked by incomplete dependencies: ${pendingDependencies.join(', ')}`, {
+          code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false,
         });
       }
       resumeState.recovery = {
