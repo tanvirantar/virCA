@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from '../src/index.js';
+import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger, recoveryArgumentFingerprint } from '../src/index.js';
 
 describe('failure recovery advice', () => {
   it('classifies common operational failures', () => {
@@ -74,7 +74,29 @@ describe('run-local recovery learning ledger', () => {
     assert.equal(entry.failures, 2);
   });
 
-  it('bounds retained failure history', () => {
+
+  it('fails closed on cyclic, deep, oversized, accessor, and proxy arguments', () => {
+    const cyclic: any = {}; cyclic.self = cyclic;
+    const deep: any = {}; let cursor = deep;
+    for (let index = 0; index < 35; index++) { cursor.next = {}; cursor = cursor.next; }
+    const accessor = Object.defineProperty({}, 'secret', { enumerable: true, get() { throw new Error('getter executed'); } });
+    const hostile = new Proxy({}, { ownKeys() { throw new Error('proxy trap'); } });
+    const oversized = Array.from({ length: 1001 }, (_, index) => index);
+    for (const value of [cyclic, deep, accessor, hostile, oversized]) {
+      assert.equal(recoveryArgumentFingerprint(value), undefined);
+    }
+  });
+
+  it('does not merge uncomparable failures or clear them after unrelated success', () => {
+    const ledger = createRecoveryLedger();
+    const cyclic: any = {}; cyclic.self = cyclic;
+    const first = recordRecoveryFailure(ledger, 'tool', cyclic, 'timeout');
+    const second = recordRecoveryFailure(ledger, 'tool', cyclic, 'timeout');
+    assert.notEqual(first.fingerprint, second.fingerprint);
+    recordRecoverySuccess(ledger, 'tool', cyclic);
+    assert.equal(summarizeRecoveryLedger(ledger).length, 0);
+  });
+\n  it('bounds retained failure history', () => {
     const ledger = createRecoveryLedger();
     for (let i = 0; i < 60; i++) recordRecoveryFailure(ledger, 'tool', { i }, 'unknown');
     assert.equal(ledger.entries.length, 50);
