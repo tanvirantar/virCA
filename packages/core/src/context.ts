@@ -175,7 +175,9 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
       : 'Original user goal (preserve unless explicitly superseded):',
     ...(activeGoal ? ['- ' + activeGoal] : hasSupersedingCorrection ? [] : ['- Not present in retained transcript.']),
     ...(hasSupersedingCorrection ? [
-      'Earlier user requests (historical context; retain only constraints that do not conflict with the active correction):',
+      correctionIsInSummary
+        ? 'Earlier user requests (historical context; retain only constraints that do not conflict with the active correction):'
+        : 'Earlier user requests (historical context only; do not reactivate superseded constraints):',
       ...earlierRequests.map((value) => '- ' + value),
     ] : []),
     'Recent user requests and constraints:',
