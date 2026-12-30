@@ -176,7 +176,7 @@ export function buildSkillsContext(root: string, disabled?: string[]): string {
   const disabledSet = new Set((Array.isArray(disabled) ? disabled : []).filter((name): name is string => typeof name === 'string').slice(0, MAX_DISCOVERED_SKILLS));
   const skills = discoverSkills(root).filter((skill) => !disabledSet.has(skill.name));
   if (skills.length === 0) return '';
-  const header = 'Available skills (load full instructions with read_skill when needed):\\n';
+  const header = 'Available skills (load full instructions with read_skill when needed):\n';
   const lines: string[] = [];
   let remaining = MAX_SKILLS_CONTEXT_CHARS - header.length;
   for (const skill of skills) {
@@ -186,7 +186,7 @@ export function buildSkillsContext(root: string, disabled?: string[]): string {
     lines.push(line);
     remaining -= line.length + separator;
   }
-  return lines.length ? header + lines.join('\\n') : '';
+  return lines.length ? header + lines.join('\n') : '';
 }
 
 // aliases
