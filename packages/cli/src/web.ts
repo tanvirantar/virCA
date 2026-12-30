@@ -1799,10 +1799,16 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = loadAuth();
         const combo = (auth?.combos ?? []).find((x: any) => x.id === id);
         if (!combo) { json(res, 404, { error: 'not found' }); return; }
+        const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
+        if (!p) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
+        if (typeof combo.model !== 'string' || !combo.model.trim() || combo.model.length > 256) { json(res, 409, { error: 'Combo model is invalid; repair this combo before activation.' }); return; }
+        const models = Array.isArray(p.models) ? [...p.models] : [];
+        if (!models.includes(combo.model)) models.push(combo.model);
+        if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+        p.models = models;
+        p.model = combo.model;
         auth.activeComboId = combo.id;
         auth.activeProviderId = combo.providerId;
-        const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
-        if (p) p.model = combo.model;
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true });
@@ -1810,14 +1816,22 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/combos/active' && req.method === 'POST') {
         const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Combo activation must be a JSON object.' }); return; }
+        if (body.comboId !== undefined && (typeof body.comboId !== 'string' || !body.comboId.trim() || body.comboId.length > 128)) { json(res, 400, { error: 'Combo ID is invalid.' }); return; }
         if (body?.comboId) {
           const auth = loadAuth();
           const combo = (auth?.combos ?? []).find((x: any) => x.id === body.comboId);
           if (!combo) { json(res, 404, { error: 'not found' }); return; }
+          const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
+          if (!p) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
+          if (typeof combo.model !== 'string' || !combo.model.trim() || combo.model.length > 256) { json(res, 409, { error: 'Combo model is invalid; repair this combo before activation.' }); return; }
+          const models = Array.isArray(p.models) ? [...p.models] : [];
+          if (!models.includes(combo.model)) models.push(combo.model);
+          if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          p.models = models;
+          p.model = combo.model;
           auth.activeComboId = combo.id;
           auth.activeProviderId = combo.providerId;
-          const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
-          if (p) p.model = combo.model;
           saveAuth(auth);
           runtime = await buildRuntime();
           json(res, 200, { ok: true });
