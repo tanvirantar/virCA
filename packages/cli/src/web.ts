@@ -1453,7 +1453,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         auth.providers = (auth?.providers ?? []).filter((x: any) => x.id !== id);
         if (auth.activeProviderId === id) auth.activeProviderId = auth.providers[0]?.id ?? null;
         if (auth.backupProviderId === id) auth.backupProviderId = null;
-        auth.combos = (auth.combos ?? []).filter((c: any) => c.providerId !== id);
+        auth.combos = (auth.combos ?? []).filter((c: any) => c.providerId !== id && !(Array.isArray(c.steps) && c.steps.some((step: any) => step?.providerId === id)));
         if (auth.activeComboId && !(auth.combos ?? []).find((c: any) => c.id === auth.activeComboId)) auth.activeComboId = null;
         saveAuth(auth);
         runtime = await buildRuntime();
@@ -1584,11 +1584,19 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (!p) { json(res, 404, { error: 'not found' }); return; }
         try {
           const fetched = await fetchProviderModels(p);
-          p.models = [...new Set([...(p.models ?? []), ...fetched])];
+          if (!Array.isArray(fetched) || fetched.some((model: unknown) => typeof model !== 'string' || !model.trim() || model.length > 256)) {
+            json(res, 502, { ok: false, error: 'Provider returned an invalid model catalog.' }); return;
+          }
+          const existing = Array.isArray(p.models) ? p.models : [];
+          const merged = [...new Set([...existing, ...fetched])];
+          if (merged.length > 100) {
+            json(res, 413, { ok: false, error: 'Fetched model catalog exceeds the 100-model provider limit.', currentCount: existing.length, fetchedCount: fetched.length }); return;
+          }
+          p.models = merged;
           saveAuth(auth);
           json(res, 200, { ok: true, models: p.models });
         } catch (e: any) {
-          json(res, 200, { ok: false, error: e?.message ?? String(e) });
+          json(res, 502, { ok: false, error: e?.message ?? String(e) });
         }
         return;
       }
@@ -1640,18 +1648,31 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // provider active/backup
       if (pathname === '/api/providers/active' && req.method === 'POST') {
         const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Provider activation must be a JSON object.' }); return; }
+        if (body.comboId !== undefined && (typeof body.comboId !== 'string' || !body.comboId.trim() || body.comboId.length > 128)) { json(res, 400, { error: 'Combo ID is invalid.' }); return; }
+        if (body.activeProviderId !== undefined && (typeof body.activeProviderId !== 'string' || !body.activeProviderId.trim() || body.activeProviderId.length > 128)) { json(res, 400, { error: 'Active provider ID is invalid.' }); return; }
+        if (body.activeModel !== undefined && (typeof body.activeModel !== 'string' || !body.activeModel.trim() || body.activeModel.length > 256)) { json(res, 400, { error: 'Active model must be 1–256 characters.' }); return; }
         const auth = loadAuth();
-        if (body?.comboId) {
+        if (body.comboId !== undefined) {
           const combo = (auth?.combos ?? []).find((c: any) => c.id === body.comboId);
           if (!combo) { json(res, 404, { error: 'combo not found' }); return; }
+          const provider = (auth?.providers ?? []).find((item: any) => item.id === combo.providerId);
+          if (!provider) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
           auth.activeComboId = combo.id;
           auth.activeProviderId = combo.providerId;
-          const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
-          if (p) p.model = combo.model;
+          provider.model = combo.model;
         } else {
-          if (body?.activeProviderId !== undefined) auth.activeProviderId = body.activeProviderId;
-          const p = (auth?.providers ?? []).find((x: any) => x.id === (body?.activeProviderId ?? auth.activeProviderId));
-          if (p && body?.activeModel) p.model = body.activeModel;
+          const selectedId = body.activeProviderId ?? auth.activeProviderId;
+          const provider = (auth?.providers ?? []).find((item: any) => item.id === selectedId);
+          if (!provider) { json(res, 404, { error: 'Active provider not found.' }); return; }
+          if (body.activeModel !== undefined) {
+            const models = Array.isArray(provider.models) ? [...provider.models] : [];
+            if (!models.includes(body.activeModel)) models.push(body.activeModel);
+            if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+            provider.model = body.activeModel;
+            provider.models = models;
+          }
+          auth.activeProviderId = selectedId;
           auth.activeComboId = null;
         }
         saveAuth(auth);
@@ -1661,8 +1682,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/providers/backup' && req.method === 'POST') {
         const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Backup provider selection must be a JSON object.' }); return; }
+        if (body.backupProviderId !== undefined && body.backupProviderId !== null && (typeof body.backupProviderId !== 'string' || !body.backupProviderId.trim() || body.backupProviderId.length > 128)) { json(res, 400, { error: 'Backup provider ID is invalid.' }); return; }
         const auth = loadAuth();
-        auth.backupProviderId = body.backupProviderId || null;
+        if (body.backupProviderId && !(auth?.providers ?? []).some((provider: any) => provider.id === body.backupProviderId)) { json(res, 404, { error: 'Backup provider not found.' }); return; }
+        auth.backupProviderId = body.backupProviderId ?? null;
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true });
