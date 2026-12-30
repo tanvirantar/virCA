@@ -1540,14 +1540,24 @@ export function resumeDurableOrchestration(
     retryTasks.push(child);
   }
 
-  // Validate parent retry budget and lifecycle before changing any child.
+  // Requeue reviewed children first. If a child CAS fails, the parent remains
+  // non-running, so partially authorized children cannot execute. The parent is
+  // resumed only after every requested child retry has been accepted.
   if (parent.attempts >= parent.maxAttempts) fail('orchestration parent retry budget is exhausted');
-  const requeuedParent = store.authorizeRetry(parent.id, parent.revision);
+  const requeuedChildren: import('@virca/persistence').TaskRecord[] = [];
+  for (const child of retryTasks) {
+    requeuedChildren.push(store.authorizeRetry(child.id, child.revision));
+  }
+  const latestParent = store.get(parent.id);
+  if (!latestParent || latestParent.revision !== parent.revision ||
+      (latestParent.status !== 'failed' && latestParent.status !== 'interrupted')) {
+    fail('orchestration parent changed during recovery review; reload and review again');
+  }
+  const requeuedParent = store.authorizeRetry(latestParent.id, latestParent.revision);
   const runningParent = store.transition(requeuedParent.id, {
     status: 'running', expectedRevision: requeuedParent.revision,
     reason: 'orchestration resumed after explicit recovery review',
   });
-  const requeuedChildren = retryTasks.map((child) => store.authorizeRetry(child.id, child.revision));
   return freezeCopy({ parent: runningParent, requeuedChildren }) as {
     readonly parent: import('@virca/persistence').TaskRecord;
     readonly requeuedChildren: readonly import('@virca/persistence').TaskRecord[];
