@@ -23,6 +23,21 @@ const patterns: Array<{ intent: ConversationIntent; pattern: RegExp; signal: str
   { intent: 'conversation', pattern: /^(?:hi|hello|hey|thanks|thank you|good morning|good night|হ্যালো|ধন্যবাদ|সুপ্রভাত|শুভরাত্রি)[!. ]*$/i, signal: 'greeting or social exchange', weight: 3 },
 ];
 
+function hasAffirmativeActionSignal(value: string, pattern: RegExp): boolean {
+  const matcher = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
+  const matches = [...value.matchAll(matcher)];
+  return matches.some((match) => {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const before = value.slice(Math.max(0, start - 36), start);
+    const after = value.slice(end, Math.min(value.length, end + 24));
+    const negatedBefore = /(?:\\b(?:do\\s+not|don['’]?t|does\\s+not|doesn['’]?t|did\\s+not|didn['’]?t|never|avoid|without|stop|should\\s+not|shouldn['’]?t|cannot|can['’]?t|must\\s+not)\\s+)$/iu.test(before);
+    const negatedAfter = /^\\s*(?:না|নয়|নেই|nai|noy|na)\\b?/iu.test(after) ||
+      /^\\s+(?:not|na|noy)\\b/iu.test(after);
+    return !negatedBefore && !negatedAfter;
+  });
+}
+
 function isShortFollowUp(value: string): boolean {
   const normalized = value.normalize('NFKC').toLocaleLowerCase().trim()
     .replace(/[.!?,;:،।！？।]+$/gu, '')
@@ -40,7 +55,10 @@ export function classifyConversationIntent(
   const scores = new Map<ConversationIntent, number>();
   const evidence = new Map<ConversationIntent, string[]>();
   for (const item of patterns) {
-    if (!item.pattern.test(current)) continue;
+    const matched = item.intent === 'delegated_action'
+      ? hasAffirmativeActionSignal(current, item.pattern)
+      : item.pattern.test(current);
+    if (!matched) continue;
     scores.set(item.intent, (scores.get(item.intent) ?? 0) + item.weight);
     evidence.set(item.intent, [...(evidence.get(item.intent) ?? []), item.signal]);
   }
