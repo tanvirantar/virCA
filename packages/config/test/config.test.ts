@@ -188,3 +188,28 @@ describe('configuration resource bounds', () => {
     expectValidationError(() => loadConfig({ env: { VIRCA_PROFILE: 'x'.repeat(16_385) } }), '16384');
   });
 });
+
+
+describe('agent configuration resource bounds', () => {
+  it('rejects excessive tool calls, context budgets and retained history', () => {
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 1_001, contextBudgetTokens: 8_000, contextKeepLast: 10 } } }), 'resource bounds');
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 40, contextBudgetTokens: 200_001, contextKeepLast: 10 } } }), 'resource bounds');
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: 40, contextBudgetTokens: 8_000, contextKeepLast: 201 } } }), 'resource bounds');
+  });
+
+  it('accepts the documented upper agent limits and unlimited tool-call mode', () => {
+    const cfg = loadConfig({ file: { agent: { maxToolCalls: 0, contextBudgetTokens: 200_000, contextKeepLast: 200 } } });
+    assert.equal(cfg.agent.maxToolCalls, 0);
+    assert.equal(cfg.agent.contextBudgetTokens, 200_000);
+    assert.equal(cfg.agent.contextKeepLast, 200);
+  });
+
+  it('rejects unsafe integer values rather than accepting rounded numbers', () => {
+    expectValidationError(() => loadConfig({ file: { limits: { maxTaskConcurrency: Number.MAX_SAFE_INTEGER + 1, maxQueueDepth: 1, defaultTimeoutMs: 1 } } }), 'positive integer');
+    expectValidationError(() => loadConfig({ file: { agent: { maxToolCalls: Number.MAX_SAFE_INTEGER + 1, contextBudgetTokens: 8_000, contextKeepLast: 10 } } }), 'non-negative integer');
+  });
+
+  it('bounds project root path length', () => {
+    expectValidationError(() => loadConfig({ file: { projectRoot: 'x'.repeat(4_097) } }), 'path length');
+  });
+});
