@@ -115,6 +115,20 @@ describe('reasoning review', () => {
     assert.deepEqual(review.failedToolNames, []);
   });
 
+
+  it('does not clear a failed operation from an opaque later result', () => {
+    const args = { path: 'report.txt', content: 'final' };
+    const review = reviewReasoningDraft({
+      draft: 'The file was created successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: args, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: { content: 'final', path: 'report.txt' }, result: { content: 'written' } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
   it('does not let a successful different operation hide an earlier failure', () => {
     const review = reviewReasoningDraft({
       draft: 'Everything is done successfully.',
