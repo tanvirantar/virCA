@@ -17,11 +17,19 @@ export function resolveDir(argv: string[]): string {
   return path.resolve(dir);
 }
 
+function pathEntryExists(filePath: string): boolean {
+  try { fs.lstatSync(filePath); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 export function configPath(dir: string): string {
   const preferred = path.join(dir, 'virCA.config.json');
-  if (fs.existsSync(preferred)) return preferred;
+  if (pathEntryExists(preferred)) return preferred;
   const legacy = path.join(dir, 'virca.config.json');
-  if (fs.existsSync(legacy)) return legacy;
+  if (pathEntryExists(legacy)) return legacy;
   return preferred;
 }
 
@@ -59,7 +67,7 @@ function readBoundedConfigFile(filePath: string): string {
 
 export function readConfig(dir: string): any {
   const p = configPath(dir);
-  if (!fs.existsSync(p)) return null;
+  if (!pathEntryExists(p)) return null;
   const raw = readBoundedConfigFile(p);
   let parsed: unknown;
   try {
@@ -86,7 +94,11 @@ export function writeConfigIfAbsent(dir: string): { path: string; written: boole
     fs.writeFileSync(descriptor, content, 'utf8');
     fs.fsyncSync(descriptor);
   } catch (error) {
-    try { fs.unlinkSync(p); } catch {}
+    try {
+      const opened = fs.fstatSync(descriptor);
+      const current = fs.lstatSync(p);
+      if (current.isFile() && current.dev === opened.dev && current.ino === opened.ino) fs.unlinkSync(p);
+    } catch {}
     throw error;
   } finally {
     fs.closeSync(descriptor);
