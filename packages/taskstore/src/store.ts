@@ -101,12 +101,26 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       entry.message.length <= maxProgressMessageLength);
   }
 
+  function cloneStoredTask(raw: unknown, taskId: string): TaskRecord {
+    try {
+      return cloneStoredTask(raw, id);
+    } catch (cause) {
+      throw new VirError('Stored task record cannot be safely read because its data is not cloneable', {
+        code: 'TASK_RECORD_NOT_CLONEABLE',
+        category: 'storage',
+        retryable: false,
+        details: { taskId },
+        cause,
+      });
+    }
+  }
+
   function load(id: string): TaskRecord {
     const raw = store.get(collection, id);
     if (raw === undefined) {
       throw new VirError(`Task not found: ${id}`, { code: 'NOT_FOUND', category: 'not_found' as never, retryable: false });
     }
-    return clone(raw as TaskRecord);
+    return cloneStoredTask(raw, id);
   }
 
   function persist(rec: TaskRecord): void {
@@ -322,7 +336,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       return clone(raw as TaskRecord);
     },
     list(filter) {
-      const all = store.list(collection).map((r) => clone(r as TaskRecord));
+      const all = store.list(collection).map((r) => {
+        let taskId = '<unknown>';
+        try {
+          const candidate = (r as { id?: unknown } | null)?.id;
+          if (typeof candidate === 'string' && candidate.length > 0) taskId = candidate;
+        } catch {
+          // The typed clone error below still provides a safe, non-sensitive fallback ID.
+        }
+        return cloneStoredTask(r, taskId);
+      });
       return all.filter((r) => {
         if (filter?.state && r.state !== filter.state) return false;
         if (filter?.department && r.department !== filter.department) return false;
