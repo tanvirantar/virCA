@@ -585,6 +585,31 @@ export function claimReadyDurableSubtasks(
 }
 
 /**
+ * Adapt a durable task lease to the worker engine's lease-guard contract.
+ * Pass the returned guard to dispatch(..., signal, guard); the orchestration
+ * runner remains responsible for final task transition and lease cleanup.
+ */
+export function createDurableWorkerLeaseGuard(
+  store: import('@virca/persistence').TaskStore,
+  task: import('@virca/persistence').TaskRecord,
+  workerId: string,
+  leaseTtlMs = 60_000,
+): { readonly intervalMs: number; readonly renew: () => void } {
+  if (!store || !task || !workerId?.trim() ||
+      !Number.isSafeInteger(leaseTtlMs) || leaseTtlMs < 1000 || leaseTtlMs > 24 * 60 * 60 * 1000) {
+    fail('durable worker lease guard requires a task, worker ID and valid TTL');
+  }
+  const lease = task.executionLease;
+  if (task.status !== 'running' || !lease || lease.workerId !== workerId || !lease.token || lease.expiresAt <= Date.now()) {
+    fail('durable task does not contain an active lease owned by this worker');
+  }
+  return Object.freeze({
+    intervalMs: Math.max(100, Math.floor(leaseTtlMs / 3)),
+    renew: () => { store.renewExecutionLease(task.id, workerId, lease.token, leaseTtlMs); },
+  });
+}
+
+/**
  * Persist a worker's completed output and evidence references as one durable
  * task result. It validates ownership and lifecycle before accepting handoff.
  */
