@@ -968,3 +968,26 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     }), (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_NOT_RUNNING');
     assert.equal(store.get(child.id)?.status, 'running');
   });
+
+  it('fences nested child leases when any ancestor orchestration stops', () => {
+    let time = 100;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time });
+    const root = store.create({ id: 'lease-root', title: 'Root' });
+    const parent = store.create({ id: 'lease-parent', title: 'Parent', parentTaskId: root.id });
+    const child = store.create({ id: 'lease-leaf', title: 'Leaf', parentTaskId: parent.id });
+    store.transition(root.id, { status: 'running' });
+    store.transition(parent.id, { status: 'running' });
+    store.transition(child.id, { status: 'running' });
+    const leased = store.claimExecutionLease(child.id, 'nested-worker', 5000);
+    store.transition(root.id, { status: 'interrupted' });
+    time = 200;
+    assert.throws(() => store.renewExecutionLease(
+      child.id, 'nested-worker', leased.executionLease!.token, 5000, leased.revision,
+    ), (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_NOT_RUNNING');
+    assert.throws(() => store.transition(child.id, {
+      status: 'completed', result: { stale: true }, workerId: 'nested-worker',
+      leaseToken: leased.executionLease!.token,
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_NOT_RUNNING');
+    // A worker may still release its lease during shutdown after an ancestor stops.
+    assert.equal(store.releaseExecutionLease(child.id, 'nested-worker', leased.executionLease!.token).executionLease, undefined);
+  });
