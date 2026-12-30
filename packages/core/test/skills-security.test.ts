@@ -21,6 +21,23 @@ describe('skill file boundaries', () => {
     }
   });
 
+  it('does not discover project skills through a symlinked skills directory', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-root-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-outside-'));
+    const outsideSkill = path.join(outside, 'external-skill');
+    fs.mkdirSync(outsideSkill);
+    fs.writeFileSync(path.join(outsideSkill, 'SKILL.md'), '---\\nname: external-skill\\ndescription: outside skill\\n---\\nsecret');
+    fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
+    try {
+      fs.symlinkSync(outside, path.join(root, '.virca', 'skills'), 'dir');
+      assert.equal(discoverSkills(root).some((skill) => skill.name === 'external-skill'), false);
+    } catch (error: any) {
+      if (error?.code !== 'EPERM' && error?.code !== 'EACCES') throw error;
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
   it('refuses skill file symlinks that resolve outside the skill directory', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-file-link-'));
     const outside = path.join(root, '..', 'virca-outside-file-' + Date.now() + '.txt');
