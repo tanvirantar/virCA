@@ -101,6 +101,32 @@ describe('reasoning review', () => {
     }
   });
 
+
+  it('clears a failed operation when the exact same operation later succeeds', () => {
+    const args = { path: 'report.txt', content: 'final' };
+    const review = reviewReasoningDraft({
+      draft: 'The file was created successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: args, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: { content: 'final', path: 'report.txt' }, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, true);
+    assert.deepEqual(review.failedToolNames, []);
+  });
+
+  it('does not let a successful different operation hide an earlier failure', () => {
+    const review = reviewReasoningDraft({
+      draft: 'Everything is done successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: { path: 'first.txt', content: 'one' }, result: { ok: false, error: 'permission denied' } },
+        { name: 'write_file', arguments: { path: 'second.txt', content: 'two' }, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
   it('recognizes clearly prefixed plain-text tool failures', () => {
     for (const result of ['Error: permission denied', 'FAILED - process exited', 'timeout: operation exceeded limit']) {
       const review = reviewReasoningDraft({
