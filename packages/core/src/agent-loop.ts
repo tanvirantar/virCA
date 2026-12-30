@@ -623,7 +623,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       const reasoningReview = reviewReasoningQuality({
         draft: candidateFinalText,
         userRequest: String(strategyPrompt),
-        toolResults: toolCalls.map((call: any) => ({ name: call.name, result: call.result })),
+        toolResults: toolCalls.map((call: any) => ({ name: call.name, arguments: call.arguments, result: call.result })),
       });
       if (!reasoningReview.acceptable && !reasoningReviewRetried && !signal.aborted) {
         reasoningReviewRetried = true;
