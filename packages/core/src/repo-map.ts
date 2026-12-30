@@ -338,8 +338,8 @@ export function buildRepoMap(options: RepoMapOptions = {}): RepoMap {
 }
 
 export function getRepoMap(options: RepoMapOptions = {}): RepoMap {
-  const root = path.resolve(options.root ?? process.cwd());
-  const tokens = Math.max(64, options.tokens ?? DEFAULT_TOKENS);
+  const normalized = normalizeRepoMapOptions(options);
+  const { root, tokens } = normalized;
   const gitignore = loadGitignore(root);
   const files = walkFiles(root, gitignore);
   const mtimes = collectMtimes(root, files);
@@ -347,7 +347,7 @@ export function getRepoMap(options: RepoMapOptions = {}): RepoMap {
   if (cached && cached.map.tokens === tokens && mtimesEqual(cached.mtimes, mtimes)) {
     return cached.map;
   }
-  return buildRepoMap({ root, tokens, ...options });
+  return buildRepoMap(normalized);
 }
 
 export function formatRepoMap(map: RepoMap): string {
