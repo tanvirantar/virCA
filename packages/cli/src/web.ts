@@ -1449,8 +1449,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (_pm && req.method === 'DELETE' && _pm[1] !== 'active' && _pm[1] !== 'backup' && _pm[1] !== 'combos') {
         const id = decodeURIComponent(_pm[1] ?? '');
-        const auth = loadAuth();
-        auth.providers = (auth?.providers ?? []).filter((x: any) => x.id !== id);
+        const current = loadAuth();
+        const auth = { ...current, providers: [...(current?.providers ?? [])], combos: [...(current?.combos ?? [])] };
+        const providerExists = auth.providers.some((provider: any) => provider.id === id);
+        if (!providerExists) { json(res, 404, { error: 'Provider not found.' }); return; }
+        auth.providers = auth.providers.filter((x: any) => x.id !== id);
         if (auth.activeProviderId === id) auth.activeProviderId = auth.providers[0]?.id ?? null;
         if (auth.backupProviderId === id) auth.backupProviderId = null;
         auth.combos = (auth.combos ?? []).filter((c: any) => c.providerId !== id && !(Array.isArray(c.steps) && c.steps.some((step: any) => step?.providerId === id)));
@@ -1578,10 +1581,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/models/fetch' && req.method === 'POST') {
         const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Model refresh must be a JSON object.' }); return; }
+        if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !body.providerId.trim() || body.providerId.length > 128)) { json(res, 400, { error: 'Provider ID is invalid.' }); return; }
         const auth = loadAuth();
-        const pid = body?.providerId || auth?.activeProviderId;
-        const p = (auth?.providers ?? []).find((x: any) => x.id === pid) ?? (auth?.providers ?? [])[0];
-        if (!p) { json(res, 404, { error: 'not found' }); return; }
+        const pid = body.providerId ?? auth?.activeProviderId;
+        const p = (auth?.providers ?? []).find((x: any) => x.id === pid);
+        if (!p) { json(res, 404, { error: 'Provider not found.' }); return; }
         try {
           const fetched = await fetchProviderModels(p);
           if (!Array.isArray(fetched) || fetched.some((model: unknown) => typeof model !== 'string' || !model.trim() || model.length > 256)) {
@@ -1602,10 +1607,13 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/models/add' && req.method === 'POST') {
         const body = await readBody(req);
-        const auth = loadAuth();
-        const pid = body?.providerId || auth?.activeProviderId;
-        const p = (auth?.providers ?? []).find((x: any) => x.id === pid) ?? (auth?.providers ?? [])[0];
-        if (!p) { json(res, 404, { error: 'not found' }); return; }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Model addition must be a JSON object.' }); return; }
+        if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !body.providerId.trim() || body.providerId.length > 128)) { json(res, 400, { error: 'Provider ID is invalid.' }); return; }
+        const current = loadAuth();
+        const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })) };
+        const pid = body.providerId ?? auth.activeProviderId;
+        const p = auth.providers.find((x: any) => x.id === pid);
+        if (!p) { json(res, 404, { error: 'Provider not found.' }); return; }
         if (body?.model !== undefined && typeof body.model !== 'string') { json(res, 400, { error: 'Model name must be text.' }); return; }
         const model = String(body?.model ?? '').trim();
         if (!model) { json(res, 400, { error: 'model required' }); return; }
@@ -1621,10 +1629,13 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/models/toggle' && req.method === 'POST') {
         const body = await readBody(req);
-        const auth = loadAuth();
-        const pid = body?.providerId || auth?.activeProviderId;
-        const p = (auth?.providers ?? []).find((x: any) => x.id === pid) ?? (auth?.providers ?? [])[0];
-        if (!p) { json(res, 404, { error: 'not found' }); return; }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) { json(res, 400, { error: 'Model toggle must be a JSON object.' }); return; }
+        if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !body.providerId.trim() || body.providerId.length > 128)) { json(res, 400, { error: 'Provider ID is invalid.' }); return; }
+        const current = loadAuth();
+        const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })) };
+        const pid = body.providerId ?? auth.activeProviderId;
+        const p = auth.providers.find((x: any) => x.id === pid);
+        if (!p) { json(res, 404, { error: 'Provider not found.' }); return; }
         if (body?.model !== undefined && typeof body.model !== 'string') { json(res, 400, { error: 'Model name must be text.' }); return; }
         if (body?.enabled !== undefined && typeof body.enabled !== 'boolean') { json(res, 400, { error: 'Model enabled state must be a boolean.' }); return; }
         const model = String(body?.model ?? '');
