@@ -221,7 +221,15 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setResumeState(id, state) {
       const rec = load(id);
-      rec.resumeState = state;
+      // Runtime checkpoints update plan/progress fields incrementally. Preserve
+      // recovery authorization and audit metadata unless explicitly replaced.
+      const previous = rec.resumeState && typeof rec.resumeState === 'object' && !Array.isArray(rec.resumeState)
+        ? clone(rec.resumeState as Record<string, unknown>)
+        : {};
+      const next = state && typeof state === 'object' && !Array.isArray(state)
+        ? { ...previous, ...(clone(state) as Record<string, unknown>) }
+        : state;
+      rec.resumeState = next;
       rec.completedSteps = (state as any)?.completedSteps ?? rec.completedSteps;
       rec.filesChanged = (state as any)?.filesChanged ?? rec.filesChanged;
       rec.pendingApprovals = (state as any)?.pendingApprovals ?? rec.pendingApprovals;
