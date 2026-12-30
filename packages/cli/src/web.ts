@@ -1863,7 +1863,41 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             return;
           }
         }
-        if (req.method === 'POST') { const body = await readBody(req); prompt = String(body.prompt ?? '').trim(); if (body.mode) mode = String(body.mode); if (Array.isArray(body.images)) reqImages = body.images.map((x: any) => String(x)); else if (body.image) reqImages = [String(body.image)]; if (body.thinking) reqThinking = String(body.thinking); }
+        if (req.method === 'POST') {
+          const body = await readBody(req);
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            json(res, 400, { error: 'Request body must be a JSON object.' });
+            return;
+          }
+          prompt = String(body.prompt ?? '').trim();
+          if (body.mode) mode = String(body.mode);
+          if (Array.isArray(body.images)) reqImages = body.images.map((x: unknown) => String(x));
+          else if (body.image) reqImages = [String(body.image)];
+          if (reqImages.length > 4) {
+            json(res, 413, { error: 'A request can include at most 4 images. Remove some images and try again.' });
+            return;
+          }
+          let totalImageBytes = 0;
+          for (const image of reqImages) {
+            // Image payloads are base64 data, not arbitrary strings. Bound the
+            // decoded size before the agent/provider sees the request.
+            if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image)) {
+              json(res, 400, { error: 'One of the attached images is not valid base64 data. Please attach it again.' });
+              return;
+            }
+            const imageBytes = Buffer.byteLength(image, 'base64');
+            if (imageBytes > 8 * 1_048_576) {
+              json(res, 413, { error: 'Each attached image must be 8 MiB or smaller.' });
+              return;
+            }
+            totalImageBytes += imageBytes;
+            if (totalImageBytes > 16 * 1_048_576) {
+              json(res, 413, { error: 'Attached images exceed the 16 MiB total limit. Remove some images and try again.' });
+              return;
+            }
+          }
+          if (body.thinking) reqThinking = String(body.thinking);
+        }
         if (mode === 'plan') process.env.VIRCA_PLAN_MODE = '1';
         else delete process.env.VIRCA_PLAN_MODE;
         process.env.VIRCA_ROOT = dir;
