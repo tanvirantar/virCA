@@ -1028,6 +1028,33 @@ describe('@virca/models-department', () => {
     }), /maxToolCalls must be a non-negative safe integer/);
   });
 
+  it('executes independent durable subtasks concurrently and unlocks dependents in later waves', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'parallel-worker-pool', subtasks: [
+      { id: 'parallel-a' }, { id: 'parallel-b' }, { id: 'after-a', dependsOn: ['parallel-a'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    let active = 0;
+    let peak = 0;
+    const started: string[] = [];
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task, signal }) => {
+      active++;
+      peak = Math.max(peak, active);
+      started.push(String(task.metadata?.subtaskId));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(signal.aborted, false);
+      active--;
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'parallel result', evidenceRefs: [] };
+    }, { concurrency: 2, workerId: 'pool-test', leaseTtlMs: 5000 });
+    assert.equal(peak, 2);
+    assert.deepEqual(new Set(started), new Set(['parallel-a', 'parallel-b', 'after-a']));
+    assert.equal(result.reason, 'completed');
+    assert.equal(result.completed.length, 3);
+    assert.equal(result.parent.status, 'completed');
+  });
+
+
 });\n
   it('resumes an interrupted orchestration only with an explicit child retry allow-list', async () => {
     const { createTaskStore } = await import('@virca/persistence');
