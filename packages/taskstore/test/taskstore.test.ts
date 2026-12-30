@@ -115,6 +115,34 @@ describe('@virca/taskstore - store', () => {
     assert.equal(ts.get('legacy-task')?.revision, 1);
   });
 
+  it('returns typed storage errors when persisted task records cannot be cloned', () => {
+    const backing = createMemoryStore();
+    backing.put('tasks', 'uncloneable-task', {
+      id: 'uncloneable-task',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'queued',
+      correlationId: 'uncloneable',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 0,
+      progress: [],
+      invalidRuntimeValue: () => undefined,
+    });
+    const ts = createTaskStore({ store: backing });
+    const isTypedStorageError = (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_RECORD_NOT_CLONEABLE' &&
+      error.category === 'storage' &&
+      error.retryable === false;
+
+    assert.throws(() => ts.get('uncloneable-task'), isTypedStorageError);
+    assert.throws(() => ts.setState('uncloneable-task', 'ready'), isTypedStorageError);
+    assert.throws(() => ts.list(), isTypedStorageError);
+    assert.equal((backing.get('tasks', 'uncloneable-task') as any).state, 'queued');
+  });
+
   it('created task is queued', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
