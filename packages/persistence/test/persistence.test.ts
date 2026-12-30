@@ -460,9 +460,10 @@ describe('@virca/persistence - Tasks', () => {
     const task = store.create({ id: 'exhausted-task', title: 'Exhausted', maxAttempts: 1 });
     store.transition(task.id, { status: 'running' });
     store.transition(task.id, { status: 'interrupted' });
-    store.authorizeRetry(task.id);
-    assert.throws(() => store.transition(task.id, { status: 'running' }),
+    assert.throws(() => store.authorizeRetry(task.id),
       (err: unknown) => err instanceof VirError && err.code === 'ATTEMPTS_EXHAUSTED');
+    assert.equal(store.get(task.id)!.status, 'interrupted');
+    assert.equal(store.get(task.id)!.attempts, 1);
   });
 
   it('filters tasks by parent and session without exposing mutable stored state', () => {
