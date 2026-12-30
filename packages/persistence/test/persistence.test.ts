@@ -81,6 +81,8 @@ describe('@virca/persistence - atomic record deletion', () => {
     assert.equal(memory.compareAndDelete('records', 'one', 1), true);
     assert.equal(memory.get('records', 'one'), undefined);
     assert.deepEqual(memory.get('records', 'two'), { revision: 1, value: 'other' });
+    assert.equal(memory.compareAndDelete('records', 'two', 1), true);
+    assert.deepEqual(memory.collections(), []);
 
     const dir = mkdtempSync(join(tmpdir(), 'virca-cas-delete-'));
     try {
