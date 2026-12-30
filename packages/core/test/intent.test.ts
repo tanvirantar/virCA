@@ -108,6 +108,13 @@ describe('conversation intent classification', () => {
     assert.equal(result.intent, 'uncertain');
   });
 
+  it('does not inherit delegated intent from a negated historical command', () => {
+    const result = classifyConversationIntent('do', [
+      { role: 'user', content: "Don't delete the production data." },
+    ]);
+    assert.equal(result.intent, 'uncertain');
+  });
+
   it('does not inherit task intent from contextual reference messages', () => {
     const result = classifyConversationIntent('next', [
       { role: 'user', content: 'Implement persistent session recovery.', metadata: { contextualReference: true } },
