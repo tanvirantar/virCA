@@ -6,7 +6,7 @@ export interface ContextMessage {
   [key: string]: any;
 }
 
-const EXPLICIT_CORRECTION = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)|(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b|(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)/i;
+const EXPLICIT_CORRECTION = /(?:^|[.!?\n])\s*(?:correction\b|actually\s*,?\s*(?:i\s+)?(?:meant|want|need)\b|i\s+meant\b|what i meant\b|not that\b|instead\b|change of plan\b|to clarify\b|no\s*,\s*(?:i\s+)?meant\b)|(?:^|[.!?])\s*(?:na|noy)\s*[,!:-]\s*(?:ami\s+)?[\s\S]{0,180}\b(?:bolte cheyechi|amar mane|meant|meant to say)\b|\b(?:ashole|amar mane)\b[\s\S]{0,120}\b(?:bolte cheyechi|vul hoyeche)\b|(?:^|[.!?।])\s*না\s*[,،!:-]\s*[\s\S]{0,180}(?:বলতে চেয়েছি|আমার মানে|বোঝাতে চেয়েছি)|(?:আসলে|আমার মানে)[\s\S]{0,120}(?:বলতে চেয়েছি|ভুল হয়েছে)|(?:সংশোধন|ভুল হয়েছে)|(?:এর|তার)\\s+বদলে|\\ber\\s+bodole\\b/i;
 
 function positiveInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
