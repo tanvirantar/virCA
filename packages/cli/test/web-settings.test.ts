@@ -361,4 +361,41 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('validates image attachments and exposes accessible, actionable upload feedback', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-image-attachment-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const base = `http://127.0.0.1:${web.port}`;
+      const ui = await fetch(`${base}/?token=${web.token}`).then((r) => r.text());
+      assert.match(ui, /id="imgPreview" role="status" aria-live="polite"/);
+      assert.match(ui, /8 \* 1024 \* 1024/);
+      assert.match(ui, /Image upload failed because the server could not be reached/);
+
+      const invalid = await fetch(`${base}/api/attach/image?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ image: Buffer.from('not an image').toString('base64') }),
+      });
+      assert.equal(invalid.status, 400);
+      assert.match((await invalid.json() as any).error, /Unsupported or invalid image format/);
+
+      const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+      const uploaded = await fetch(`${base}/api/attach/image?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ image: pngHeader.toString('base64'), name: 'user-controlled.txt' }),
+      });
+      assert.equal(uploaded.status, 200);
+      const result = await uploaded.json() as any;
+      assert.match(result.id, /^img_[0-9]+_[a-f0-9]{16}$/);
+      assert.equal(result.mime, 'image/png');
+      assert.equal(result.size, pngHeader.length);
+      assert.match(result.path, /\.png$/);
+      assert.equal(fs.existsSync(path.join(dir, result.path)), true);
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });
