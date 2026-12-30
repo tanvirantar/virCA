@@ -133,6 +133,40 @@ const PRESETS: Record<string, { baseUrl: string; model: string }> = {
   omniroute: { baseUrl: 'http://localhost:20128/v1', model: 'auto' },
 };
 
+function validateProviderSetupInput(body: any): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Provider settings must be a JSON object.';
+  if (typeof body.preset !== 'string' || (!Object.prototype.hasOwnProperty.call(PRESETS, body.preset) && body.preset !== 'fake')) {
+    return 'Choose a supported provider preset.';
+  }
+  const baseUrl = body.baseUrl || PRESETS[body.preset]?.baseUrl;
+  if (baseUrl !== undefined) {
+    if (typeof baseUrl !== 'string' || baseUrl.length > 2048) return 'Provider URL must be text of at most 2048 characters.';
+    try {
+      const parsed = new URL(baseUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) {
+        return 'Provider URL must be a valid HTTP(S) URL without embedded credentials.';
+      }
+    } catch {
+      return 'Provider URL must be a valid HTTP(S) URL.';
+    }
+  } else if (body.preset !== 'fake') {
+    return 'A provider URL is required.';
+  }
+  if (body.model !== undefined && (typeof body.model !== 'string' || body.model.length > 256)) {
+    return 'Model name must be text of at most 256 characters.';
+  }
+  if (body.apiKey !== undefined && (typeof body.apiKey !== 'string' || body.apiKey.length > 8192)) {
+    return 'API key must be text of at most 8192 characters.';
+  }
+  if (body.approvals !== undefined && !['manual', 'auto'].includes(body.approvals)) {
+    return 'Approval mode must be manual or auto.';
+  }
+  if (body.defaultModel !== undefined && (typeof body.defaultModel !== 'string' || body.defaultModel.length > 256)) {
+    return 'Default model must be text of at most 256 characters.';
+  }
+  return null;
+}
+
 const MAX_REQUEST_BODY_BYTES = 24 * 1024 * 1024;
 
 class RequestBodyError extends Error {
@@ -604,6 +638,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // setup test
       if (pathname === '/api/setup/test' && req.method === 'POST') {
         const body = await readBody(req);
+        const inputError = validateProviderSetupInput(body);
+        if (inputError) { json(res, 400, { ok: false, error: inputError }); return; }
         const preset = body.preset;
         const baseUrl = body.baseUrl || (PRESETS[preset]?.baseUrl) || body.baseUrl;
         const model = body.model || (PRESETS[preset]?.model) || 'gpt-4o-mini';
@@ -621,6 +657,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/setup/save' && req.method === 'POST') {
         const body = await readBody(req);
+        const inputError = validateProviderSetupInput(body);
+        if (inputError) { json(res, 400, { error: inputError }); return; }
         const preset = body.preset;
         const baseUrl = body.baseUrl || PRESETS[preset]?.baseUrl;
         const model = body.model || PRESETS[preset]?.model;
