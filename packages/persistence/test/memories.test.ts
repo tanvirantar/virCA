@@ -28,3 +28,18 @@ it('rejects malformed memory inputs with validation errors before touching stora
 it('filters Banglish positive and negative preference statements by polarity',()=>{const m=createPersistentMemoryStore({store:createMemoryStore(),idFactory:(()=>{let n=0;return()=>`banglish${++n}`;})()});const positive=m.create({content:'User concise Bangla responses chai',kind:'preference'});const negative=m.create({content:'User concise Bangla responses chai na',kind:'preference'});assert.deepEqual(m.recall('User concise Bangla responses chai').map(x=>x.id),[positive.id]);assert.deepEqual(m.recall('User concise Bangla responses chai na').map(x=>x.id),[negative.id]);assert.equal(m.recall('concise Bangla responses').length,2);});it('creates memories with an atomic absent-record compare-and-swap',()=>{const base=createMemoryStore();let competing=false;const store={...base,compareAndSwap(collection:string,id:string,expectedRevision:number|null,value:unknown){if(expectedRevision===null){competing=true;return false;}return base.compareAndSwap(collection,id,expectedRevision,value);}};const m=createPersistentMemoryStore({store,idFactory:()=>'raced-memory'});assert.throws(()=>m.create({content:'Concurrent create must not overwrite existing memory'}),/already exists or was created concurrently/i);assert.equal(competing,true);assert.equal(base.get('agent_memories','raced-memory'),undefined);});
 
 });
+
+describe('persistent memory input and resource bounds', () => {
+  it('rejects oversized memory content and excessive tags', () => {
+    const memory = createPersistentMemoryStore({ store: createMemoryStore() });
+    assert.throws(() => memory.create({ content: 'x'.repeat(65_537) }), (error: any) => error.code === 'INVALID_MEMORY');
+    assert.throws(() => memory.create({ content: 'valid', tags: Array.from({ length: 65 }, (_, index) => 'tag-' + index) }), (error: any) => error.code === 'INVALID_MEMORY');
+    assert.throws(() => memory.create({ content: 'valid', tags: [''] }), (error: any) => error.code === 'INVALID_MEMORY');
+  });
+
+  it('bounds recall queries and list limits', () => {
+    const memory = createPersistentMemoryStore({ store: createMemoryStore() });
+    assert.throws(() => memory.recall('x'.repeat(4097)), (error: any) => error.code === 'INVALID_MEMORY_QUERY');
+    assert.throws(() => memory.list({ limit: 1001 }), (error: any) => error.code === 'INVALID_LIMIT');
+  });
+});
