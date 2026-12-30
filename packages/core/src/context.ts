@@ -89,12 +89,31 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   const constraintPattern = /(?:\b(?:must|must not|never|always|only|at least|at most|maximum|minimum|without|keep|preserve|require(?:d)?|do not|don't|should not|should|limit(?:ed)? to|no more than|exactly)\b|(?:অবশ্যই|করবে না|করতে হবে|শুধু|কমপক্ষে|সর্বোচ্চ|সর্বনিম্ন|বাদে|ছাড়া|রাখবে|বজায় রাখবে|নিষেধ)|\b(?:korte hobe|korbe na|shudhu|kompokhe|sorboccho|sorbonimno|chara|rakhbe|bojay rakhbe)\b)/i;
   const constraints: string[] = [];
   const decisions: string[] = [];
-  // Once an explicit correction appears, only constraints stated in that
-  // correction and subsequent user turns remain active. Older constraints are
-  // historical context, not active requirements: retaining a whole earlier
-  // sentence can accidentally preserve a value the user explicitly replaced.
+  const splitConstraintClauses = (request: string): string[] =>
+    request.split(/(?:;|,|\\s+and\\s+|\\s+এবং\\s+|\\s+ar\\s+)/i).map((clause) => clause.trim()).filter(Boolean);
+  const correctionTokens = new Set(
+    (correctionIndex >= 0 ? userRequests.slice(correctionIndex) : [])
+      .flatMap((request) => splitConstraintClauses(request))
+      .flatMap((clause) => clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\\u0980-\\u09ff]+/g) ?? [])
+      .filter((token) => !new Set(['the', 'a', 'an', 'i', 'we', 'you', 'it', 'to', 'and', 'or', 'but', 'use', 'must', 'should', 'actually', 'correction', 'instead', 'rather', 'than', 'please', 'format']).has(token)),
+  );
+  // Preserve independent clauses from earlier constraints, while dropping a
+  // clause whose subject/value is explicitly revisited by the correction.
+  // The correction and later requests are always authoritative and retained.
+  if (correctionIndex >= 0) {
+    for (const request of userRequests.slice(0, correctionIndex)) {
+      for (const clause of splitConstraintClauses(request)) {
+        if (!constraintPattern.test(clause)) continue;
+        const tokens = clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\\u0980-\\u09ff]+/g) ?? [];
+        if (tokens.some((token) => correctionTokens.has(token))) continue;
+        if (!constraints.includes(clause)) constraints.push(clause.slice(0, 700));
+      }
+    }
+  }
   for (const request of activeRequests) {
-    if (constraintPattern.test(request) && !constraints.includes(request)) constraints.push(request.slice(0, 700));
+    for (const clause of splitConstraintClauses(request)) {
+      if (constraintPattern.test(clause) && !constraints.includes(clause)) constraints.push(clause.slice(0, 700));
+    }
   }
 
   const decisionPattern = /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i;
