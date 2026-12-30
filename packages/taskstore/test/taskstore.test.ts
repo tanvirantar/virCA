@@ -507,6 +507,30 @@ describe('@virca/taskstore - store', () => {
     assert.equal(authorized.state, 'ready');
   });
 
+  it('rejects malformed legacy dependencies and exhausted attempt counters before starting', () => {
+    const dependencyStore = createMemoryStore();
+    const dependencyTasks = createTaskStore({ store: dependencyStore });
+    const dependencyTask = dependencyTasks.create({ assignmentId: 'legacy-deps', department: 'engineering', capability: 'build', correlationId: 'start-validation' });
+    const dependencyRecord = dependencyStore.get('tasks', dependencyTask.id) as any;
+    dependencyRecord.dependsOnTaskIds = 'broken';
+    dependencyStore.put('tasks', dependencyTask.id, dependencyRecord);
+    dependencyTasks.setState(dependencyTask.id, 'ready');
+    assert.throws(() => dependencyTasks.setState(dependencyTask.id, 'running'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_DEPENDENCY_METADATA_INVALID');
+    assert.equal(dependencyTasks.get(dependencyTask.id)?.state, 'ready');
+
+    const attemptsStore = createMemoryStore();
+    const attemptsTasks = createTaskStore({ store: attemptsStore });
+    const attemptsTask = attemptsTasks.create({ assignmentId: 'exhausted-attempts', department: 'engineering', capability: 'build', correlationId: 'start-validation' });
+    attemptsTasks.setState(attemptsTask.id, 'ready');
+    const attemptsRecord = attemptsStore.get('tasks', attemptsTask.id) as any;
+    attemptsRecord.attempts = Number.MAX_SAFE_INTEGER;
+    attemptsStore.put('tasks', attemptsTask.id, attemptsRecord);
+    assert.throws(() => attemptsTasks.setState(attemptsTask.id, 'running'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_ATTEMPT_LIMIT_REACHED');
+    assert.equal(attemptsTasks.get(attemptsTask.id)?.state, 'ready');
+  });
+
   it('rejects corrupt retry dependency and attempt metadata without changing task state', () => {
     const dependencyStore = createMemoryStore();
     const dependencyTasks = createTaskStore({ store: dependencyStore });
