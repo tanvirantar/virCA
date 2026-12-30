@@ -93,8 +93,8 @@ export function sanitizeTerminalText(value: unknown, maxLength = 32_768): string
 
 function previousCodePointOffset(value: string, offset: number): number {
   if (offset <= 0) return 0;
-  const point = value.codePointAt(offset - 1);
-  return point !== undefined && point >= 0xdc00 && point <= 0xdfff && offset >= 2 ? offset - 2 : offset - 1;
+  const last = value.charCodeAt(offset - 1);
+  return last >= 0xdc00 && last <= 0xdfff && offset >= 2 ? offset - 2 : offset - 1;
 }
 
 function nextCodePointOffset(value: string, offset: number): number {
