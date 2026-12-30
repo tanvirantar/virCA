@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
-import { appendBoundedJsonLine, loadNormalizedAuthFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicJsonFile, writeNormalizedAuthFile } from './session.js';
+import { appendBoundedJsonLine, loadNormalizedAuthFile, readBoundedBufferFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicBufferFile, writeAtomicJsonFile, writeNormalizedAuthFile } from './session.js';
 
 const VERSION = '0.3.6';
 
@@ -769,17 +769,33 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/attach/image' && req.method === 'POST') {
         const body = await readBody(req);
         const b64 = String(body.image ?? body.data ?? '');
-        const id = 'img_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
-        fs.mkdirSync(path.join(dir, '.virCA', 'images'), { recursive: true });
-        const ext = String(body.name ?? 'png').split('.').pop() || 'png';
-        const fname = id + '.' + ext;
+        if (!b64 || b64.length > 11_200_000 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b64)) {
+          json(res, 400, { error: 'Image data must be valid base64 within the 8 MiB limit' });
+          return;
+        }
+        const bytes = Buffer.from(b64, 'base64');
+        if (!bytes.length || bytes.length > 8 * 1_048_576) {
+          json(res, 413, { error: 'Image exceeds the 8 MiB limit' });
+          return;
+        }
+        const signatures: Array<{ ext: string; mime: string; valid: (b: Buffer) => boolean }> = [
+          { ext: 'png', mime: 'image/png', valid: b => b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) },
+          { ext: 'jpg', mime: 'image/jpeg', valid: b => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+          { ext: 'webp', mime: 'image/webp', valid: b => b.length >= 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP' },
+          { ext: 'gif', mime: 'image/gif', valid: b => b.length >= 6 && /^GIF8[79]a$/.test(b.toString('ascii', 0, 6)) },
+        ];
+        const signature = signatures.find(item => item.valid(bytes));
+        if (!signature) { json(res, 400, { error: 'Unsupported or invalid image format (PNG, JPEG, WebP, GIF accepted)' }); return; }
+        const id = 'img_' + Date.now() + '_' + crypto.randomBytes(8).toString('hex');
+        const fname = id + '.' + signature.ext;
         const full = path.join(dir, '.virCA', 'images', fname);
-        fs.writeFileSync(full, Buffer.from(b64, 'base64'));
+        try { writeAtomicBufferFile(full, bytes, 8 * 1_048_576); }
+        catch (error) { json(res, 400, { error: error instanceof Error ? error.message : 'Unable to store image safely' }); return; }
         if (!activeSessionId) { activeSessionId = 's_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'); activeSessionCreated = Date.now(); }
-        // store reference in session memory
         sessionMemory.images = sessionMemory.images || [];
+        sessionMemory.images = sessionMemory.images.slice(-49);
         sessionMemory.images.push({ id, path: '.virCA/images/' + fname });
-        json(res, 200, { id, path: '.virCA/images/' + fname });
+        json(res, 200, { id, path: '.virCA/images/' + fname, mime: signature.mime, size: bytes.length });
         return;
       }
       if (pathname === '/api/assets/image' && req.method === 'POST') {
@@ -1793,8 +1809,14 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const imageId = url.searchParams.get('imageId');
         if (imageId) {
           try {
-            const files = fs.readdirSync(path.join(dir, '.virCA', 'images')).filter((f: string) => f.startsWith(String(imageId)));
-            if (files.length) { const buf = fs.readFileSync(path.join(dir, '.virCA', 'images', files[0]!)); reqImages = [buf.toString('base64')]; }
+            if (/^img_[0-9]+_[a-f0-9]{16}$/.test(imageId)) {
+              const imageDir = path.join(dir, '.virCA', 'images');
+              const names = ['png', 'jpg', 'webp', 'gif'].map(ext => path.join(imageDir, imageId + '.' + ext));
+              for (const candidate of names) {
+                const buf = readBoundedBufferFile(candidate, 8 * 1_048_576);
+                if (buf) { reqImages = [buf.toString('base64')]; break; }
+              }
+            }
           } catch {}
         }
         if (req.method === 'POST') { const body = await readBody(req); prompt = String(body.prompt ?? '').trim(); if (body.mode) mode = String(body.mode); if (Array.isArray(body.images)) reqImages = body.images.map((x: any) => String(x)); else if (body.image) reqImages = [String(body.image)]; if (body.thinking) reqThinking = String(body.thinking); }
