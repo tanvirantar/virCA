@@ -23,7 +23,7 @@ export interface SchedulerNodeState {
 }
 
 export interface SchedulerSnapshot {
-  state: 'idle' | 'running' | 'paused' | 'completed' | 'cancelled';
+  state: 'idle' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
   nodes: SchedulerNodeState[];
 }
 
@@ -68,6 +68,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
   graph.validate();
 
   const nodes = new Map<string, InternalNode>();
+  let runInvoked = false;
   const depsMap = new Map<string, string[]>();
   const dependents = new Map<string, string[]>();
 
@@ -91,9 +92,12 @@ export function createScheduler(options: CreateSchedulerOptions): {
   }
 
   if (options.resumeFrom) {
+    if (!options.resumeFrom || !['idle', 'running', 'paused', 'completed', 'cancelled', 'failed'].includes(options.resumeFrom.state) || !Array.isArray(options.resumeFrom.nodes)) {
+      throw new VirError('Scheduler recovery snapshot is malformed', { code: 'INVALID_RECOVERY_SNAPSHOT', category: 'validation', retryable: false });
+    }
     const savedById = new Map<string, SchedulerNodeState>();
     for (const item of options.resumeFrom.nodes) {
-      if (!item.id || savedById.has(item.id) || !nodes.has(item.id) || !Number.isInteger(item.attempts) || item.attempts < 0) {
+      if (!item || typeof item.id !== 'string' || !item.id.trim() || savedById.has(item.id) || !nodes.has(item.id) || !['pending', 'ready', 'running', 'completed', 'failed', 'blocked', 'cancelled'].includes(item.state) || !Number.isSafeInteger(item.attempts) || item.attempts < 0 || (item.error !== undefined && typeof item.error !== 'string')) {
         throw new VirError('Scheduler recovery snapshot does not match the execution graph', { code: 'INVALID_RECOVERY_SNAPSHOT', category: 'validation', retryable: false });
       }
       savedById.set(item.id, item);
@@ -214,7 +218,6 @@ export function createScheduler(options: CreateSchedulerOptions): {
     const attempt = n.attempts;
     const controller = new AbortController();
     n.controller = controller;
-    setState(nodeId, 'running');
     runningCount++;
 
     const idempotencyKey = n.idempotencyKey;
@@ -222,6 +225,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
 
     let retry = false;
     try {
+      setState(nodeId, 'running');
       await runner(nodeId, ctx);
       // A runner may finish after cancellation if its underlying operation
       // cannot be interrupted. Never report that late result as completed.
@@ -262,78 +266,61 @@ export function createScheduler(options: CreateSchedulerOptions): {
   }
 
   async function run(): Promise<SchedulerSnapshot> {
+    if (runInvoked) throw new VirError('Scheduler run may only be started once', { code: 'SCHEDULER_ALREADY_STARTED', category: 'conflict', retryable: false });
+    runInvoked = true;
     overallState = 'running';
-    publishSnapshot();
-    auditEvent('scheduler.started');
-    // initial ready
-    refreshReady();
-
-    while (true) {
-      if (cancelled) {
-        // cancel running
-        for (const n of nodes.values()) {
-          if (n.state === 'running' && n.controller) {
-            n.controller.abort();
-          }
-        }
-        // mark remaining non-terminal as cancelled
-        for (const n of nodes.values()) {
-          if (n.state === 'pending' || n.state === 'ready' || n.state === 'running') {
-            if (n.state !== 'running') {
-              setState(n.id, 'cancelled');
-            }
-          }
-        }
-        // wait for running to finish
-        if (active.size > 0) {
-          await Promise.all([...active.values()]);
-        }
-        // mark any still running as cancelled
-        for (const n of nodes.values()) {
-          if (n.state === 'running') setState(n.id, 'cancelled');
-        }
-        break;
-      }
-
-      if (paused) {
-        overallState = 'paused';
-        await new Promise<void>((res) => { resumeResolver = res; });
-        overallState = 'running';
-        continue;
-      }
-
+    try {
+      publishSnapshot();
+      auditEvent('scheduler.started');
       refreshReady();
 
-      // start nodes
-      while (runningCount < concurrency && readyQueue.length > 0 && !paused && !cancelled) {
-        const nodeId = readyQueue.shift()!;
-        const n = nodes.get(nodeId)!;
-        if (n.state !== 'ready') continue;
-        const p = runNode(nodeId).then(() => {
-          // after completion, loop continues
-        });
-        active.set(nodeId, p);
+      while (true) {
+        if (cancelled) {
+          for (const n of nodes.values()) if (n.state === 'running' && n.controller) n.controller.abort();
+          for (const n of nodes.values()) if (n.state === 'pending' || n.state === 'ready') setState(n.id, 'cancelled');
+          if (active.size > 0) await Promise.allSettled([...active.values()]);
+          for (const n of nodes.values()) if (n.state === 'running') setState(n.id, 'cancelled');
+          break;
+        }
+
+        if (paused) {
+          overallState = 'paused';
+          await new Promise<void>((res) => { resumeResolver = res; });
+          overallState = 'running';
+          continue;
+        }
+
+        refreshReady();
+        while (runningCount < concurrency && readyQueue.length > 0 && !paused && !cancelled) {
+          const nodeId = readyQueue.shift()!;
+          const n = nodes.get(nodeId)!;
+          if (n.state !== 'ready') continue;
+          const p = runNode(nodeId);
+          active.set(nodeId, p);
+        }
+
+        if (!hasUnfinished()) break;
+        if (active.size > 0) await Promise.race([...active.values()]);
+        else break;
       }
 
-      if (!hasUnfinished()) break;
-
-      if (active.size > 0) {
-        await Promise.race([...active.values()]);
-      } else {
-        // no runnable but unfinished -> deadlock/blocked; mark blocked dependents already, break
-        break;
+      overallState = cancelled ? 'cancelled' : 'completed';
+      auditEvent('scheduler.finished', undefined, { state: overallState });
+      publishSnapshot();
+      return snapshot();
+    } catch (error) {
+      cancelled = true;
+      for (const node of nodes.values()) node.controller?.abort(error);
+      await Promise.allSettled([...active.values()]);
+      overallState = 'failed';
+      throw error;
+    } finally {
+      options.signal?.removeEventListener('abort', onParentAbort);
+      if (resumeResolver) {
+        resumeResolver();
+        resumeResolver = null;
       }
     }
-
-    if (cancelled) {
-      overallState = 'cancelled';
-    } else {
-      overallState = 'completed';
-    }
-    auditEvent('scheduler.finished', undefined, { state: overallState });
-    publishSnapshot();
-    options.signal?.removeEventListener('abort', onParentAbort);
-    return snapshot();
   }
 
   function pause(): void {
