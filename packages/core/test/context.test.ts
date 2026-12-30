@@ -309,7 +309,7 @@ describe('context manager', () => {
       { role: 'assistant', content: 'The deployment is not completed yet; rollout is not yet finished; tests have not passed.' },
       { role: 'assistant', content: 'The service is not blocked and can proceed.' },
       { role: 'assistant', content: 'The documentation is still pending.' },
-      { role: 'tool', content: 'Deployment failed: dependency missing.' },
+      { role: 'tool', content: 'Deployment inspection completed successfully.' },
     ] as any);
     assert.equal(state.completedWork.length, 0);
     assert.equal(state.blockers.length, 0);
