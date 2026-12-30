@@ -16,6 +16,27 @@ describe('repo map', () => {
     assert.ok(m.files.length >= 1);
   });
 
+  it('rejects invalid budgets and bounds repository file selection', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-limits-'));
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'export const a = 1;');
+    assert.throws(() => buildRepoMap({ root: dir, tokens: Number.POSITIVE_INFINITY }), /tokens must be an integer/i);
+    assert.throws(() => buildRepoMap({ root: dir, maxFiles: 501 }), /maxFiles must be an integer/i);
+  });
+
+  it('does not follow symlinked .virca cache directories', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-cache-link-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-cache-outside-'));
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'export const a = 1;');
+    try {
+      fs.symlinkSync(outside, path.join(dir, '.virca'), 'dir');
+      const map = buildRepoMap({ root: dir });
+      assert.ok(map.files.some((file) => file.path === 'a.ts'));
+      assert.equal(fs.readdirSync(outside).length, 0);
+    } catch (error: any) {
+      if (error?.code !== 'EPERM' && error?.code !== 'EACCES') throw error;
+    }
+  });
+
   it('skips node_modules and binary', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap2-'));
     fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
