@@ -240,7 +240,7 @@ export function importSnapshot(options: ImportSnapshotOptions): void {
       if (totalBytes > MAX_SNAPSHOT_BYTES) fail('Snapshot exceeds the maximum supported size');
       chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
     }
-    raw = Buffer.concat(chunks, totalBytes).toString('utf8');
+    raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, totalBytes));
   } catch (error) {
     if (error instanceof VirError) throw error;
     throw new VirError('Snapshot file could not be read as a regular file', {
