@@ -38,6 +38,26 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('sets restrictive browser security and cache headers on UI and API responses', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-web-security-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const ui = await fetch(`http://127.0.0.1:${web.port}/?token=${web.token}`);
+      const api = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`);
+      for (const response of [ui, api]) {
+        assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+        assert.equal(response.headers.get('x-frame-options'), 'DENY');
+        assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+        assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.match(response.headers.get('content-security-policy') ?? '', /object-src 'none'/);
+        assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+      }
+    } finally {
+      web.close();
+    }
+  });
+
   it('returns a clear client error for malformed JSON request bodies', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-malformed-json-'));
     const web = await createWebServer({ port: 0, dir });
