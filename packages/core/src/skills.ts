@@ -51,7 +51,20 @@ export function discoverSkills(root: string): Skill[] {
   const seen = new Set<string>();
   for (const src of readSkillDirs(root)) {
     let entries: string[] = [];
-    try { entries = fs.readdirSync(src.dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { entries = []; }
+    try {
+      const directoryStat = fs.lstatSync(src.dir);
+      if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) continue;
+      if (src.loc === 'project') {
+        const realRoot = fs.realpathSync(root);
+        const realSkills = fs.realpathSync(src.dir);
+        const relative = path.relative(realRoot, realSkills);
+        if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+      }
+      entries = fs.readdirSync(src.dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+        .map((entry) => entry.name)
+        .sort((left, right) => left.localeCompare(right));
+    } catch { entries = []; }
     for (const folder of entries) {
       if (!validFolderName(folder)) {
         console.warn(`[virCA] skill folder "${folder}" has an invalid name; skipping`);
