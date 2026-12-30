@@ -424,6 +424,14 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /Prompt exceeds the 1,000,000 character limit/);
       assert.match(webSource, /Mode must be either plan or build/);
       assert.match(webSource, /Thinking option must be at most 128 characters/);
+      assert.match(webSource, /function validateProviderSetupInput/);
+      assert.match(webSource, /Choose a supported provider preset/);
+      assert.match(webSource, /Provider URL must be a valid HTTP\(S\) URL/);
+      assert.match(webSource, /without embedded credentials/);
+      assert.match(webSource, /Model name must be text of at most 256 characters/);
+      assert.match(webSource, /API key must be text of at most 8192 characters/);
+      assert.match(webSource, /Approval mode must be manual or auto/);
+      assert.match(webSource, /const inputError = validateProviderSetupInput\(body\)/);
       assert.match(webSource, /reqImages\.length > 4/);
       assert.match(webSource, /valid base64 data/);
       assert.match(webSource, /imageBytes > 8 \* 1_048_576/);
