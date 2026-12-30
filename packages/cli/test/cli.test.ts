@@ -357,3 +357,14 @@ describe('CLI config file safety and initialization', () => {
     assert.equal(fs.readFileSync(config, 'utf8'), before);
   });
 });
+
+
+describe('CLI dangling config path handling', () => {
+  it('does not mistake a dangling config symlink for an absent config', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-config-dangling-'));
+    fs.symlinkSync(path.join(dir, 'missing-target.json'), path.join(dir, 'virCA.config.json'));
+    assert.throws(() => readConfig(dir), /regular, non-symlink/);
+    const result = writeConfigIfAbsent(dir);
+    assert.equal(result.written, false);
+  });
+});
