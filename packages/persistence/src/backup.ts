@@ -103,14 +103,37 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
 export function importSnapshot(options: ImportSnapshotOptions): void {
   const { store, path: filePath } = options;
   let raw: string;
+  let fd: number | undefined;
   try {
-    raw = fsSync.readFileSync(filePath, 'utf8');
-  } catch {
-    throw new VirError('Snapshot file could not be read', {
+    // Backups are user data: reject symlinks and verify the opened inode still
+    // matches the regular file inspected before opening it.
+    const before = fsSync.lstatSync(filePath);
+    if (!before.isFile() || before.isSymbolicLink()) {
+      throw new VirError('Snapshot path must reference a regular file, not a symlink', {
+        code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false,
+      });
+    }
+    const noFollow = fsSync.constants.O_NOFOLLOW ?? 0;
+    fd = fsSync.openSync(filePath, fsSync.constants.O_RDONLY | noFollow);
+    const opened = fsSync.fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new VirError('Snapshot file changed while opening', {
+        code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false,
+      });
+    }
+    raw = fsSync.readFileSync(fd, 'utf8');
+  } catch (error) {
+    if (error instanceof VirError) throw error;
+    throw new VirError('Snapshot file could not be read as a regular file', {
       code: 'INVALID_SNAPSHOT',
       category: 'validation',
       retryable: false,
+      cause: error,
     });
+  } finally {
+    if (fd !== undefined) {
+      try { fsSync.closeSync(fd); } catch { /* best-effort descriptor cleanup */ }
+    }
   }
   let parsed: unknown;
   try {
