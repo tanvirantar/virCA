@@ -97,6 +97,23 @@ async function createProviderInstance(p: any) {
   return createOpenAIChatProvider({ id: p.id, name: p.name ?? p.id, baseUrl: p.baseUrl, apiKey: p.apiKey, modelDefaults: { model: p.model ?? '' } });
 }
 
+export function shouldFailoverComboError(error: unknown, hasStreamed: boolean, signal?: AbortSignal): boolean {
+  if (signal?.aborted || hasStreamed) return false;
+  const value = error as any;
+  const name = String(value?.name ?? '');
+  const code = String(value?.code ?? '').toUpperCase();
+  const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status ?? value?.details?.status);
+  if (name === 'AbortError' || code === 'ABORT_ERR' || code.includes('CANCEL') || code.includes('AUTH') ||
+      code.includes('PERMISSION') || code.includes('INVALID_REQUEST')) return false;
+  if (status === 401 || status === 403) return false;
+  if (status >= 400 && status < 500 && ![408, 409, 425, 429].includes(status)) return false;
+  return true;
+}
+
+function notifyComboObserver(callback: (() => void) | undefined): void {
+  try { callback?.(); } catch { /* UI telemetry must not alter provider execution */ }
+}
+
 async function createComboProvider(combo: any, auth: any, runtime: any) {
   const steps = (combo.steps ?? []).map((s: any) => {
     const p = (auth.providers ?? []).find((x: any) => x.id === s.providerId);
@@ -121,26 +138,26 @@ async function createComboProvider(combo: any, auth: any, runtime: any) {
     for (let i = 0; i < list.length; i++) {
       const x: any = list[i];
       const target = `${x.provider.name} / ${x.step.model}`;
+      if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('Provider combo cancelled'), { name: 'AbortError', code: 'ABORT_ERR' });
+      let emittedChunk = false;
       try {
-        runtime.comboAttemptCallback?.({ comboId: combo.id, target, index: i, total: list.length, failed: false });
+        notifyComboObserver(runtime.comboAttemptCallback ? () => runtime.comboAttemptCallback({ comboId: combo.id, target, index: i, total: list.length, failed: false }) : undefined);
         if (kind === 'stream') {
-          let streamed = false;
-          const wrappedChunk = (chunk: string) => { streamed = true; onChunk?.(chunk); };
-          try {
-            const r = await x.instance.stream({ ...req, modelId: x.step.model }, wrappedChunk, signal);
-            runtime.comboSuccessCallback?.({ comboId: combo.id, target });
-            return r;
-          } catch (e) {
-            if (streamed) throw e;
-            throw e;
-          }
+          const wrappedChunk = (chunk: string) => { emittedChunk = true; onChunk?.(chunk); };
+          const result = await x.instance.stream({ ...req, modelId: x.step.model }, wrappedChunk, signal);
+          notifyComboObserver(runtime.comboSuccessCallback ? () => runtime.comboSuccessCallback({ comboId: combo.id, target }) : undefined);
+          return result;
         }
-        const r = await x.instance.invoke({ ...req, modelId: x.step.model }, signal);
-        runtime.comboSuccessCallback?.({ comboId: combo.id, target });
-        return r;
-      } catch (e) {
-        lastErr = e;
-        runtime.comboAttemptCallback?.({ comboId: combo.id, target, index: i, total: list.length, failed: true, error: (e as any)?.message ?? String(e) });
+        const result = await x.instance.invoke({ ...req, modelId: x.step.model }, signal);
+        notifyComboObserver(runtime.comboSuccessCallback ? () => runtime.comboSuccessCallback({ comboId: combo.id, target }) : undefined);
+        return result;
+      } catch (error) {
+        if (!shouldFailoverComboError(error, emittedChunk, signal)) throw error;
+        lastErr = error;
+        notifyComboObserver(runtime.comboAttemptCallback ? () => runtime.comboAttemptCallback({
+          comboId: combo.id, target, index: i, total: list.length, failed: true,
+          error: (error as any)?.message ?? String(error),
+        }) : undefined);
       }
     }
     throw lastErr ?? new Error('combo failed');
