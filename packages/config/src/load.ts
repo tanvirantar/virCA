@@ -188,9 +188,23 @@ function validateConfig(candidate: unknown): AppConfig {
       apiKeyEnv = validateString(providerRaw['apiKeyEnv'], 'Config.providers.provider.apiKeyEnv');
     }
     if ((baseUrl?.length ?? 0) > 2048 || (model?.length ?? 0) > 256 || (apiKeyEnv?.length ?? 0) > 128) fail('Config provider fields exceed supported length limits');
+    if (model !== undefined && !model.trim()) fail('Config.providers.provider.model must not be empty');
     if (kind === 'openai-compatible') {
       if (!baseUrl) fail('Config.providers.provider.baseUrl is required for openai-compatible');
       if (!apiKeyEnv) fail('Config.providers.provider.apiKeyEnv is required for openai-compatible');
+      if (apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) {
+        fail('Config.providers.provider.apiKeyEnv must be a valid environment variable name');
+      }
+      try {
+        const endpoint = new URL(baseUrl!);
+        if ((endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') ||
+            endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+          fail('Config.providers.provider.baseUrl must be an HTTP(S) URL without credentials, query, or fragment');
+        }
+      } catch (error) {
+        if (error instanceof VirError) throw error;
+        fail('Config.providers.provider.baseUrl must be a valid HTTP(S) URL');
+      }
     }
     const providerObj: Record<string, unknown> = { kind };
     if (baseUrl !== undefined) providerObj['baseUrl'] = baseUrl;
