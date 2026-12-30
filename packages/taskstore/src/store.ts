@@ -194,9 +194,10 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           code: 'TASK_PARENT_NOT_FOUND', category: 'not_found' as never, retryable: false,
         });
       }
-      if (currentId === parentTaskId && ['completed', 'failed', 'cancelled'].includes(parent.state)) {
-        throw new VirError('Cannot attach a child to a terminal parent task', {
+      if (['completed', 'failed', 'cancelled'].includes(parent.state)) {
+        throw new VirError('Cannot attach a child beneath a terminal ancestor task', {
           code: 'TASK_PARENT_TERMINAL', category: 'validation', retryable: false,
+          details: { ancestorTaskId: currentId, directParentTaskId: parentTaskId },
         });
       }
       currentId = parent.parentTaskId;
