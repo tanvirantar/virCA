@@ -171,7 +171,7 @@ export function loadSkill(root: string, name: string): SkillDetail | null {
 
 export function readSkillFile(root: string, name: string, filePath: string): string | null {
   if (typeof name !== 'string' || !name || name.length > 128 ||
-      typeof filePath !== 'string' || !filePath || filePath.length > 4_096 || filePath.includes('\\0')) return null;
+      typeof filePath !== 'string' || !filePath || filePath.length > 4_096 || filePath.includes('\0')) return null;
   // Reject traversal and absolute paths before resolving; this keeps the public
   // API predictable across POSIX and Windows-style caller input.
   const segments = filePath.split(/[\\/]+/);
