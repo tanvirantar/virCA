@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildSkillsContext, discoverSkills, readSkillFile } from '../src/skills.js';
+import { buildSkillsContext, discoverSkills, readSkill, readSkillFile } from '../src/skills.js';
 
 describe('skill file boundaries', () => {
   it('ignores a symlinked SKILL.md instead of reading outside the skill directory', () => {
@@ -124,6 +124,47 @@ describe('skill bounded reader integrity', () => {
     try {
       assert.equal(readSkillFile(root, 'integrity-skill', 'invalid.txt'), null);
       assert.equal(readSkillFile(root, 'integrity-skill', 'oversized.txt'), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe('skill file lookup ergonomics and path validation', () => {
+  it('returns null for malformed, absolute, and traversal paths without throwing', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-path-validation-'));
+    const dir = path.join(root, '.virca', 'skills', 'path-skill');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: path-skill\\ndescription: path validation\\n---\\nbody');
+    fs.writeFileSync(path.join(dir, 'guide.md'), 'safe guide');
+    try {
+      assert.equal(readSkillFile(root, 'path-skill', '../outside.txt'), null);
+      assert.equal(readSkillFile(root, 'path-skill', '..\\\\outside.txt'), null);
+      assert.equal(readSkillFile(root, 'path-skill', '/etc/passwd'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'C:\\\\Windows\\\\win.ini'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'nested/../../outside.txt'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'bad\\0path'), null);
+      assert.equal(readSkillFile(root, 'path-skill', ''), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'guide.md'), 'safe guide');
+      assert.equal(readSkillFile(root, 'missing-skill', 'guide.md'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 42 as any), null);
+      assert.equal(readSkillFile(root, 'path-skill', null as any), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('lists only regular skill files in deterministic order', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-listing-'));
+    const dir = path.join(root, '.virca', 'skills', 'listing-skill');
+    fs.mkdirSync(path.join(dir, 'nested-directory'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: listing-skill\\ndescription: listing\\n---\\nbody');
+    fs.writeFileSync(path.join(dir, 'z-guide.md'), 'z');
+    fs.writeFileSync(path.join(dir, 'a-guide.md'), 'a');
+    try {
+      const detail = readSkill(root, 'listing-skill');
+      assert.deepEqual(detail?.files, ['a-guide.md', 'z-guide.md']);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
