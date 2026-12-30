@@ -124,9 +124,25 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   }
 
   function persist(rec: TaskRecord): void {
-    const expectedRevision = Number.isSafeInteger(rec.revision) && (rec.revision as number) > 0
-      ? rec.revision as number
-      : 0;
+    const storedRevision = rec.revision;
+    if (storedRevision !== undefined &&
+        (!Number.isSafeInteger(storedRevision) || (storedRevision as number) < 1)) {
+      throw new VirError('Stored task revision metadata is invalid; refusing an unsafe update', {
+        code: 'TASK_REVISION_METADATA_INVALID',
+        category: 'storage',
+        retryable: false,
+        details: { taskId: rec.id },
+      });
+    }
+    const expectedRevision = storedRevision === undefined ? 0 : storedRevision as number;
+    if (expectedRevision >= Number.MAX_SAFE_INTEGER) {
+      throw new VirError('Task revision counter is exhausted; refusing an unsafe update', {
+        code: 'TASK_REVISION_EXHAUSTED',
+        category: 'storage',
+        retryable: false,
+        details: { taskId: rec.id },
+      });
+    }
     const next = { ...rec, revision: expectedRevision + 1 };
     if (!store.compareAndSwap(collection, rec.id, expectedRevision, next)) {
       throw new VirError('Task changed concurrently; reload the latest task state before retrying this update', {
