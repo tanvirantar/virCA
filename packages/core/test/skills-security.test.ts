@@ -77,3 +77,37 @@ describe('skill resource bounds', () => {
     assert.equal(discoverSkills(root).some((skill) => skill.name === 'aaa-oversized-description'), false);
   });
 });
+
+
+describe('skill metadata and prompt context limits', () => {
+  it('parses a valid skill whose frontmatter has an empty body', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-empty-'));
+    const dir = path.join(root, '.virca', 'skills', 'empty-body');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: empty-body\\ndescription: valid empty body\\n---\\n');
+    try {
+      const found = discoverSkills(root);
+      assert.equal(found.length, 1);
+      assert.equal(found[0]?.name, 'empty-body');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps skill context within its documented character budget', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-context-'));
+    const skillsRoot = path.join(root, '.virca', 'skills');
+    fs.mkdirSync(skillsRoot, { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      const name = 'large-skill-' + String(i).padStart(3, '0');
+      const dir = path.join(skillsRoot, name);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: ' + name + '\\ndescription: ' + 'd'.repeat(512) + '\\n---\\nbody');
+    }
+    try {
+      assert.ok(buildSkillsContext(root).length <= 12_000);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
