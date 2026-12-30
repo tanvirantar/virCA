@@ -3539,6 +3539,11 @@ async function send(){
   if(imageUploadInProgress){ setImageStatus('Please wait for the image upload to finish before sending this message.', true); return; }
   const p=document.getElementById('prompt').value.trim();
   if(!p) return;
+  const maxQueuedMessages = 20;
+  if(__msgQueue.length >= maxQueuedMessages){
+    addMsg('system','The message queue is full (20 waiting). Please wait for a queued message to start before sending another.');
+    return;
+  }
   document.getElementById('prompt').value='';
   const eh=document.getElementById('emptyHint'); if(eh) eh.remove();
   addMsg('user',p,Date.now());
