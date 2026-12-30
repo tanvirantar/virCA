@@ -58,13 +58,16 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort();
     signal?.addEventListener('abort', abortFromCaller, { once: true });
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(() => reject(new Error('timeout')), timeoutMs);
-    });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    let rejectOnAbort!: (reason: unknown) => void;
+    const aborted = new Promise<never>((_, reject) => { rejectOnAbort = reject; });
+    const abortFromController = () => {
+      rejectOnAbort(normalizeProviderError(new Error(timedOut ? 'request timeout' : 'request aborted')));
+    };
+    controller.signal.addEventListener('abort', abortFromController, { once: true });
     try {
-      const res = await Promise.race([provider.invoke(request, controller.signal), timeoutPromise]);
+      const res = await Promise.race([provider.invoke(request, controller.signal), aborted]);
       try { (rt as any).usageCallback?.(res?.usage); } catch {}
       return res;
     } catch (err) {
@@ -73,7 +76,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
       throw err instanceof VirError ? err : normalizeProviderError(err);
     } finally {
       clearTimeout(timer);
-      if (timeoutHandle) clearTimeout(timeoutHandle);
+      controller.signal.removeEventListener('abort', abortFromController);
       signal?.removeEventListener('abort', abortFromCaller);
     }
   }
