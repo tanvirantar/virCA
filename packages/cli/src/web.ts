@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
-import { loadNormalizedAuthFile, readBoundedJsonFile, writeAtomicJsonFile, writeNormalizedAuthFile } from './session.js';
+import { appendBoundedJsonLine, loadNormalizedAuthFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicJsonFile, writeNormalizedAuthFile } from './session.js';
 
 const VERSION = '0.3.6';
 
@@ -256,19 +256,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
 
   function requestLogPath() { return path.join(dir, '.virCA', 'request-log.jsonl'); }
   function appendRequestLog(entry: any) {
-    try {
-      fs.mkdirSync(path.dirname(requestLogPath()), { recursive: true });
-      fs.appendFileSync(requestLogPath(), JSON.stringify(entry) + '\n', 'utf8');
-      // cap file size at ~5MB
-      try {
-        const st = fs.statSync(requestLogPath());
-        if (st.size > 5 * 1024 * 1024) {
-          const lines = fs.readFileSync(requestLogPath(), 'utf8').split('\n').filter(Boolean);
-          const keep = lines.slice(Math.floor(lines.length / 2));
-          fs.writeFileSync(requestLogPath(), keep.join('\n') + '\n', 'utf8');
-        }
-      } catch {}
-    } catch {}
+    // Stop accepting new records at the fixed cap rather than following a
+    // project-controlled symlink or growing without bound.
+    appendBoundedJsonLine(requestLogPath(), entry, 5 * 1_048_576);
   }
   try { fs.mkdirSync(sessionsDir, { recursive: true }); } catch {}
 
@@ -479,12 +469,13 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     const entry = { id: ++logSeq, ts: new Date().toISOString(), level, message: redactText(message).slice(0, 500) };
     logRing.push(entry);
     if (logRing.length > MAX_LOG) logRing.splice(0, logRing.length - MAX_LOG);
-    try { fs.appendFileSync(logFile, JSON.stringify(entry) + '\n'); } catch { /* ignore */ }
+    appendBoundedJsonLine(logFile, entry, 2 * 1_048_576);
     return entry;
   }
   // load tail at startup
   try {
-    const raw = fs.readFileSync(logFile, 'utf8');
+    const raw = readBoundedTextFile(logFile, 2 * 1_048_576);
+    if (raw === null || raw === undefined) throw new Error('Log file is unavailable or unsafe');
     const lines = raw.trim().split(/\n/).filter(Boolean).slice(-MAX_LOG);
     for (const l of lines) {
       try {
@@ -620,7 +611,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // analytics from request log
       if (pathname === '/api/analytics' && req.method === 'GET') {
         try {
-          const lines = fs.readFileSync(requestLogPath(), 'utf8').trim().split(/\n/).filter(Boolean).map((l:any) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+          const raw = readBoundedTextFile(requestLogPath(), 5 * 1_048_576);
+          const lines = (raw ?? '').trim().split(/\n/).filter(Boolean).map((l:any) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
           const byDay: Record<string, any> = {};
           for (const e of lines) {
             const day = new Date(e.ts || Date.now()).toISOString().slice(0,10);
@@ -2276,7 +2268,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/logs/requests' && req.method === 'GET') {
         let entries: any[] = [];
-        try { entries = fs.readFileSync(requestLogPath(), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
         const q = String(url.searchParams.get('q') ?? '').toLowerCase();
         const status = String(url.searchParams.get('status') ?? 'all');
         const model = String(url.searchParams.get('model') ?? '');
@@ -2294,7 +2286,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/costs' && req.method === 'GET') {
         let entries: any[] = [];
-        try { entries = fs.readFileSync(requestLogPath(), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
         const range = String(url.searchParams.get('range') ?? '7d');
         const now = Date.now();
         const ms = range === '1d' ? 86400000 : range === '30d' ? 30*86400000 : 7*86400000;
