@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 
 const MAX_DISCOVERED_SKILLS = 200;
+const MAX_SKILL_SCAN_ENTRIES = 1_000;
+const MAX_SKILL_LISTED_FILES = 200;
 const MAX_SKILLS_CONTEXT_CHARS = 12_000;
 const MAX_SKILL_FILE_BYTES = 128_000;
 
@@ -26,7 +28,7 @@ export interface SkillDetail {
 
 function parseFrontmatter(text: string): { meta: Record<string, string>; body: string } {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!m || !m[1] || !m[2]) return { meta: {}, body: text };
+  if (!m || m[1] === undefined || m[2] === undefined) return { meta: {}, body: text };
   const meta: Record<string, string> = {};
   for (const line of m[1].split(/\r?\n/)) {
     const idx = line.indexOf(':');
@@ -37,6 +39,20 @@ function parseFrontmatter(text: string): { meta: Record<string, string>; body: s
     }
   }
   return { meta, body: m[2] };
+}
+
+function readBoundedSkillFile(filePath: string, maxBytes: number): string | null {
+  try {
+    const before = fs.lstatSync(filePath);
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null;
+    const descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fs.fstatSync(descriptor);
+      if (!opened.isFile() || opened.size !== before.size || opened.size > maxBytes ||
+          (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return null;
+      return fs.readFileSync(descriptor, 'utf8');
+    } finally { fs.closeSync(descriptor); }
+  } catch { return null; }
 }
 
 function validFolderName(name: string): boolean {
@@ -67,7 +83,8 @@ export function discoverSkills(root: string): Skill[] {
       entries = fs.readdirSync(src.dir, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
         .map((entry) => entry.name)
-        .sort((left, right) => left.localeCompare(right));
+        .sort((left, right) => left.localeCompare(right))
+        .slice(0, MAX_SKILL_SCAN_ENTRIES);
     } catch { entries = []; }
     for (const folder of entries) {
       if (result.length >= MAX_DISCOVERED_SKILLS) break;
@@ -76,16 +93,9 @@ export function discoverSkills(root: string): Skill[] {
         continue;
       }
       const skillPath = path.join(src.dir, folder, 'SKILL.md');
-      let raw = '';
-      try {
-        const stat = fs.lstatSync(skillPath);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64_000) {
-          console.warn(`[virCA] skill "${folder}" has an unsafe or oversized SKILL.md; skipping`);
-          continue;
-        }
-        raw = fs.readFileSync(skillPath, 'utf8');
-      } catch {
-        console.warn(`[virCA] skill "${folder}" is missing or unreadable SKILL.md; skipping`);
+      const raw = readBoundedSkillFile(skillPath, 64_000);
+      if (raw === null) {
+        console.warn(`[virCA] skill "${folder}" is missing, unsafe, or oversized; skipping`);
         continue;
       }
       const { meta } = parseFrontmatter(raw);
@@ -122,16 +132,12 @@ export function getSkills(root: string): Skill[] {
 export function readSkill(root: string, name: string): SkillDetail | null {
   const skill = discoverSkills(root).find((s) => s.name === name);
   if (!skill) return null;
-  let raw = '';
-  try {
-    const stat = fs.lstatSync(skill.path);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64_000) return null;
-    raw = fs.readFileSync(skill.path, 'utf8');
-  } catch { return null; }
+  const raw = readBoundedSkillFile(skill.path, 64_000);
+  if (raw === null) return null;
   const { meta, body } = parseFrontmatter(raw);
   const files: string[] = [];
   try {
-    files.push(...fs.readdirSync(skill.dir).filter((f) => f !== 'SKILL.md'));
+    files.push(...fs.readdirSync(skill.dir).filter((f) => f !== 'SKILL.md').slice(0, MAX_SKILL_LISTED_FILES));
   } catch {}
   return {
     name: meta.name || skill.name,
@@ -158,12 +164,7 @@ export function readSkillFile(root: string, name: string, filePath: string): str
     const realRoot = fs.realpathSync(skillRoot);
     const realFile = fs.realpathSync(full);
     if (!realFile.startsWith(realRoot + path.sep)) return null;
-    const descriptor = fs.openSync(realFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    try {
-      const stat = fs.fstatSync(descriptor);
-      if (!stat.isFile() || stat.size > MAX_SKILL_FILE_BYTES) return null;
-      return fs.readFileSync(descriptor, 'utf8');
-    } finally { fs.closeSync(descriptor); }
+    return readBoundedSkillFile(realFile, MAX_SKILL_FILE_BYTES);
   } catch { return null; }
 }
 
@@ -172,11 +173,20 @@ export function getSkillFile(root: string, name: string, filePath: string): stri
 }
 
 export function buildSkillsContext(root: string, disabled?: string[]): string {
-  const disabledSet = new Set(disabled ?? []);
-  const skills = discoverSkills(root).filter((s) => !disabledSet.has(s.name));
+  const disabledSet = new Set((Array.isArray(disabled) ? disabled : []).filter((name): name is string => typeof name === 'string').slice(0, MAX_DISCOVERED_SKILLS));
+  const skills = discoverSkills(root).filter((skill) => !disabledSet.has(skill.name));
   if (skills.length === 0) return '';
-  const lines = skills.map((s) => `- ${s.name}: ${s.description}`);
-  return 'Available skills (load full instructions with read_skill when needed):\n' + lines.join('\n');
+  const header = 'Available skills (load full instructions with read_skill when needed):\\n';
+  const lines: string[] = [];
+  let remaining = MAX_SKILLS_CONTEXT_CHARS - header.length;
+  for (const skill of skills) {
+    const line = `- ${skill.name}: ${skill.description}`;
+    const separator = lines.length ? 1 : 0;
+    if (line.length + separator > remaining) break;
+    lines.push(line);
+    remaining -= line.length + separator;
+  }
+  return lines.length ? header + lines.join('\\n') : '';
 }
 
 // aliases
