@@ -468,6 +468,31 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.equal(sessions.get('session-integrity')!.messages.length, 1);
   });
 
+  it('bounds session history and validates message identifiers and metadata', () => {
+    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 100 });
+    sessions.create({ id: 'bounded-session' });
+    assert.throws(
+      () => sessions.append('bounded-session', { role: 'user', content: 'x'.repeat(1_048_577) }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_MESSAGE',
+    );
+    assert.throws(
+      () => sessions.append('bounded-session', { role: 'user', content: 'ok', id: 42 as any }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_MESSAGE',
+    );
+    assert.throws(() => sessions.list({ limit: 1_001 }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_LIMIT');
+    assert.equal(sessions.get('bounded-session')!.messages.length, 0);
+  });
+
+  it('rejects oversized and non-JSON session metadata on import', () => {
+    const sessions = createSessionStore({ store: createMemoryStore() });
+    const base = { id: 'import-session', status: 'active', messages: [], createdAt: 1, updatedAt: 1, revision: 1 };
+    assert.throws(() => sessions.import({ ...base, metadata: { payload: 'x'.repeat(65_537) } } as any),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION');
+    const circular: any = {}; circular.self = circular;
+    assert.throws(() => sessions.import({ ...base, metadata: circular } as any),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION');
+  });
+
   it('rejects malformed persisted session records', () => {
     const store = createMemoryStore();
     store.put('agent_sessions', 'broken', {
