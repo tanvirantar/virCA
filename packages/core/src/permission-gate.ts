@@ -26,6 +26,7 @@ let notifier: Notifier | null = null;
 let logger: Logger | null = null;
 
 export function setPermissionLogger(l: Logger | null): void { logger = l; }
+function safeLog(message: string): void { try { logger?.(message); } catch { /* diagnostics must not change permission outcomes */ } }
 const pending = new Map<string, {
   req: PermissionRequest;
   resolve: (a: PermissionAnswer) => void;
@@ -48,16 +49,21 @@ export function listPendingPermissions(): PermissionRequest[] {
 
 export function resolvePendingPermission(id: string, answer: PermissionAnswer): boolean {
   const p = pending.get(id);
-  if (!p) return false;
+  if (!p || (answer !== 'allow' && answer !== 'deny' && answer !== 'always')) return false;
   clearTimeout(p.timer);
   if (p.signal && p.abortHandler) p.signal.removeEventListener('abort', p.abortHandler);
   pending.delete(id);
-  if (logger) logger('permission answer: ' + id + ' -> ' + answer);
+  safeLog('permission answer: ' + id + ' -> ' + answer);
   p.resolve(answer);
   return true;
 }
 
-function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
+function timeoutMs(): number {
+  const configured = process.env.VIRCA_PERMISSION_TIMEOUT_MS;
+  if (configured === undefined || configured.trim() === '') return 60_000;
+  const parsed = Number(configured);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 600_000 ? parsed : 60_000;
+}
 
 export async function requestPermission(ctx: { tool: string; path?: string; command?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
   if (ctx.signal?.aborted) return 'deny';
@@ -85,7 +91,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
       if (entry) {
         if (entry.signal && entry.abortHandler) entry.signal.removeEventListener('abort', entry.abortHandler);
         pending.delete(req.id);
-        if (logger) logger('permission auto-denied (timeout): ' + req.id);
+        safeLog('permission auto-denied (timeout): ' + req.id);
         resolve('deny');
       }
     }, timeoutMs());
@@ -103,7 +109,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
         if (!current) return;
         clearTimeout(current.timer);
         pending.delete(req.id);
-        if (logger) logger('permission cancelled: ' + req.id);
+        safeLog('permission cancelled: ' + req.id);
         current.resolve('deny');
       };
       ctx.signal.addEventListener('abort', entry.abortHandler, { once: true });
@@ -113,7 +119,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
       entry.abortHandler?.();
       return;
     }
-    if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
+    safeLog('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
     try { notifier!(req); } catch {}
   });
 }
