@@ -1139,6 +1139,10 @@ export interface RunDurableOrchestrationOptions {
   readonly workerId?: string;
   /** Lease duration; active work renews it until handoff. Defaults to 60 seconds. */
   readonly leaseTtlMs?: number;
+  /** Number of independent durable subtasks to execute concurrently; defaults to 4. */
+  readonly concurrency?: number;
+  /** Internal coordinator flag; callers should not set this. */
+  readonly deferParentFinalization?: boolean;
   readonly signal?: AbortSignal;
   readonly maxSubtasks?: number;
   readonly verifier?: DurableHandoffVerifier;
@@ -1161,8 +1165,8 @@ export interface RunDurableOrchestrationResult {
 }
 
 /**
- * Execute ready subtasks sequentially through an injected worker. Every claim,
- * result, and failure is persisted before another task is dispatched.
+ * Execute dependency-ready subtasks through a bounded worker pool. Every claim,
+ * result, and failure is persisted under an exclusive lease before dependents run.
  */
 export async function runDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
@@ -1175,6 +1179,8 @@ export async function runDurableOrchestration(
   }
   const maxSubtasks = options.maxSubtasks ?? 1000;
   if (!Number.isSafeInteger(maxSubtasks) || maxSubtasks < 1) fail('maxSubtasks must be a positive safe integer');
+  const concurrency = options.concurrency ?? 4;
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 64) fail('concurrency must be a safe integer between 1 and 64');
   const maxCandidates = options.maxCandidates ?? 4;
   const workerId = options.workerId ?? `orchestrator-worker:${randomUUID()}`;
   const leaseTtlMs = options.leaseTtlMs ?? 60_000;
@@ -1192,201 +1198,250 @@ export async function runDurableOrchestration(
   if (parent.status === 'queued') parent = startDurableOrchestration(store, parentTaskId);
   if (parent.status !== 'running') fail('orchestration parent must be queued or running');
 
-  const completed: import('@virca/persistence').TaskRecord[] = [];
-  const failed: import('@virca/persistence').TaskRecord[] = [];
-  const interrupted: import('@virca/persistence').TaskRecord[] = [];
-  const cancelled: import('@virca/persistence').TaskRecord[] = [];
-  let dispatched = 0;
-  let reason: RunDurableOrchestrationResult['reason'] = 'completed';
-
-  while (dispatched < maxSubtasks) {
-    if (options.signal?.aborted) {
-      reason = 'cancelled';
-      break;
-    }
-    const claimed = claimReadyDurableSubtasks(store, parentTaskId, 1, workerId, leaseTtlMs);
-    if (claimed.length === 0) break;
-    const task = claimed[0]!;
-    const leaseToken = task.executionLease?.token;
-    if (!leaseToken) fail('durable worker claim did not return an execution lease');
-    dispatched++;
-    const workerController = new AbortController();
-    const onParentAbort = () => workerController.abort(options.signal?.reason);
-    options.signal?.addEventListener('abort', onParentAbort, { once: true });
-    let leaseLost = false;
-    const heartbeat = setInterval(() => {
-      try { store.renewExecutionLease(task.id, workerId, leaseToken, leaseTtlMs); }
-      catch (error) { leaseLost = true; workerController.abort(error); }
-    }, Math.max(250, Math.floor(leaseTtlMs / 3)));
-    try {
-      let handoff: HandoffPayload;
-      // A final verifier must be independent from every model that contributed
-      // a candidate, not merely from whichever candidate or synthesizer won.
-      let disallowedVerifierIds: string[] = [];
-      if (options.candidateWorker) {
-        const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal });
-        if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
-        if (batch.candidates.length > maxCandidates) fail('candidate count exceeds maxCandidates (' + maxCandidates + ')');
-        if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after candidate collection');
-        const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
-        const decision = reconcile({ subtaskId, candidates: batch.candidates });
-        // Use the normalized IDs accepted by reconciliation so whitespace or
-        // duplicate formatting cannot bypass verifier/synthesizer separation.
-        disallowedVerifierIds = [...new Set(batch.candidates.map((candidate) => {
-          if (!isPlainObject(candidate) || typeof candidate.modelId !== 'string') {
-            fail('candidate worker returned a candidate without a valid model ID');
-          }
-          return candidate.modelId.trim();
-        }))];
-        let output: unknown;
-        let producerId: string;
-        if (batch.evidenceRefs !== undefined &&
-            (!Array.isArray(batch.evidenceRefs) || batch.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()))) {
-          fail('candidate worker evidenceRefs must contain only non-blank strings');
-        }
-        let evidenceRefs = batch.evidenceRefs ? [...batch.evidenceRefs] : [];
-        if (decision.synthesisRequired) {
-          if (!options.synthesizer) fail('tied candidate results require an independent synthesizer');
-          const synthesized = await options.synthesizer({
-            subtaskId,
-            objective: task.title,
-            candidates: decision.synthesisCandidates!,
-            signal: workerController.signal,
-          });
-          if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after synthesis');
-          const expectedSources = decision.synthesisCandidates!.map((candidate) => candidate.modelId).sort();
-          const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
-          if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' ||
-              !synthesized.modelId.trim() || synthesized.modelId !== synthesized.modelId.trim() ||
-              expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
-              disallowedVerifierIds.includes(synthesized.modelId) ||
-              synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
-              !Array.isArray(synthesized.evidenceRefs) ||
-              synthesized.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()) ||
-              synthesized.verification !== 'inconclusive') {
-            fail('synthesizer returned invalid identity, provenance, confidence, evidence or verification state');
-          }
-          producerId = synthesized.modelId;
-          output = { modelId: producerId, result: synthesized.output, synthesis: {
-            sourceModelIds: [...synthesized.sourceModelIds], confidence: synthesized.confidence,
-          } };
-          evidenceRefs = [...evidenceRefs, ...synthesized.evidenceRefs];
-        } else {
-          const selected = decision.selected!;
-          producerId = selected.modelId;
-          output = { modelId: producerId, result: selected.output, candidateVerification: selected.verification, confidence: selected.confidence };
-        }
-        handoff = validateHandoff({ subtaskId, output, evidenceRefs });
-      } else {
-        if (!worker) fail('worker callback is unavailable');
-        handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal }));
-      }
-      if (workerController.signal.aborted) {
-        const latest = store.get(task.id);
-        // A lease-losing worker must never interrupt a newer owner's active task.
-        if (!leaseLost && latest?.status === 'running') interrupted.push(store.transition(task.id, {
-          status: 'interrupted', expectedRevision: latest.revision,
-          reason: 'orchestration cancelled after worker returned; result was not accepted',
-          workerId, leaseToken,
-        }));
-        reason = leaseLost ? 'interrupted' : 'cancelled';
+  // A coordinator launches one-task runners concurrently. Atomic TaskStore
+  // claims arbitrate across processes; each runner gets a distinct owner ID.
+  // The coordinator alone finalizes the parent after every local runner settles.
+  if (concurrency > 1 && !options.deferParentFinalization) {
+    let dispatched = 0;
+    let reason: RunDurableOrchestrationResult['reason'] = 'completed';
+    while (dispatched < maxSubtasks && reason === 'completed') {
+      if (options.signal?.aborted) { reason = 'cancelled'; break; }
+      const before = store.children(parentTaskId).map((task) => [task.id, task.status, task.revision].join(':')).join('|');
+      const count = Math.min(concurrency, maxSubtasks - dispatched);
+      const wave = await Promise.all(Array.from({ length: count }, () =>
+        runDurableOrchestration(store, parentTaskId, worker, {
+          ...options,
+          concurrency: 1,
+          maxSubtasks: 1,
+          workerId: `${workerId}:pool:${randomUUID()}`,
+          deferParentFinalization: true,
+        }),
+      ));
+      dispatched += wave.reduce((n, result) => n + (result.completed.length + result.failed.length + result.interrupted.length + result.cancelled.length > 0 ? 1 : 0), 0);
+      if (wave.some((result) => result.reason === 'cancelled')) reason = 'cancelled';
+      else if (wave.some((result) => result.reason === 'interrupted')) reason = 'interrupted';
+      else if (wave.some((result) => result.reason === 'failed')) reason = 'failed';
+      const after = store.children(parentTaskId).map((task) => [task.id, task.status, task.revision].join(':')).join('|');
+      if (before === after) {
+        if (store.children(parentTaskId).some((task) => task.status === 'running')) reason = 'interrupted';
         break;
       }
-      if (options.verifier) {
-        const verification = await options.verifier({
-          parentTaskId, task: freezeCopy(task), handoff,
-          ...(disallowedVerifierIds.length ? { excludedModelIds: [...disallowedVerifierIds] } : {}),
-          signal: workerController.signal,
-        });
-        if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled during independent verification');
-        const checked = validateHandoff({ ...handoff, verification });
-        const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
-        if ((producerId && checked.verification!.verifierId === producerId) ||
-            disallowedVerifierIds.includes(checked.verification!.verifierId)) {
-          fail('independent verifier must differ from the producing model and every candidate model');
-        }
-        if (checked.verification!.status !== 'passed') throw new Error('independent verification did not pass: ' + checked.verification!.status + ' — ' + checked.verification!.summary);
-        handoff = checked;
-      } else if (options.requireVerification) {
-        fail('required independent verification is unavailable');
-      }
-      if (leaseLost || workerController.signal.aborted) throw new Error(leaseLost ? 'worker execution lease was lost before handoff' : 'orchestration cancelled before handoff');
-      completed.push(completeDurableSubtask(store, parentTaskId, task.id, handoff, { workerId, leaseToken }));
-    } catch (error) {
-      const latest = store.get(task.id);
-      if (leaseLost || (error instanceof VirError && error.code === 'TASK_LEASE_LOST')) { reason = 'interrupted'; break; }
-      const message = error instanceof Error ? error.message : String(error);
-      if (latest?.status === 'running') {
-        try {
-          if (options.signal?.aborted) {
-            interrupted.push(store.transition(task.id, {
-              status: 'interrupted', expectedRevision: latest.revision,
-              reason: 'worker interrupted by orchestration cancellation',
-              workerId, leaseToken,
-            }));
-            reason = 'cancelled';
-          } else {
-            failed.push(store.transition(task.id, {
-              status: 'failed', expectedRevision: latest.revision,
-              error: { message, retryable: false },
-              reason: 'worker execution or handoff failed',
-              workerId, leaseToken,
-            }));
-            reason = 'failed';
-          }
-        } catch (transitionError) {
-          if (transitionError instanceof VirError && transitionError.code === 'TASK_LEASE_LOST') {
-            reason = 'interrupted';
-          } else {
-            throw transitionError;
-          }
-        }
-      } else {
-        reason = options.signal?.aborted ? 'cancelled' : 'failed';
-      }
-      break;
-    } finally {
-      clearInterval(heartbeat);
-      options.signal?.removeEventListener('abort', onParentAbort);
+      if (reason !== 'completed') break;
     }
-  }
-
-  if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) {
-    reason = 'limit';
-  }
-
-  if (reason === 'cancelled') {
-    parent = store.get(parentTaskId)!;
-    if (parent.status === 'running') parent = store.transition(parentTaskId, {
-      status: 'interrupted', expectedRevision: parent.revision,
-      reason: 'orchestration cancelled; explicitly review and requeue interrupted work before resuming',
-    });
-  } else if (reason === 'failed') {
-    parent = store.get(parentTaskId)!;
-    if (parent.status === 'running') parent = store.transition(parentTaskId, {
-      status: 'failed', expectedRevision: parent.revision,
-      error: { message: 'One or more orchestration workers failed; inspect child task records and explicitly authorize retries before resuming', retryable: true },
-      reason: 'orchestration stopped after worker failure',
-    });
-  } else if (reason === 'interrupted') {
-    parent = store.get(parentTaskId)!;
-  } else if (reason === 'limit') {
-    parent = store.get(parentTaskId)!;
-  } else {
-    const status = inspectDurableOrchestration(store, parentTaskId);
-    if (status.failed.length || status.cancelled.length || status.interrupted.length) {
-      reason = 'failed';
+    if (!options.deferParentFinalization) {
+    if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) reason = 'limit';
+      parent = store.get(parentTaskId)!;
+      const state = inspectDurableOrchestration(store, parentTaskId);
+      const externallyRunning = state.running.length > 0;
+      if (reason === 'cancelled' && parent.status === 'running' && !externallyRunning) {
+        parent = store.transition(parentTaskId, { status: 'interrupted', expectedRevision: parent.revision, reason: 'parallel orchestration cancelled; review interrupted work before resuming' });
+      } else if (reason === 'failed' && parent.status === 'running' && !externallyRunning) {
+        parent = store.transition(parentTaskId, { status: 'failed', expectedRevision: parent.revision, error: { message: 'One or more parallel workers failed; inspect child records and explicitly authorize retries', retryable: true }, reason: 'parallel orchestration stopped after worker failure' });
+      } else if (reason === 'completed' && state.canComplete && state.completed.length === store.children(parentTaskId).length) {
+        parent = completeDurableOrchestration(store, parentTaskId, { completedSubtasks: state.completed.length, results: state.completed.map((task) => ({ taskId: task.id, result: task.result })) });
+      } else if (externallyRunning && reason === 'completed') {
+        reason = 'interrupted';
+      }
+      const finalState = inspectDurableOrchestration(store, parentTaskId);
+      return freezeCopy({ parent: store.get(parentTaskId)!, completed: finalState.completed, failed: finalState.failed, interrupted: finalState.interrupted, cancelled: finalState.cancelled, reason }) as RunDurableOrchestrationResult;
+    }
+  
+    const completed: import('@virca/persistence').TaskRecord[] = [];
+    const failed: import('@virca/persistence').TaskRecord[] = [];
+    const interrupted: import('@virca/persistence').TaskRecord[] = [];
+    const cancelled: import('@virca/persistence').TaskRecord[] = [];
+    let dispatched = 0;
+    let reason: RunDurableOrchestrationResult['reason'] = 'completed';
+  
+    while (dispatched < maxSubtasks) {
+      if (options.signal?.aborted) {
+        reason = 'cancelled';
+        break;
+      }
+      const claimed = claimReadyDurableSubtasks(store, parentTaskId, 1, workerId, leaseTtlMs);
+      if (claimed.length === 0) break;
+      const task = claimed[0]!;
+      const leaseToken = task.executionLease?.token;
+      if (!leaseToken) fail('durable worker claim did not return an execution lease');
+      dispatched++;
+      const workerController = new AbortController();
+      const onParentAbort = () => workerController.abort(options.signal?.reason);
+      options.signal?.addEventListener('abort', onParentAbort, { once: true });
+      let leaseLost = false;
+      const heartbeat = setInterval(() => {
+        try { store.renewExecutionLease(task.id, workerId, leaseToken, leaseTtlMs); }
+        catch (error) { leaseLost = true; workerController.abort(error); }
+      }, Math.max(250, Math.floor(leaseTtlMs / 3)));
+      try {
+        let handoff: HandoffPayload;
+        // A final verifier must be independent from every model that contributed
+        // a candidate, not merely from whichever candidate or synthesizer won.
+        let disallowedVerifierIds: string[] = [];
+        if (options.candidateWorker) {
+          const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal });
+          if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
+          if (batch.candidates.length > maxCandidates) fail('candidate count exceeds maxCandidates (' + maxCandidates + ')');
+          if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after candidate collection');
+          const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
+          const decision = reconcile({ subtaskId, candidates: batch.candidates });
+          // Use the normalized IDs accepted by reconciliation so whitespace or
+          // duplicate formatting cannot bypass verifier/synthesizer separation.
+          disallowedVerifierIds = [...new Set(batch.candidates.map((candidate) => {
+            if (!isPlainObject(candidate) || typeof candidate.modelId !== 'string') {
+              fail('candidate worker returned a candidate without a valid model ID');
+            }
+            return candidate.modelId.trim();
+          }))];
+          let output: unknown;
+          let producerId: string;
+          if (batch.evidenceRefs !== undefined &&
+              (!Array.isArray(batch.evidenceRefs) || batch.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()))) {
+            fail('candidate worker evidenceRefs must contain only non-blank strings');
+          }
+          let evidenceRefs = batch.evidenceRefs ? [...batch.evidenceRefs] : [];
+          if (decision.synthesisRequired) {
+            if (!options.synthesizer) fail('tied candidate results require an independent synthesizer');
+            const synthesized = await options.synthesizer({
+              subtaskId,
+              objective: task.title,
+              candidates: decision.synthesisCandidates!,
+              signal: workerController.signal,
+            });
+            if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after synthesis');
+            const expectedSources = decision.synthesisCandidates!.map((candidate) => candidate.modelId).sort();
+            const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
+            if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' ||
+                !synthesized.modelId.trim() || synthesized.modelId !== synthesized.modelId.trim() ||
+                expectedSources.length !== actualSources.length || expectedSources.some((id, index) => id !== actualSources[index]) ||
+                disallowedVerifierIds.includes(synthesized.modelId) ||
+                synthesized.output === undefined || !Number.isFinite(synthesized.confidence) || synthesized.confidence < 0 || synthesized.confidence > 1 ||
+                !Array.isArray(synthesized.evidenceRefs) ||
+                synthesized.evidenceRefs.some((ref) => typeof ref !== 'string' || !ref.trim()) ||
+                synthesized.verification !== 'inconclusive') {
+              fail('synthesizer returned invalid identity, provenance, confidence, evidence or verification state');
+            }
+            producerId = synthesized.modelId;
+            output = { modelId: producerId, result: synthesized.output, synthesis: {
+              sourceModelIds: [...synthesized.sourceModelIds], confidence: synthesized.confidence,
+            } };
+            evidenceRefs = [...evidenceRefs, ...synthesized.evidenceRefs];
+          } else {
+            const selected = decision.selected!;
+            producerId = selected.modelId;
+            output = { modelId: producerId, result: selected.output, candidateVerification: selected.verification, confidence: selected.confidence };
+          }
+          handoff = validateHandoff({ subtaskId, output, evidenceRefs });
+        } else {
+          if (!worker) fail('worker callback is unavailable');
+          handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal }));
+        }
+        if (workerController.signal.aborted) {
+          const latest = store.get(task.id);
+          // A lease-losing worker must never interrupt a newer owner's active task.
+          if (!leaseLost && latest?.status === 'running') interrupted.push(store.transition(task.id, {
+            status: 'interrupted', expectedRevision: latest.revision,
+            reason: 'orchestration cancelled after worker returned; result was not accepted',
+            workerId, leaseToken,
+          }));
+          reason = leaseLost ? 'interrupted' : 'cancelled';
+          break;
+        }
+        if (options.verifier) {
+          const verification = await options.verifier({
+            parentTaskId, task: freezeCopy(task), handoff,
+            ...(disallowedVerifierIds.length ? { excludedModelIds: [...disallowedVerifierIds] } : {}),
+            signal: workerController.signal,
+          });
+          if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled during independent verification');
+          const checked = validateHandoff({ ...handoff, verification });
+          const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
+          if ((producerId && checked.verification!.verifierId === producerId) ||
+              disallowedVerifierIds.includes(checked.verification!.verifierId)) {
+            fail('independent verifier must differ from the producing model and every candidate model');
+          }
+          if (checked.verification!.status !== 'passed') throw new Error('independent verification did not pass: ' + checked.verification!.status + ' — ' + checked.verification!.summary);
+          handoff = checked;
+        } else if (options.requireVerification) {
+          fail('required independent verification is unavailable');
+        }
+        if (leaseLost || workerController.signal.aborted) throw new Error(leaseLost ? 'worker execution lease was lost before handoff' : 'orchestration cancelled before handoff');
+        completed.push(completeDurableSubtask(store, parentTaskId, task.id, handoff, { workerId, leaseToken }));
+      } catch (error) {
+        const latest = store.get(task.id);
+        if (leaseLost || (error instanceof VirError && error.code === 'TASK_LEASE_LOST')) { reason = 'interrupted'; break; }
+        const message = error instanceof Error ? error.message : String(error);
+        if (latest?.status === 'running') {
+          try {
+            if (options.signal?.aborted) {
+              interrupted.push(store.transition(task.id, {
+                status: 'interrupted', expectedRevision: latest.revision,
+                reason: 'worker interrupted by orchestration cancellation',
+                workerId, leaseToken,
+              }));
+              reason = 'cancelled';
+            } else {
+              failed.push(store.transition(task.id, {
+                status: 'failed', expectedRevision: latest.revision,
+                error: { message, retryable: false },
+                reason: 'worker execution or handoff failed',
+                workerId, leaseToken,
+              }));
+              reason = 'failed';
+            }
+          } catch (transitionError) {
+            if (transitionError instanceof VirError && transitionError.code === 'TASK_LEASE_LOST') {
+              reason = 'interrupted';
+            } else {
+              throw transitionError;
+            }
+          }
+        } else {
+          reason = options.signal?.aborted ? 'cancelled' : 'failed';
+        }
+        break;
+      } finally {
+        clearInterval(heartbeat);
+        options.signal?.removeEventListener('abort', onParentAbort);
+      }
+    }
+  
+    if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) {
+      reason = 'limit';
+    }
+  
+    if (reason === 'cancelled') {
+      parent = store.get(parentTaskId)!;
+      if (parent.status === 'running') parent = store.transition(parentTaskId, {
+        status: 'interrupted', expectedRevision: parent.revision,
+        reason: 'orchestration cancelled; explicitly review and requeue interrupted work before resuming',
+      });
+    } else if (reason === 'failed') {
       parent = store.get(parentTaskId)!;
       if (parent.status === 'running') parent = store.transition(parentTaskId, {
         status: 'failed', expectedRevision: parent.revision,
-        error: { message: 'Orchestration contains failed, cancelled, or interrupted subtasks', retryable: true },
-        reason: 'orchestration has unresolved terminal child outcomes',
+        error: { message: 'One or more orchestration workers failed; inspect child task records and explicitly authorize retries before resuming', retryable: true },
+        reason: 'orchestration stopped after worker failure',
       });
-    } else if (status.canComplete && status.completed.length === store.children(parentTaskId).length) {
-      parent = completeDurableOrchestration(store, parentTaskId, {
-        completedSubtasks: status.completed.length,
-        results: status.completed.map((task) => ({ taskId: task.id, result: task.result })),
-      });
+    } else if (reason === 'interrupted') {
+      parent = store.get(parentTaskId)!;
+    } else if (reason === 'limit') {
+      parent = store.get(parentTaskId)!;
+    } else {
+      const status = inspectDurableOrchestration(store, parentTaskId);
+      if (status.failed.length || status.cancelled.length || status.interrupted.length) {
+        reason = 'failed';
+        parent = store.get(parentTaskId)!;
+        if (parent.status === 'running') parent = store.transition(parentTaskId, {
+          status: 'failed', expectedRevision: parent.revision,
+          error: { message: 'Orchestration contains failed, cancelled, or interrupted subtasks', retryable: true },
+          reason: 'orchestration has unresolved terminal child outcomes',
+        });
+      } else if (status.canComplete && status.completed.length === store.children(parentTaskId).length) {
+        parent = completeDurableOrchestration(store, parentTaskId, {
+          completedSubtasks: status.completed.length,
+          results: status.completed.map((task) => ({ taskId: task.id, result: task.result })),
+        });
+      }
     }
   }
 
