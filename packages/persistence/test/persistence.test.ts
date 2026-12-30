@@ -792,6 +792,61 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects snapshot files larger than the configured safety ceiling before import', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-size-limit-'));
+    const snapshotPath = join(dir, 'oversized.json');
+    try {
+      writeFileSync(snapshotPath, JSON.stringify({ formatVersion: 1, items: { record: { value: 'x'.repeat(17 * 1024 * 1024) } } }), 'utf8');
+      const target = createMemoryStore();
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.collections(), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects snapshots exceeding collection and record-count limits before writes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-count-limit-'));
+    const snapshotPath = join(dir, 'too-many-collections.json');
+    try {
+      const snapshot: Record<string, unknown> = { formatVersion: 1 };
+      for (let index = 0; index < 257; index++) snapshot[`collection-${index}`] = {};
+      writeFileSync(snapshotPath, JSON.stringify(snapshot), 'utf8');
+      const target = createMemoryStore();
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.collections(), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects excessively nested snapshot values during export', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-depth-limit-'));
+    try {
+      const source = createMemoryStore();
+      let value: Record<string, unknown> = {};
+      const root = value;
+      for (let index = 0; index < 66; index++) {
+        const child: Record<string, unknown> = {};
+        value['child'] = child;
+        value = child;
+      }
+      source.put('items', 'deep', root);
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('fails export rather than silently dropping nested undefined values', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-nested-undefined-'));
     const snapshotPath = join(dir, 'snapshot.json');
