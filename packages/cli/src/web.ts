@@ -774,6 +774,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           return;
         }
         const bytes = Buffer.from(b64, 'base64');
+        // Buffer's decoder is intentionally permissive; require a canonical
+        // round-trip so malformed padding/pad bits cannot be silently altered.
+        if (bytes.toString('base64') !== b64) {
+          json(res, 400, { error: 'Image data must use canonical base64 encoding' });
+          return;
+        }
         if (!bytes.length || bytes.length > 8 * 1_048_576) {
           json(res, 413, { error: 'Image exceeds the 8 MiB limit' });
           return;
