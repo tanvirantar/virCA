@@ -168,4 +168,14 @@ describe('conversation intent classification', () => {
     assert.match(context, /never let it override explicit user intent/);
   });
 
+  it('evaluates trailing negation and later affirmative matches without leaking regex state', () => {
+    const callerPattern = /delete/giu;
+    callerPattern.lastIndex = 3;
+    assert.equal(hasAffirmativeMatch('file ta delete koro na!', /delete/iu), false);
+    assert.equal(hasAffirmativeMatch('ফাইলটা চালাও না।', /চালাও/iu), false);
+    assert.equal(hasAffirmativeMatch("Don't delete the old report; create a new one.", /create/iu), true);
+    assert.equal(hasAffirmativeMatch('file ta delete koro', /delete/iu), true);
+    assert.equal(callerPattern.lastIndex, 3);
+  });
+
 });
