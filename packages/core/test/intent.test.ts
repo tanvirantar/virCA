@@ -13,6 +13,34 @@ describe('conversation intent classification', () => {
     assert.equal(classifyConversationIntent('eta keno hocche?').intent, 'information');
   });
 
+  it('does not classify explicitly negated English commands as delegated actions', () => {
+    for (const prompt of [
+      "Do not delete the source file.",
+      "Don't run the deployment command.",
+      "Never push this branch.",
+      "You should not install dependencies.",
+      "Avoid editing the README.",
+    ]) {
+      assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
+    }
+  });
+
+  it('recognizes affirmative actions when a separate negated action is also present', () => {
+    const result = classifyConversationIntent("Don't delete the old report; create a new one.");
+    assert.equal(result.intent, 'delegated_action');
+  });
+
+  it('does not classify Bangla and Banglish negative imperatives as delegated actions', () => {
+    for (const prompt of [
+      "ফাইলটি মুছে ফেলো না",
+      "এটা চালাও না",
+      "file ta delete koro na",
+      "command ta run koro na",
+    ]) {
+      assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
+    }
+  });
+
   it('classifies decision requests without confusing them with implementation', () => {
     assert.equal(classifyConversationIntent('Which provider should I choose?').intent, 'decision');
   });
