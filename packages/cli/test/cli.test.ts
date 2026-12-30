@@ -200,3 +200,32 @@ describe('CLI provider configuration normalization', () => {
     assert.equal(auth.combos[0].steps.length, 1);
   });
 });
+
+
+describe('TUI output safety and resource bounds', () => {
+  it('strips terminal control sequences and bidi overrides from untrusted text', async () => {
+    const { sanitizeTerminalText, createTuiState, render } = await import('../src/tui.js');
+    assert.equal(sanitizeTerminalText('hello\u001b[31mRED\u001b[0m\u202e!'), 'helloRED!');
+    const state = createTuiState({ dir: '/safe\u001b]0;owned\u0007' });
+    state.messages.push({ role: 'assistant', text: '\u001b[2Jdo not clear the terminal' });
+    const output = render(state);
+    assert.doesNotMatch(output, /\u001b\[2Jdo not clear/);
+    assert.match(output, /do not clear the terminal/);
+  });
+
+  it('bounds input, streamed output, messages, activity and diffs', async () => {
+    const { createTuiState, reduce, TUI_MAX_INPUT_CHARS, TUI_MAX_STREAM_CHARS } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'input', ch: 'x'.repeat(TUI_MAX_INPUT_CHARS + 1) });
+    assert.equal(state.input.length, 0);
+    state = reduce(state, { type: 'startStream' });
+    state = reduce(state, { type: 'appendStream', text: 'x'.repeat(TUI_MAX_STREAM_CHARS + 1) });
+    assert.equal(state.streamingText.length, 0);
+    state = reduce(state, { type: 'setMessages', messages: Array.from({ length: 250 }, (_, i) => ({ role: 'user', text: String(i) })) });
+    assert.equal(state.messages.length, 200);
+    state = reduce(state, { type: 'setActivity', activity: Array.from({ length: 150 }, (_, i) => String(i)) });
+    assert.equal(state.activity.length, 100);
+    state = reduce(state, { type: 'setDiffs', diffs: Array.from({ length: 150 }, (_, i) => ({ path: String(i) })) });
+    assert.equal(state.diffs.length, 100);
+  });
+});
