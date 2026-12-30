@@ -160,8 +160,12 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
     },
     list: listSessions,
     delete(id) {
-      if (store.get(COLLECTION, id) === undefined) return false;
-      store.delete(COLLECTION, id);
+      const current = store.get(COLLECTION, id);
+      if (current === undefined) return false;
+      const session = validateSession(current);
+      if (!store.compareAndDelete(COLLECTION, id, session.revision)) {
+        fail('SESSION_CONFLICT', 'Session changed during deletion; reload before retrying', 'conflict');
+      }
       return true;
     },
     append(id, input) {
