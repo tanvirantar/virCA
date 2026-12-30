@@ -234,6 +234,22 @@ describe('reasoning quality controller', () => {
     assert.equal(report.dimensions.completionClaims, false);
   });
 
+  it('matches common spaced and command-style tool names for verification evidence', () => {
+    const cases = [
+      { name: 'npm test', claim: 'All tests passed.' },
+      { name: 'pnpm:build', claim: 'The build succeeded.' },
+      { name: 'tsc --noEmit', claim: 'Typecheck passed.' },
+    ];
+    for (const item of cases) {
+      const report = reviewReasoningQuality({
+        draft: item.claim,
+        toolResults: [{ name: item.name, result: { ok: true } }],
+      });
+      assert.equal(report.acceptable, true, item.name);
+      assert.equal(report.dimensions.completionClaims, true, item.name);
+    }
+  });
+
   it('uses the latest matching test result when a later retry succeeds', () => {
     const report = reviewReasoningQuality({
       draft: 'All tests passed.',
