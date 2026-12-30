@@ -117,6 +117,33 @@ describe('reasoning review', () => {
 
 
 
+  it('requires a success that occurs after each failed operation', () => {
+    const args = { path: 'report.txt' };
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: args, result: 'Error: first attempt denied' },
+        { name: 'write_file', arguments: args, result: { ok: true } },
+        { name: 'write_file', arguments: args, result: 'Error: later attempt denied' },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
+  it('reconciles multiple independent operations without cross-matching their outcomes', () => {
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: { path: 'a.txt' }, result: 'Error: denied' },
+        { name: 'write_file', arguments: { path: 'b.txt' }, result: 'Error: denied' },
+        { name: 'write_file', arguments: { path: 'a.txt' }, result: { success: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
   it('does not reconcile cyclic operation arguments, even when both graphs look alike', () => {
     const first: Record<string, unknown> = { path: 'report.txt' };
     first.self = first;
