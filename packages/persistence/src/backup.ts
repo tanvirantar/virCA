@@ -42,6 +42,11 @@ function assertSnapshotValue(
     throw new Error(`Symbol-keyed properties cannot be represented in a snapshot: ${location}`);
   }
   if (Array.isArray(value)) {
+    // Array subclasses or custom prototypes may provide inherited toJSON hooks;
+    // accept only ordinary arrays so serialization cannot execute hidden behavior.
+    if (Object.getPrototypeOf(value) !== Array.prototype) {
+      throw new Error(`Snapshot contains an array with a custom prototype at ${location}`);
+    }
     if (value.length > MAX_CONTAINER_ENTRIES) throw new Error(`Snapshot array exceeds the entry limit at ${location}`);
     const keys = Object.keys(value);
     const ownNames = Object.getOwnPropertyNames(value).filter((key) => key !== 'length');
