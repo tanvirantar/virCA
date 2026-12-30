@@ -179,6 +179,35 @@ describe('@virca/taskstore - store', () => {
     assert.equal(reopened.state, 'ready');
   });
 
+  it('requires every parent task to remain running before a child can start', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    const root = ts.create({ assignmentId: 'root', department: 'engineering', capability: 'orchestrate', correlationId: 'hierarchy' });
+    const child = ts.create({ assignmentId: 'child', parentTaskId: root.id, department: 'engineering', capability: 'build', correlationId: 'hierarchy' });
+    ts.setState(child.id, 'ready');
+    assert.throws(() => ts.setState(child.id, 'running'), (err: unknown) =>
+      err instanceof VirError && err.code === 'TASK_PARENT_NOT_RUNNING');
+    ts.setState(root.id, 'ready');
+    ts.setState(root.id, 'running');
+    assert.equal(ts.setState(child.id, 'running').state, 'running');
+  });
+
+  it('fences child progress and result writes after an ancestor stops', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    const root = ts.create({ assignmentId: 'root', department: 'engineering', capability: 'orchestrate', correlationId: 'hierarchy' });
+    const child = ts.create({ assignmentId: 'child', parentTaskId: root.id, department: 'engineering', capability: 'build', correlationId: 'hierarchy' });
+    ts.setState(root.id, 'ready');
+    ts.setState(root.id, 'running');
+    ts.setState(child.id, 'ready');
+    ts.setState(child.id, 'running');
+    ts.setState(root.id, 'failed');
+    assert.throws(() => ts.recordProgress(child.id, 'late progress'), (err: unknown) =>
+      err instanceof VirError && err.code === 'TASK_PARENT_NOT_RUNNING');
+    assert.throws(() => ts.setResult(child.id, { ok: true }), (err: unknown) =>
+      err instanceof VirError && err.code === 'TASK_PARENT_NOT_RUNNING');
+    // A child may still record its own failure to settle the interrupted work.
+    assert.equal(ts.setState(child.id, 'failed').state, 'failed');
+  });
+
   it('blocks dependent tasks until all prerequisite tasks complete', () => {
     const ts = createTaskStore({ store: createMemoryStore() });
     const prerequisite = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
