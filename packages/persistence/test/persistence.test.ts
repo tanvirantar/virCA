@@ -856,4 +856,34 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
       rmSync(outside, { recursive: true, force: true });
     }
   });
+  it('fences worker ownership with renewable leases and reaps stale workers', () => {
+    let time = 100;
+    const records = createMemoryStore();
+    const first = createTaskStore({ store: records, now: () => time });
+    const competing = createTaskStore({ store: records, now: () => time });
+    const task = first.create({ id: 'leased-worker', title: 'Worker lease', maxAttempts: 3 });
+    first.transition(task.id, { status: 'running' });
+    const lease = first.claimExecutionLease(task.id, 'worker-a', 1000);
+    assert.equal(lease.executionLease?.workerId, 'worker-a');
+    assert.ok(lease.executionLease?.token);
+    assert.throws(() => competing.claimExecutionLease(task.id, 'worker-b', 1000),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_HELD');
+    time = 500;
+    const renewed = first.renewExecutionLease(task.id, 'worker-a', lease.executionLease!.token, 1000, lease.revision);
+    assert.equal(renewed.executionLease?.expiresAt, 1500);
+    assert.throws(() => competing.releaseExecutionLease(task.id, 'worker-b', lease.executionLease!.token),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
+    time = 1501;
+    const reaped = competing.reapExpiredExecutionLeases();
+    assert.equal(reaped.length, 1);
+    assert.equal(reaped[0]!.status, 'interrupted');
+    assert.equal(reaped[0]!.executionLease, undefined);
+    assert.throws(() => first.renewExecutionLease(task.id, 'worker-a', lease.executionLease!.token, 1000),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
+    const reviewed = competing.authorizeRetry(task.id);
+    const restarted = competing.transition(task.id, { status: 'running', expectedRevision: reviewed.revision });
+    assert.equal(restarted.attempts, 2);
+    assert.equal(restarted.executionLease, undefined);
+  });
+
 });
