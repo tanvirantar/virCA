@@ -3579,13 +3579,21 @@ async function send(){
   updateQueueHint();
   if(!__queueBusy){
     __queueBusy=true;
-    while(__msgQueue.length){
-      const next=__msgQueue.shift();
+    try {
+      while(__msgQueue.length){
+        const next=__msgQueue.shift();
+        updateQueueHint();
+        try {
+          await processOne(next.prompt, next.imageId);
+        } catch (error) {
+          const detail = error && error.message ? String(error.message) : 'Unexpected browser error';
+          addMsg('system','This message could not be started: '+detail+'. The remaining queued messages will continue.');
+        }
+      }
+    } finally {
+      __queueBusy=false;
       updateQueueHint();
-      await processOne(next.prompt, next.imageId);
     }
-    __queueBusy=false;
-    updateQueueHint();
   }
 }
 function renderDiffs(diffs){
