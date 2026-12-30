@@ -785,7 +785,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       if (options.onToolResult) options.onToolResult(name, result);
 
       // repeated failure detection
-      const argumentFingerprint = recoveryArgumentFingerprint(args);\n      const sig = name + '::' + (argumentFingerprint ?? 'uncomparable:' + toolCalls.length);
+      const argumentFingerprint = recoveryArgumentFingerprint(args);
+      const sig = name + '::' + (argumentFingerprint ?? 'uncomparable:' + toolCalls.length);
       if (isToolFailureResult(result)) {
         const revisedStrategy = adaptReasoningStrategy({ current: activeReasoningStrategy, latestToolOutcome: { toolName: name, result } });
         if (revisedStrategy !== activeReasoningStrategy) {
