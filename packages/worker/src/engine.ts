@@ -201,6 +201,12 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                 // Do not accept a fast worker result while a lease renewal is
                 // still in flight; confirm ownership once more at handoff.
                 if (input.lease) {
+                  // Stop scheduling heartbeats before draining the in-flight
+                  // renewal, then perform exactly one serialized handoff check.
+                  if (heartbeat) {
+                    clearInterval(heartbeat);
+                    heartbeat = undefined;
+                  }
                   if (heartbeatPromise) await heartbeatPromise;
                   if (leaseLost) throw Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' });
                   try {
