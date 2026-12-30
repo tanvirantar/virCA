@@ -47,6 +47,41 @@ async function createProviderInstance(p: any) {
 }
 function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignore */ } }
 
+export function normalizeLegacyWebSession(value: unknown, expectedId?: string): any | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const source = value as any;
+  const id = source.id;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || (expectedId !== undefined && id !== expectedId)) return null;
+  if (!Array.isArray(source.messages) || source.messages.length > 10_000) return null;
+  const messages: any[] = [];
+  let totalBytes = 0;
+  for (const message of source.messages) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
+    const role = message.role ?? 'user';
+    const content = typeof message.text === 'string' ? message.text : message.content;
+    if (!['system', 'user', 'assistant', 'tool'].includes(role) || typeof content !== 'string' || content.length > 1_048_576) return null;
+    totalBytes += Buffer.byteLength(content, 'utf8');
+    if (totalBytes > 16 * 1_048_576) return null;
+    if (message.toolCalls !== undefined && (!Array.isArray(message.toolCalls) || message.toolCalls.length > 128)) return null;
+    messages.push({
+      ...(typeof message.id === 'string' && message.id.length <= 128 ? { id: message.id } : {}),
+      role,
+      text: content,
+      ...(Number.isSafeInteger(message.ts) && message.ts >= 0 ? { ts: message.ts } : {}),
+      ...(Array.isArray(message.toolCalls) ? { toolCalls: message.toolCalls } : {}),
+    });
+  }
+  const created = Number.isSafeInteger(source.created) && source.created >= 0 ? source.created : Date.now();
+  const parent = typeof source.parent === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(source.parent) ? source.parent : null;
+  return {
+    id,
+    title: String(source.name ?? source.title ?? 'Session').slice(0, 120),
+    created,
+    ...(parent ? { parent } : {}),
+    messages,
+  };
+}
+
 export function normalizeOAuthConnections(value: unknown): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const output: Record<string, any> = Object.create(null);
@@ -313,8 +348,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     } catch { activeSessionId = null; }
     if (activeSessionId) {
       try {
-        const s = readBoundedJsonFile(path.join(sessionsDir, activeSessionId + '.json'), 16 * 1_048_576) as any;
-        if (!s || typeof s !== 'object' || Array.isArray(s) || s.id !== activeSessionId || !Array.isArray(s.messages)) throw new Error('Invalid legacy session snapshot');
+        const s = normalizeLegacyWebSession(readBoundedJsonFile(path.join(sessionsDir, activeSessionId + '.json'), 16 * 1_048_576), activeSessionId);
+        if (!s) throw new Error('Invalid legacy session snapshot');
         messages.splice(0, messages.length, ...s.messages);
         sessionTokens = s.tokens || sessionTokens;
         sessionMemory = s.memory || sessionMemory;
@@ -852,8 +887,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               for (const file of fs.readdirSync(sessionsDir)) {
                 if (!file.endsWith('.json')) continue;
                 try {
-                  const legacy = readBoundedJsonFile(path.join(sessionsDir, file), 16 * 1_048_576) as any;
-                  if (typeof legacy?.id === 'string' && !sessionsById.has(legacy.id)) {
+                  const legacy = normalizeLegacyWebSession(readBoundedJsonFile(path.join(sessionsDir, file), 16 * 1_048_576));
+                  if (legacy && !sessionsById.has(legacy.id)) {
                     sessionsById.set(legacy.id, {
                       id: legacy.id, parent: legacy.parent ?? null,
                       name: legacy.name ?? null, created: legacy.created ?? null,
@@ -2088,8 +2123,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const legacyPath = path.join(sessionsDir, id + '.json');
             let createdLegacyRecord = false;
             try {
-              const legacy = readBoundedJsonFile(legacyPath, 16 * 1_048_576) as any;
-              if (legacy && legacy.id === id && Array.isArray(legacy.messages)) {
+              const legacy = normalizeLegacyWebSession(readBoundedJsonFile(legacyPath, 16 * 1_048_576), id);
+              if (legacy) {
                 const createdAt = Number.isFinite(legacy.created) ? Number(legacy.created) : Date.now();
                 s = sessionStore.create({
                   id,
