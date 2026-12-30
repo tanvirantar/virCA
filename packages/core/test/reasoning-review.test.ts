@@ -101,6 +101,26 @@ describe('reasoning review', () => {
     }
   });
 
+  it('recognizes clearly prefixed plain-text tool failures', () => {
+    for (const result of ['Error: permission denied', 'FAILED - process exited', 'timeout: operation exceeded limit']) {
+      const review = reviewReasoningDraft({
+        draft: 'Everything is done successfully.',
+        toolResults: [{ name: 'run_task', result }],
+      });
+      assert.equal(review.acceptable, false, result);
+      assert.deepEqual(review.failedToolNames, ['run_task']);
+    }
+  });
+
+  it('does not classify ordinary plain-text tool output as failure', () => {
+    const review = reviewReasoningDraft({
+      draft: 'The command returned its output.',
+      toolResults: [{ name: 'read_file', result: 'The file contains three sections.' }],
+    });
+    assert.equal(review.acceptable, true);
+    assert.deepEqual(review.failedToolNames, []);
+  });
+
   it('does not infer failure from successful or opaque tool results', () => {
     const review = reviewReasoningDraft({
       draft: 'The operation completed.',
