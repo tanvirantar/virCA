@@ -293,4 +293,32 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal(normalized.valid.refreshToken, 'refresh');
   });
 
+
+  it('does not overwrite malformed existing memory or guardrail state', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-invalid-state-'));
+    fs.mkdirSync(path.join(dir, '.virCA'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.virCA', 'memory.json'), '{broken');
+    fs.writeFileSync(path.join(dir, '.virCA', 'guardrails.json'), '{broken');
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const memory = await fetch(`http://127.0.0.1:${web.port}/api/memory?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ key: 'new', value: 'value' }),
+      });
+      const guardrail = await fetch(`http://127.0.0.1:${web.port}/api/guardrails?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ name: 'new', pattern: 'pattern' }),
+      });
+      assert.equal(memory.status, 400);
+      assert.equal(guardrail.status, 400);
+      assert.equal(fs.readFileSync(path.join(dir, '.virCA', 'memory.json'), 'utf8'), '{broken');
+      assert.equal(fs.readFileSync(path.join(dir, '.virCA', 'guardrails.json'), 'utf8'), '{broken');
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });
