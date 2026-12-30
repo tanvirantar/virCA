@@ -141,6 +141,24 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('returns structured preview errors for missing paths and directories', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-file-errors-'));
+    fs.mkdirSync(path.join(dir, 'folder'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const base = `http://127.0.0.1:${web.port}/api/file?token=${web.token}&path=`;
+      const directory = await fetch(base + 'folder');
+      assert.equal(directory.status, 400);
+      assert.match((await directory.json() as any).error, /regular file/i);
+      const missing = await fetch(base + 'missing.txt');
+      assert.equal(missing.status, 404);
+      assert.match((await missing.json() as any).error, /not found/i);
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects invalid tool limits without writing configuration', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-invalid-'));
     const web = await createWebServer({ port: 0, dir });
