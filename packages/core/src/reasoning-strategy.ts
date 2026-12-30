@@ -1,3 +1,5 @@
+import { hasAffirmativeMatch } from './negation.js';
+
 export type ReasoningStrategy =
   | 'direct_answer'
   | 'retrieve_and_verify'
@@ -52,7 +54,7 @@ export function selectReasoningStrategy(options: SelectReasoningStrategyOptions)
     ],
   };
 
-  if (DEBUG.test(prompt)) return {
+  if (hasAffirmativeMatch(prompt, DEBUG)) return {
     strategy: 'debug_hypotheses', confidence: 0.9,
     rationale: 'The request describes a defect, failure, or unexpected behavior.',
     guidance: [
@@ -82,7 +84,7 @@ export function selectReasoningStrategy(options: SelectReasoningStrategyOptions)
     ],
   };
 
-  if (ACTION.test(prompt) && (MULTI_STEP.test(prompt) || words.length >= 14)) return {
+  if (hasAffirmativeMatch(prompt, ACTION) && (MULTI_STEP.test(prompt) || words.length >= 14)) return {
     strategy: 'plan_and_execute', confidence: 0.86,
     rationale: 'The request combines an action with multiple steps or meaningful execution scope.',
     guidance: [
@@ -102,13 +104,13 @@ export function selectReasoningStrategy(options: SelectReasoningStrategyOptions)
     ],
   };
 
-  if (words.length <= 2 && history.length === 0 && !QUESTION.test(prompt) && !ACTION.test(prompt)) return {
+  if (words.length <= 2 && history.length === 0 && !QUESTION.test(prompt) && !hasAffirmativeMatch(prompt, ACTION)) return {
     strategy: 'clarify', confidence: 0.65,
     rationale: 'The short request has no clear standalone intent or usable prior context.',
     guidance: ['Ask one focused clarification; do not ask for details that can be inferred safely.'],
   };
 
-  if (ACTION.test(prompt)) return {
+  if (hasAffirmativeMatch(prompt, ACTION)) return {
     strategy: hasTools ? 'plan_and_execute' : 'decompose',
     confidence: 0.72,
     rationale: hasTools
