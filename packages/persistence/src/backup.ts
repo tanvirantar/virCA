@@ -181,6 +181,9 @@ interface SnapshotRecord {
 
 function validateSnapshot(parsed: unknown): SnapshotRecord[] {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail('Snapshot must be a JSON object');
+  // JSON.parse creates ordinary objects, but validate the complete root shape
+  // explicitly so this contract also holds if validation is reused internally.
+  assertSnapshotValue(parsed, 'snapshot');
   const snapshot = parsed as Record<string, unknown>;
   if (snapshot['formatVersion'] !== FORMAT_VERSION) fail('Snapshot format version is not supported');
   const records: SnapshotRecord[] = [];
