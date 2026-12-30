@@ -89,6 +89,22 @@ describe('context manager', () => {
   });
 
 
+  it('keeps corrected constraints authoritative through second-stage budget reduction', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'The export must use CSV format and preserve every column.' },
+      { role: 'assistant', content: 'I will prepare the CSV exporter.' },
+      ...Array.from({ length: 14 }, (_, index) => ({ role: 'assistant', content: 'Historical progress note ' + index + ' ' + 'x'.repeat(160) })),
+      { role: 'user', content: 'Correction: use JSON format instead; preserve every column.' },
+      { role: 'assistant', content: 'Continuing with JSON.' },
+    ];
+    const result = manageContext(messages, { budgetTokens: 180, keepLast: 2, maxToolOutputChars: 256 });
+    const context = result.map((message) => String(message.content ?? '')).join('\\n');
+    const activeConstraints = context.split('Explicit user constraints')[1]?.split('Decisions and implementation direction')[0] ?? '';
+    assert.match(activeConstraints, /JSON format/);
+    assert.match(activeConstraints, /preserve every column/);
+    assert.doesNotMatch(activeConstraints, /CSV format/);
+  });
+
   it('preserves the active request and complete tool transaction under a tight budget', () => {
     const messages: any[] = [
       { role: 'user', content: 'Original task: inspect the active file and explain the result.' },
