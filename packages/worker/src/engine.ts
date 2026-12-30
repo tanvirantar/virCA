@@ -103,15 +103,6 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
     const workerId = input.workerId;
     const correlationId = input.correlationId;
     const timeoutMs = input.timeoutMs ?? timeoutDefault;
-    if (input.lease && (!Number.isSafeInteger(input.lease.intervalMs) || input.lease.intervalMs < 100)) {
-      return freezeResult({
-        status: 'failure',
-        error: new VirError('Lease heartbeat interval must be a safe integer of at least 100ms', {
-          code: 'INVALID_LEASE_HEARTBEAT', category: 'validation', retryable: false,
-        }),
-        durationMs: clock() - start,
-      });
-    }
     let status: WorkerRunStatus = 'success';
     let output: unknown;
     let error: VirError | undefined;
@@ -149,6 +140,11 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
           if (input.signal?.aborted) {
             status = 'cancelled';
             error = new VirError('Worker cancelled before execution', { code: 'CANCELLED', category: 'cancellation', retryable: false });
+          } else if (input.lease && (!Number.isSafeInteger(input.lease.intervalMs) || input.lease.intervalMs < 100)) {
+            status = 'failure';
+            error = new VirError('Lease heartbeat interval must be a safe integer of at least 100ms', {
+              code: 'INVALID_LEASE_HEARTBEAT', category: 'validation', retryable: false,
+            });
           } else if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
             status = 'failure';
             error = new VirError('Worker timeout must be a finite positive number', { code: 'INVALID_TIMEOUT', category: 'validation', retryable: false });
