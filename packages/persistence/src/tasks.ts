@@ -450,6 +450,9 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (task.status !== 'interrupted' && task.status !== 'failed') {
         fail('TASK_RETRY_NOT_ALLOWED', 'Only failed or interrupted tasks can be explicitly authorized for retry', 'conflict');
       }
+      if (task.attempts >= task.maxAttempts) {
+        fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count and cannot be requeued', 'conflict');
+      }
       return this.transition(id, {
         status: 'queued',
         expectedRevision: expectedRevision ?? task.revision,
