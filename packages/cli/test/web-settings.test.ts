@@ -442,6 +442,12 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /autoCommit must be a boolean/);
       assert.match(webSource, /Active provider not found/);
       assert.match(webSource, /Active combo not found/);
+      assert.match(webSource, /Model name must be at most 256 characters/);
+      assert.match(webSource, /A combo must contain between 1 and 32 steps/);
+      assert.match(webSource, /Combo name must be 1–120 characters/);
+      assert.match(webSource, /Unsupported combo strategy/);
+      assert.match(webSource, /Combo steps contain invalid provider, model, weight or enabled values/);
+      assert.match(webSource, /Combo step provider IDs and model names exceed their limits/);
       assert.match(webSource, /reqImages\.length > 4/);
       assert.match(webSource, /valid base64 data/);
       assert.match(webSource, /imageBytes > 8 \* 1_048_576/);
