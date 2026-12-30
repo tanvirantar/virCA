@@ -319,6 +319,18 @@ describe('context manager', () => {
     assert.doesNotMatch(pending, /not pending/);
   });
 
+
+  it('does not carry completion claims from a superseded goal into the active work ledger', () => {
+    const state = trackLongHorizonState([
+      { role: 'user', content: 'Build the CSV exporter.' },
+      { role: 'assistant', content: 'Completed the CSV exporter.' },
+      { role: 'user', content: 'Correction: build a JSON importer instead.' },
+      { role: 'assistant', content: 'Next step: implement JSON parsing.' },
+    ] as any);
+    assert.equal(state.completedWork.length, 0);
+    assert.ok(state.pendingWork.some((item) => item.includes('JSON parsing')));
+  });
+
   it('does not misclassify negated completion or blocker statements in the long-horizon ledger', () => {
     const state = trackLongHorizonState([
       { role: 'user', content: 'Finish the deployment.' },
