@@ -423,6 +423,9 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /validSignature/);
       assert.match(webSource, /process\.once\('SIGINT', stop\)/);
       assert.match(webSource, /process\.once\('SIGTERM', stop\)/);
+      const runWebServerSource = webSource.slice(webSource.indexOf('export async function runWebServer('));
+      assert.doesNotMatch(runWebServerSource, /process\.exit\(0\)/);
+      assert.match(runWebServerSource, /close\(\);[\s\S]*resolve\(\);/);
       assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
       assert.match(webSource, /if \(res\.destroyed \|\| res\.writableEnded\) return/);
