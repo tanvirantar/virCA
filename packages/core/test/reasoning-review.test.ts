@@ -43,6 +43,23 @@ describe('reasoning review', () => {
     }
   });
 
+  it('uses shared negation semantics for cautious and retracted completion language', () => {
+    for (const draft of [
+      'No tests passed; the suite remains incomplete.',
+      'I should not say the tests passed.',
+      'We cannot confirm the build succeeded.',
+      'The task is complete — not actually; more work remains.',
+      'সব কাজ শেষ হয়নি।',
+      'shob kaj sesh hoyni.',
+    ]) {
+      const review = reviewReasoningDraft({
+        draft,
+        toolResults: [{ name: 'run_task', result: { status: 'failed' } }],
+      });
+      assert.equal(review.acceptable, true, draft);
+    }
+  });
+
   it('catches expanded test, build, and completion claims when tools failed', () => {
     const claims = [
       'The tests are passing.',
