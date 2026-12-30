@@ -386,6 +386,38 @@ describe('@virca/taskstore - store', () => {
     }), (err: unknown) => err instanceof VirError && err.code === 'TASK_DEPENDENCY_NOT_FOUND');
   });
 
+  it('rejects a dependency whose existing prerequisite graph contains a cycle', () => {
+    const backing = createMemoryStore();
+    backing.put('tasks', 'dependency-a', {
+      id: 'dependency-a', dependsOnTaskIds: ['dependency-b'], state: 'queued', progress: [],
+    });
+    backing.put('tasks', 'dependency-b', {
+      id: 'dependency-b', dependsOnTaskIds: ['dependency-a'], state: 'queued', progress: [],
+    });
+    const ts = createTaskStore({ store: backing });
+    assert.throws(() => ts.create({
+      assignmentId: 'new', department: 'engineering', capability: 'build', correlationId: 'cycle',
+      dependsOnTaskIds: ['dependency-a'],
+    }), (err: unknown) => err instanceof VirError && err.code === 'TASK_DEPENDENCY_CYCLE');
+  });
+
+  it('rejects a child when an existing ancestor chain is cyclic or broken', () => {
+    const cyclic = createMemoryStore();
+    cyclic.put('tasks', 'parent-a', { id: 'parent-a', parentTaskId: 'parent-b', state: 'running', progress: [] });
+    cyclic.put('tasks', 'parent-b', { id: 'parent-b', parentTaskId: 'parent-a', state: 'running', progress: [] });
+    const cyclicTasks = createTaskStore({ store: cyclic });
+    assert.throws(() => cyclicTasks.create({
+      assignmentId: 'child', parentTaskId: 'parent-a', department: 'engineering', capability: 'build', correlationId: 'cycle',
+    }), (err: unknown) => err instanceof VirError && err.code === 'TASK_HIERARCHY_CYCLE');
+
+    const broken = createMemoryStore();
+    broken.put('tasks', 'orphan-parent', { id: 'orphan-parent', parentTaskId: 'missing-ancestor', state: 'running', progress: [] });
+    const brokenTasks = createTaskStore({ store: broken });
+    assert.throws(() => brokenTasks.create({
+      assignmentId: 'child', parentTaskId: 'orphan-parent', department: 'engineering', capability: 'build', correlationId: 'broken',
+    }), (err: unknown) => err instanceof VirError && err.code === 'TASK_PARENT_NOT_FOUND');
+  });
+
   it('requires explicit retry authorization for an interrupted task', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
