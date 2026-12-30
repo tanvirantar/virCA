@@ -33,6 +33,7 @@ import {
   inspectDurableOrchestration,
   authorizeDurableSubtaskRetry,
   claimReadyDurableSubtasks,
+  createDurableWorkerLeaseGuard,
   completeDurableSubtask,
   validateHandoff,
   runDurableOrchestration,
@@ -1180,4 +1181,19 @@ describe('@virca/models-department', () => {
     const resumed = resumeDurableOrchestration(durable, parent.id);
     assert.equal(resumed.parent.status, 'running');
     assert.equal(durable.get(childId)?.status, 'queued');
+  });
+
+  it('adapts a durable task lease to the worker engine heartbeat contract', () => {
+    let time = 1000;
+    const durable = createTaskStore({ store: createMemoryStore(), now: () => time });
+    const parent = durable.create({ id: 'adapter-parent', title: 'Parent' });
+    const child = durable.create({ id: 'adapter-child', title: 'Child', parentTaskId: parent.id });
+    durable.transition(parent.id, { status: 'running' });
+    const leased = durable.startWithExecutionLease(child.id, 'worker-adapter', 3000);
+    const guard = createDurableWorkerLeaseGuard(durable, leased, 'worker-adapter', 3000);
+    assert.equal(guard.intervalMs, 1000);
+    time += 1000;
+    guard.renew();
+    assert.ok(durable.get(child.id)!.executionLease!.expiresAt > time);
+    assert.throws(() => createDurableWorkerLeaseGuard(durable, leased, 'other-worker', 3000), VirError);
   });
