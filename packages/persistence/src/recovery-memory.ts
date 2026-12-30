@@ -4,6 +4,7 @@ import type { RecordStore } from './store.js';
 const COLLECTION = 'agent_recovery_memory';
 const MAX_RECORDS = 500;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const CATEGORIES: readonly RecoveryMemoryCategory[] = ['permission', 'not_found', 'conflict', 'timeout', 'rate_limit', 'network', 'validation', 'unknown'];
 
 export type RecoveryMemoryCategory = 'permission' | 'not_found' | 'conflict' | 'timeout' | 'rate_limit' | 'network' | 'validation' | 'unknown';
 export interface RecoveryMemoryEntry {
@@ -83,24 +84,35 @@ function validateRecord(value: unknown): RecoveryMemoryEntry {
 /** Project-scoped recovery patterns. Raw arguments and error text are never stored. */
 export function createPersistentRecoveryMemoryStore(options: { store: RecordStore; now?: () => number }): RecoveryMemoryStore {
   const now = options.now ?? Date.now;
-  const readAll = (): RecoveryMemoryEntry[] => options.store.list(COLLECTION).map(validateRecord);
+  const readAll = (): RecoveryMemoryEntry[] => {
+    const records = options.store.list(COLLECTION);
+    if (records.length > MAX_RECORDS) throw new Error('Recovery memory store exceeds its supported capacity');
+    return records.map(validateRecord);
+  };
+  const timestamp = (): number => {
+    const value = now();
+    if (!Number.isFinite(value) || value < 0) throw new Error('Recovery memory clock must return a non-negative finite timestamp');
+    return value;
+  };
   return {
     recordFailure(input) {
       const projectId = validText(input.projectId, 'projectId');
       const toolName = validText(input.toolName, 'toolName');
+      if (!CATEGORIES.includes(input.category)) throw new Error('Recovery memory category is invalid');
       const key = fingerprint(input.args);
-      const timestamp = now();
+      const currentTime = timestamp();
       let entry = readAll().find((item) => item.projectId === projectId && item.toolName === toolName && item.fingerprint === key);
       if (entry) {
-        entry.failures++; entry.category = input.category; entry.lastSeenAt = timestamp;
+        entry.failures++; if (!Number.isSafeInteger(entry.failures + 1)) throw new Error('Recovery failure counter reached its safe limit');
+        entry.category = input.category; entry.lastSeenAt = currentTime;
         options.store.put(COLLECTION, entry.id, entry, { replace: true });
       } else {
         entry = { id: 'recovery_' + randomUUID(), projectId, toolName, category: input.category,
-          fingerprint: key, failures: 1, firstSeenAt: timestamp, lastSeenAt: timestamp };
+          fingerprint: key, failures: 1, firstSeenAt: currentTime, lastSeenAt: currentTime };
         options.store.put(COLLECTION, entry.id, entry);
       }
       const all = readAll();
-      for (const item of all) if (timestamp - item.lastSeenAt > MAX_AGE_MS) {
+      for (const item of all) if (currentTime - item.lastSeenAt > MAX_AGE_MS) {
         try { options.store.delete(COLLECTION, item.id); } catch { /* concurrent cleanup */ }
       }
       const retained = readAll().sort((a, b) => b.lastSeenAt - a.lastSeenAt);
@@ -121,8 +133,8 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
       const projectId = validText(input.projectId, 'projectId');
       const limit = input.limit ?? 20;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Recovery memory limit must be between 1 and 100');
-      const timestamp = now();
-      return readAll().filter((item) => item.projectId === projectId && timestamp - item.lastSeenAt <= MAX_AGE_MS)
+      const currentTime = timestamp();
+      return readAll().filter((item) => item.projectId === projectId && currentTime - item.lastSeenAt <= MAX_AGE_MS)
         .sort((a, b) => b.failures - a.failures || b.lastSeenAt - a.lastSeenAt)
         .slice(0, limit).map((item) => structuredClone(item));
     },
