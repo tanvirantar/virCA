@@ -1210,7 +1210,7 @@ export async function runDurableOrchestration(
       const before = beforeTasks.map((task) => [task.id, task.status, task.revision].join(':')).join('|');
       const beforeRevisions = new Map(beforeTasks.map((task) => [task.id, task.revision]));
       const count = Math.min(concurrency, maxSubtasks - dispatched);
-      const wave = await Promise.all(Array.from({ length: count }, () =>
+      const wave = await Promise.allSettled(Array.from({ length: count }, () =>
         runDurableOrchestration(store, parentTaskId, worker, {
           ...options,
           concurrency: 1,
@@ -1219,11 +1219,15 @@ export async function runDurableOrchestration(
           deferParentFinalization: true,
         }),
       ));
+      // Wait for every launched runner before inspecting persisted state.
+      // A rejected runner must not short-circuit its still-running peers.
       const afterTasks = store.children(parentTaskId);
       dispatched += afterTasks.filter((task) => task.revision !== beforeRevisions.get(task.id)).length;
-      if (wave.some((result) => result.reason === 'cancelled')) reason = 'cancelled';
-      else if (wave.some((result) => result.reason === 'interrupted')) reason = 'interrupted';
-      else if (wave.some((result) => result.reason === 'failed')) reason = 'failed';
+      const rejected = wave.some((entry) => entry.status === 'rejected');
+      const results = wave.flatMap((entry) => entry.status === 'fulfilled' ? [entry.value] : []);
+      if (results.some((result) => result.reason === 'cancelled')) reason = 'cancelled';
+      else if (results.some((result) => result.reason === 'interrupted')) reason = 'interrupted';
+      else if (rejected || results.some((result) => result.reason === 'failed')) reason = 'failed';
       const after = afterTasks.map((task) => [task.id, task.status, task.revision].join(':')).join('|');
       if (before === after) {
         if (afterTasks.some((task) => task.status === 'running')) reason = 'interrupted';
