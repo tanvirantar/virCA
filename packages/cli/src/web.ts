@@ -306,22 +306,23 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         contextPercent: pct,
       };
       fs.mkdirSync(sessionsDir, { recursive: true });
-      fs.writeFileSync(path.join(sessionsDir, activeSessionId + '.json'), JSON.stringify(sess, null, 2));
-      fs.writeFileSync(lastSessionFile, JSON.stringify({ id: activeSessionId }));
+      writeAtomicJsonFile(path.join(sessionsDir, activeSessionId + '.json'), sess, 16 * 1_048_576);
+      writeAtomicJsonFile(lastSessionFile, { id: activeSessionId }, 1024);
     } catch {}
   }
   function loadLastSession() {
     try {
-      const raw = JSON.parse(fs.readFileSync(lastSessionFile, 'utf8'));
+      const raw = readBoundedJsonFile(lastSessionFile, 1024);
       // The pointer is persisted data; validate it before using it in a path.
-      activeSessionId = typeof raw?.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(raw.id)
-        ? raw.id
+      activeSessionId = raw && typeof raw === 'object' && !Array.isArray(raw) &&
+        typeof (raw as any).id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test((raw as any).id)
+        ? (raw as any).id
         : null;
     } catch { activeSessionId = null; }
     if (activeSessionId) {
       try {
-        const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, activeSessionId + '.json'), 'utf8'));
-        if (!s || s.id !== activeSessionId || !Array.isArray(s.messages)) throw new Error('Invalid legacy session snapshot');
+        const s = readBoundedJsonFile(path.join(sessionsDir, activeSessionId + '.json'), 16 * 1_048_576) as any;
+        if (!s || typeof s !== 'object' || Array.isArray(s) || s.id !== activeSessionId || !Array.isArray(s.messages)) throw new Error('Invalid legacy session snapshot');
         messages.splice(0, messages.length, ...s.messages);
         sessionTokens = s.tokens || sessionTokens;
         sessionMemory = s.memory || sessionMemory;
@@ -545,7 +546,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const validated = configModule.loadConfig({ file: { ...current, agent: { maxToolCalls } } });
         const target = configPath(dir);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, JSON.stringify(validated, null, 2) + '\n', 'utf8');
+        writeAtomicJsonFile(target, validated, 1 * 1_048_576);
         json(res, 200, { ok: true, maxToolCalls: validated.agent.maxToolCalls });
         return;
       }
@@ -857,7 +858,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               for (const file of fs.readdirSync(sessionsDir)) {
                 if (!file.endsWith('.json')) continue;
                 try {
-                  const legacy = JSON.parse(fs.readFileSync(path.join(sessionsDir, file), 'utf8'));
+                  const legacy = readBoundedJsonFile(path.join(sessionsDir, file), 16 * 1_048_576) as any;
                   if (typeof legacy?.id === 'string' && !sessionsById.has(legacy.id)) {
                     sessionsById.set(legacy.id, {
                       id: legacy.id, parent: legacy.parent ?? null,
@@ -2093,7 +2094,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const legacyPath = path.join(sessionsDir, id + '.json');
             let createdLegacyRecord = false;
             try {
-              const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+              const legacy = readBoundedJsonFile(legacyPath, 16 * 1_048_576) as any;
               if (legacy && legacy.id === id && Array.isArray(legacy.messages)) {
                 const createdAt = Number.isFinite(legacy.created) ? Number(legacy.created) : Date.now();
                 s = sessionStore.create({
@@ -2247,7 +2248,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           })));
           sessionTokens = { input: 0, output: 0 };
           sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
-          try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id })); } catch {}
+          try { writeAtomicJsonFile(lastSessionFile, { id }, 1024); } catch {}
           json(res, 200, { ok: true });
         } catch (error: any) { json(res, 500, { error: error?.message || 'session activation failed' }); }
         return;
