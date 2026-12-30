@@ -1095,3 +1095,25 @@ describe('@virca/models-department', () => {
     assert.equal(result.completed[0]!.status, 'completed');
     assert.equal(result.completed[0]!.executionLease, undefined);
   });
+
+  it('does not let a stale worker interrupt a reassigned task', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    let time = 100;
+    const backing = createMemoryStore();
+    const durable = createTaskStore({ store: backing, now: () => time });
+    const recovery = createTaskStore({ store: backing, now: () => time });
+    const plan = decomposeTask({ taskId: 'lease-takeover', subtasks: [{ id: 'reassign' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
+      time = 1200;
+      assert.equal(recovery.reapExpiredExecutionLeases().length, 1);
+      const queued = recovery.authorizeRetry(task.id);
+      const reassigned = recovery.startWithExecutionLease(task.id, 'replacement-worker', 5000, queued.revision);
+      assert.equal(reassigned.status, 'running');
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'stale result', evidenceRefs: [] };
+    }, { workerId: 'original-worker', leaseTtlMs: 1000 });
+    const current = durable.get(created.subtaskTaskIds['reassign']!)!;
+    assert.equal(result.reason, 'interrupted');
+    assert.equal(current.status, 'running');
+    assert.equal(current.executionLease?.workerId, 'replacement-worker');
+  });
