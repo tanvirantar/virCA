@@ -1345,7 +1345,7 @@ describe('@virca/models-department', () => {
 
   it('interrupts a child when its ancestor stops between lease release checks', async () => {
     let time = 1000;
-    let store: ReturnType<typeof createTaskStore>;
+    let store: any;
     let interruptDuringRelease = false;
     store = createTaskStore({ store: createMemoryStore(), now: () => {
       if (interruptDuringRelease) {
