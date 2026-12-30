@@ -213,3 +213,39 @@ describe('agent configuration resource bounds', () => {
     expectValidationError(() => loadConfig({ file: { projectRoot: 'x'.repeat(4_097) } }), 'path length');
   });
 });
+
+
+describe('provider endpoint configuration safety', () => {
+  const validProvider = {
+    kind: 'openai-compatible',
+    baseUrl: 'https://api.example.com/v1',
+    model: 'example-model',
+    apiKeyEnv: 'VIRCA_PROVIDER_KEY',
+  };
+
+  it('accepts a valid HTTPS endpoint and environment variable name', () => {
+    const cfg = loadConfig({ file: { providers: { provider: validProvider } } });
+    assert.equal(cfg.providers.provider?.baseUrl, validProvider.baseUrl);
+  });
+
+  it('rejects non-HTTP protocols, embedded credentials and URL query or fragment', () => {
+    for (const baseUrl of [
+      'file:///tmp/provider',
+      'javascript:alert(1)',
+      'https://user:password@example.com/v1',
+      'https://api.example.com/v1?token=secret',
+      'https://api.example.com/v1#fragment',
+    ]) {
+      expectValidationError(() => loadConfig({ file: { providers: { provider: { ...validProvider, baseUrl } } } }), 'baseUrl');
+    }
+  });
+
+  it('rejects malformed endpoint URLs and invalid environment variable names', () => {
+    expectValidationError(() => loadConfig({ file: { providers: { provider: { ...validProvider, baseUrl: 'not a URL' } } } }), 'HTTP(S) URL');
+    expectValidationError(() => loadConfig({ file: { providers: { provider: { ...validProvider, apiKeyEnv: 'KEY-NAME' } } } }), 'environment variable name');
+  });
+
+  it('rejects blank model identifiers', () => {
+    expectValidationError(() => loadConfig({ file: { providers: { provider: { ...validProvider, model: '   ' } } } }), 'must not be empty');
+  });
+});
