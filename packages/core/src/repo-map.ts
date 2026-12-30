@@ -170,6 +170,20 @@ function extractImports(content: string): string[] {
   return imports;
 }
 
+function readRepoSourceFile(root: string, relativePath: string): string {
+  const target = path.resolve(root, relativePath);
+  const relative = path.relative(root, target);
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return '';
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile() || stat.size > MAX_REPO_FILE_BYTES) return '';
+    return fs.readFileSync(descriptor, 'utf8');
+  } catch { return ''; }
+  finally { if (descriptor !== undefined) try { fs.closeSync(descriptor); } catch { /* best effort */ } }
+}
+
 function cachePath(root: string): string {
   return path.join(root, '.virca', 'repo-map.json');
 }
@@ -295,9 +309,8 @@ export function buildRepoMap(options: RepoMapOptions = {}): RepoMap {
   charBudget -= text.length;
 
   for (const s of selected) {
-    let content = '';
-    try { content = fs.readFileSync(path.join(root, s.path), 'utf8'); } catch { continue; }
-    if (content.length > 200000) continue;
+    const content = readRepoSourceFile(root, s.path);
+    if (!content || content.length > 200000) continue;
     const symbols = extractSymbols(content, s.path);
     const imports = extractImports(content);
     const line = `- ${s.path}${symbols.length ? ' :: ' + symbols.join(', ') : ''}${imports.length ? ' [imports: ' + imports.slice(0, 5).join(', ') + ']' : ''}\n`;
