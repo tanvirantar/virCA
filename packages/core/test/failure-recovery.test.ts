@@ -94,7 +94,9 @@ describe('run-local recovery learning ledger', () => {
     const second = recordRecoveryFailure(ledger, 'tool', cyclic, 'timeout');
     assert.notEqual(first.fingerprint, second.fingerprint);
     recordRecoverySuccess(ledger, 'tool', cyclic);
-    assert.equal(summarizeRecoveryLedger(ledger).length, 0);
+    assert.equal(ledger.entries.length, 2);
+    recordRecoverySuccess(ledger, 'tool', { valid: true });
+    assert.equal(ledger.entries.length, 2);
   });
 \n  it('bounds retained failure history', () => {
     const ledger = createRecoveryLedger();
