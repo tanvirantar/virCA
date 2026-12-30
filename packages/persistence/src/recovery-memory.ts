@@ -96,28 +96,33 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
   };
   return {
     recordFailure(input) {
+      if (!input || typeof input !== 'object') throw new Error('Recovery failure input is invalid');
       const projectId = validText(input.projectId, 'projectId');
       const toolName = validText(input.toolName, 'toolName');
       if (!CATEGORIES.includes(input.category)) throw new Error('Recovery memory category is invalid');
       const key = fingerprint(input.args);
       const currentTime = timestamp();
-      let entry = readAll().find((item) => item.projectId === projectId && item.toolName === toolName && item.fingerprint === key);
+      let records = readAll();
+      for (const stale of records.filter((item) => currentTime >= item.lastSeenAt && currentTime - item.lastSeenAt > MAX_AGE_MS)) {
+        try { options.store.delete(COLLECTION, stale.id); } catch { /* concurrent cleanup */ }
+      }
+      records = records.filter((item) => currentTime < item.lastSeenAt || currentTime - item.lastSeenAt <= MAX_AGE_MS);
+      let entry = records.find((item) => item.projectId === projectId && item.toolName === toolName && item.fingerprint === key);
       if (entry) {
-        entry.failures++; if (!Number.isSafeInteger(entry.failures + 1)) throw new Error('Recovery failure counter reached its safe limit');
-        entry.category = input.category; entry.lastSeenAt = currentTime;
+        const nextFailures = entry.failures + 1;
+        if (!Number.isSafeInteger(nextFailures)) throw new Error('Recovery failure counter reached its safe limit');
+        entry.failures = nextFailures;
+        entry.category = input.category;
+        entry.lastSeenAt = currentTime;
         options.store.put(COLLECTION, entry.id, entry, { replace: true });
       } else {
+        if (records.length >= MAX_RECORDS) {
+          const oldest = [...records].sort((a, b) => a.lastSeenAt - b.lastSeenAt)[0];
+          if (oldest) options.store.delete(COLLECTION, oldest.id);
+        }
         entry = { id: 'recovery_' + randomUUID(), projectId, toolName, category: input.category,
           fingerprint: key, failures: 1, firstSeenAt: currentTime, lastSeenAt: currentTime };
         options.store.put(COLLECTION, entry.id, entry);
-      }
-      const all = readAll();
-      for (const item of all) if (currentTime - item.lastSeenAt > MAX_AGE_MS) {
-        try { options.store.delete(COLLECTION, item.id); } catch { /* concurrent cleanup */ }
-      }
-      const retained = readAll().sort((a, b) => b.lastSeenAt - a.lastSeenAt);
-      for (const item of retained.slice(MAX_RECORDS)) {
-        try { options.store.delete(COLLECTION, item.id); } catch { /* concurrent cleanup */ }
       }
       return structuredClone(entry);
     },
