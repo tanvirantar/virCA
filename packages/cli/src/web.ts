@@ -3122,7 +3122,7 @@ h2,h3,h4{margin:8px 0;}
       <textarea id="prompt" placeholder="Ask virCA..." rows="1"></textarea>
       <input type="file" id="imgInput" accept="image/*" style="display:none" onchange="attachImage()">
       <button class="secondary" onclick="document.getElementById('imgInput').click()">Image</button>
-      <div id="imgPreview" style="display:none;"></div>
+      <div id="imgPreview" role="status" aria-live="polite" style="display:none;"></div>
       <button onclick="send()">Send</button>
       <button class="secondary" onclick="doUndo()">Undo</button>
       <button class="secondary" onclick="doRedo()">Redo</button>
@@ -3443,18 +3443,50 @@ function updateQueueHint(){
   else { el.style.display='none'; el.textContent=''; }
 }
 let attachedImageId = null;
+function setImageStatus(message, isError){
+  const pv = document.getElementById('imgPreview');
+  if(!pv) return;
+  pv.style.display = message ? 'block' : 'none';
+  pv.textContent = message || '';
+  pv.style.color = isError ? 'var(--danger, #c44)' : 'var(--muted)';
+}
 async function attachImage(){
   const inp = document.getElementById('imgInput');
   if(!inp || !inp.files || !inp.files[0]) return;
   const f = inp.files[0];
+  const maxBytes = 8 * 1024 * 1024;
+  if(f.size <= 0 || f.size > maxBytes){
+    attachedImageId = null;
+    setImageStatus('Image must be between 1 byte and 8 MiB. Choose a smaller file.', true);
+    inp.value = '';
+    return;
+  }
+  inp.disabled = true;
+  setImageStatus('Uploading image…', false);
   const reader = new FileReader();
+  const finish = () => { inp.disabled = false; inp.value = ''; };
+  reader.onerror = () => { attachedImageId = null; setImageStatus('Could not read this image file. Please choose it again.', true); finish(); };
+  reader.onabort = () => { attachedImageId = null; setImageStatus('Image reading was cancelled. Please try again.', true); finish(); };
   reader.onload = async (e) => {
-    const b64 = String(e.target.result || '').split(',')[1] || '';
+    const dataUrl = String(e.target && e.target.result || '');
+    const comma = dataUrl.indexOf(',');
+    const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+    if(!b64){ attachedImageId = null; setImageStatus('The selected file could not be encoded as an image.', true); finish(); return; }
     try {
       const r = await fetch('/api/attach/image?token='+TOKEN, { method:'POST', headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN}, body: JSON.stringify({ image: b64, name: f.name }) });
-      const j = await r.json();
-      if(j.id){ attachedImageId = j.id; const pv = document.getElementById('imgPreview'); if(pv){ pv.style.display='block'; pv.textContent = 'Attached: ' + f.name; } }
-    } catch {}
+      let j = {};
+      try { j = await r.json(); } catch {}
+      if(!r.ok || !j.id){
+        attachedImageId = null;
+        setImageStatus((j && j.error) || 'Image upload failed. Please try again.', true);
+      } else {
+        attachedImageId = j.id;
+        setImageStatus('Attached: ' + f.name, false);
+      }
+    } catch {
+      attachedImageId = null;
+      setImageStatus('Image upload failed because the server could not be reached. Please try again.', true);
+    } finally { finish(); }
   };
   reader.readAsDataURL(f);
 }
