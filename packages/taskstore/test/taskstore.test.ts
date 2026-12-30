@@ -507,6 +507,20 @@ describe('@virca/taskstore - store', () => {
     assert.equal(authorized.state, 'ready');
   });
 
+  it('rejects malformed legacy progress entries before appending', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing });
+    const task = ts.create({ assignmentId: 'legacy-progress', department: 'engineering', capability: 'build', correlationId: 'legacy-progress' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    const record = backing.get('tasks', task.id) as any;
+    record.progress = [{ at: Number.NaN, message: 'legacy event' }];
+    backing.put('tasks', task.id, record);
+    assert.throws(() => ts.recordProgress(task.id, 'new event'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_PROGRESS_HISTORY_INVALID');
+    assert.equal((backing.get('tasks', task.id) as any).progress[0].message, 'legacy event');
+  });
+
   it('recovers tasks without exceeding progress limits or rewriting malformed history', () => {
     const fullStore = createMemoryStore();
     const fullTasks = createTaskStore({ store: fullStore, clock: () => 3000 });
