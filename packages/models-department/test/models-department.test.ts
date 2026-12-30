@@ -1135,8 +1135,8 @@ describe('@virca/models-department', () => {
     assert.equal(result.completed[0]!.status, 'completed');
   });
 
-  it('refuses parent completion until every child has completed successfully', () => {
-    const { createTaskStore } = require('@virca/persistence') as typeof import('@virca/persistence');
+  it('refuses parent completion until every child has completed successfully', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
     const plan = decomposeTask({ taskId: 'parent-completion-guard', subtasks: [{ id: 'first' }, { id: 'second' }] });
     const created = createDurableOrchestration({ plan, store: durable });
