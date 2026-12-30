@@ -1155,3 +1155,29 @@ describe('@virca/models-department', () => {
     assert.equal(inspectDurableOrchestration(durable, created.parent.id).canComplete, true);
     assert.equal(completeDurableOrchestration(durable, created.parent.id, { ok: true }).status, 'completed');
   });
+
+  it('keeps the parent stopped if a reviewed child retry races with parent recovery', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'recovery-ordering', subtasks: [{ id: 'retry-me' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const childId = created.subtaskTaskIds['retry-me']!;
+    durable.transition(childId, { status: 'running' });
+    durable.transition(childId, { status: 'failed', error: { message: 'worker failed' } });
+    const parent = durable.get(created.parent.id)!;
+    durable.transition(parent.id, { status: 'failed', error: { message: 'child failed' } });
+    const failingStore = {
+      ...durable,
+      authorizeRetry(id: string, expectedRevision?: number) {
+        if (id === parent.id) throw new VirError('simulated parent revision race');
+        return durable.authorizeRetry(id, expectedRevision);
+      },
+    };
+    assert.throws(() => resumeDurableOrchestration(failingStore, parent.id, [childId]), VirError);
+    assert.equal(durable.get(parent.id)?.status, 'failed');
+    assert.equal(durable.get(childId)?.status, 'queued');
+    const resumed = resumeDurableOrchestration(durable, parent.id);
+    assert.equal(resumed.parent.status, 'running');
+    assert.equal(durable.get(childId)?.status, 'queued');
+  });
