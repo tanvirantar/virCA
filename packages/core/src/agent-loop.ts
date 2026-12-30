@@ -677,7 +677,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (let callIndex = 0; callIndex < calls.length; callIndex++) {
       const call = calls[callIndex]!;
-      const queuedSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+      const queuedSteering = (readSteeringMessages(options.steeringMessages);
       if (Array.isArray(queuedSteering) && queuedSteering.length > 0) {
         for (const steering of queuedSteering) {
           const content = 'Steering: ' + String(steering);
@@ -799,7 +799,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
       // Steering may arrive while an approval prompt is open. Re-check it
       // after approval and before starting the protected side effect.
-      const postApprovalSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+      const postApprovalSteering = (readSteeringMessages(options.steeringMessages);
       if (Array.isArray(postApprovalSteering) && postApprovalSteering.length > 0) {
         for (const steering of postApprovalSteering) {
           const content = 'Steering: ' + String(steering);
