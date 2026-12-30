@@ -76,14 +76,28 @@ export function createTuiState(opts: { cols?: number; rows?: number; url?: strin
   };
 }
 
+export const TUI_MAX_INPUT_CHARS = 32_768;
+export const TUI_MAX_STREAM_CHARS = 256_000;
+export const TUI_MAX_MESSAGES = 200;
+export const TUI_MAX_ACTIVITY = 100;
+export const TUI_MAX_DIFFS = 100;
+
+/** Remove terminal control sequences from untrusted model, tool, and project text. */
+export function sanitizeTerminalText(value: unknown, maxLength = 32_768): string {
+  return String(value ?? '')
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\\\)?/g, '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')
+    .slice(0, Math.max(0, maxLength));
+}
+
 export function reduce(state: TuiState, action: any): TuiState {
   const s = { ...state };
   switch (action.type) {
     case 'resize':
       s.cols = action.cols; s.rows = action.rows; return s;
     case 'input':
-      s.input = s.input.slice(0, s.cursor) + action.ch + s.input.slice(s.cursor);
-      s.cursor += action.ch.length; return s;
+      { const ch = sanitizeTerminalText(action.ch, TUI_MAX_INPUT_CHARS); if (s.input.length + ch.length > TUI_MAX_INPUT_CHARS) return s; s.input = s.input.slice(0, s.cursor) + ch + s.input.slice(s.cursor); s.cursor += ch.length; return s; }
     case 'backspace':
       if (s.cursor > 0) { s.input = s.input.slice(0, s.cursor - 1) + s.input.slice(s.cursor); s.cursor--; } return s;
     case 'cursorLeft':
@@ -93,13 +107,13 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'clearInput':
       s.input = ''; s.cursor = 0; return s;
     case 'setMessages':
-      s.messages = action.messages ?? s.messages; return s;
+      s.messages = Array.isArray(action.messages) ? action.messages.slice(-TUI_MAX_MESSAGES) : s.messages; return s;
     case 'addMessage':
-      s.messages = [...s.messages, action.message]; return s;
+      s.messages = [...s.messages, action.message].slice(-TUI_MAX_MESSAGES); return s;
     case 'setActivity':
-      s.activity = action.activity ?? s.activity; return s;
+      s.activity = Array.isArray(action.activity) ? action.activity.slice(-TUI_MAX_ACTIVITY) : s.activity; return s;
     case 'addActivity':
-      s.activity = [...s.activity, action.text]; return s;
+      s.activity = [...s.activity, sanitizeTerminalText(action.text, 4_096)].slice(-TUI_MAX_ACTIVITY); return s;
     case 'setTasks':
       s.tasks = action.tasks ?? s.tasks; return s;
     case 'setApprovals':
@@ -128,7 +142,7 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'stream':
       {
         const chunk = String(action.text ?? action.chunk ?? action.delta ?? action.content ?? '');
-        s.streamingText += chunk; s.streamText = s.streamingText; s.streamedText = s.streamingText; return s;
+        if (s.streamingText.length + chunk.length > TUI_MAX_STREAM_CHARS) return s; s.streamingText += chunk; s.streamText = s.streamingText; s.streamedText = s.streamingText; return s;
       }
     case 'endStream':
     case 'streamEnd':
@@ -142,7 +156,7 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'setChanges':
       {
         const d = action.diffs ?? action.changedFiles ?? action.fileDiffs ?? action.changes ?? action.files ?? [];
-        s.diffs = Array.isArray(d) ? d : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+        s.diffs = Array.isArray(d) ? d.slice(0, TUI_MAX_DIFFS) : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
       }
     case 'addDiff':
     case 'addDiffs':
@@ -150,7 +164,7 @@ export function reduce(state: TuiState, action: any): TuiState {
       {
         const d = action.diff ?? action.changedFile ?? action.file ?? action.diffs ?? action.changedFiles ?? action.files;
         const arr = Array.isArray(d) ? d : (d ? [d] : []);
-        s.diffs = [...s.diffs, ...arr]; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+        s.diffs = [...s.diffs, ...arr].slice(0, TUI_MAX_DIFFS); s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
       }
     case 'clearDiffs':
     case 'clearChanges':
@@ -177,7 +191,7 @@ export function reduce(state: TuiState, action: any): TuiState {
 
 function wrap(text: string, width: number): string[] {
   const out: string[] = [];
-  for (const line of text.split('\n')) {
+  for (const line of sanitizeTerminalText(text).split('\n')) {
     if (line.length <= width) { out.push(line); continue; }
     let i = 0;
     while (i < line.length) { out.push(line.slice(i, i + width)); i += width; }
@@ -190,11 +204,11 @@ export function render(state: TuiState): string {
   const rows = Math.max(10, state.rows);
   const lines: string[] = [];
   const header = `virCA  ${state.dir}`;
-  lines.push(header.slice(0, cols));
+  lines.push(sanitizeTerminalText(header, cols));
   const sub = `${state.url ? state.url : 'local'}  ${state.status}`;
-  lines.push(sub.slice(0, cols));
+  lines.push(sanitizeTerminalText(sub, cols));
   const providerLine = `folder: ${state.dir}  provider/model: ${state.tasks.length} tasks`;
-  lines.push(providerLine.slice(0, cols));
+  lines.push(sanitizeTerminalText(providerLine, cols));
 
   const chatHeight = rows - 6;
   const chatLines: string[] = [];
@@ -211,7 +225,7 @@ export function render(state: TuiState): string {
   if (Array.isArray(state.diffs) && state.diffs.length > 0) {
     chatLines.push('Changed files:');
     for (const d of state.diffs) {
-      chatLines.push(`  ${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}`);
+      chatLines.push(sanitizeTerminalText(`  ${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}`, cols));
     }
     if (state.selectedDiff) {
       const sd = state.selectedDiff;
@@ -228,7 +242,7 @@ export function render(state: TuiState): string {
     lines.push((view[i] ?? '').padEnd(cols));
   }
   // input line
-  const inputLine = state.input;
+  const inputLine = sanitizeTerminalText(state.input, TUI_MAX_INPUT_CHARS);
   const cursorPos = state.cursor;
   const before = inputLine.slice(0, cursorPos);
   const after = inputLine.slice(cursorPos);
