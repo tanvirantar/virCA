@@ -20,6 +20,8 @@ describe('conversation intent classification', () => {
       "Never push this branch.",
       "You should not install dependencies.",
       "Avoid editing the README.",
+      "You must not remove the configuration file.",
+      "I should not create a deployment.",
     ]) {
       assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
     }
@@ -36,6 +38,7 @@ describe('conversation intent classification', () => {
       "এটা চালাও না",
       "file ta delete koro na",
       "command ta run koro na",
+      "file ta edit korish na",
     ]) {
       assert.notEqual(classifyConversationIntent(prompt).intent, 'delegated_action', prompt);
     }
