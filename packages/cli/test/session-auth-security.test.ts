@@ -43,6 +43,17 @@ describe('provider auth file safety', () => {
     }
   });
 
+  it('bounds atomic JSON writes and preserves the previous file on rejection', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-json-write-limit-'));
+    const target = path.join(root, 'state.json');
+    try {
+      writeAtomicJsonFile(target, { value: 'safe' }, 128);
+      assert.throws(() => writeAtomicJsonFile(target, { value: 'x'.repeat(256) }, 128), /write limit/);
+      assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { value: 'safe' });
+      assert.deepEqual(fs.readdirSync(root), ['state.json']);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('writes normalized auth atomically with owner-only permissions', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-write-'));
     const authFile = path.join(root, 'auth.json');
