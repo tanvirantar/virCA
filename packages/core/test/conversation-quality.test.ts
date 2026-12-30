@@ -363,6 +363,46 @@ describe('conversation quality routing', () => {
     assert.match(result.finalText, /Reconsidered/);
   });
 
+
+  it('keeps plain-text write failures out of success evidence and requests a corrected final answer', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-plain-text-write-failure-'));
+    const requests: any[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          return {
+            modelId: request.modelId,
+            text: '',
+            toolCalls: [{ id: 'write-1', name: 'write_file', arguments: JSON.stringify({ path: 'result.txt', content: 'expected' }) }],
+          };
+        }
+        if (requests.length === 2) {
+          return { modelId: request.modelId, text: 'The file was created successfully.' };
+        }
+        return { modelId: request.modelId, text: 'The write failed; the file was not created. The permission error needs to be resolved before retrying.' };
+      },
+    };
+    const result = await runAgentLoop({
+      provider,
+      root,
+      prompt: 'Create result.txt with the expected content.',
+      tools: [{
+        name: 'write_file',
+        description: 'Write a file',
+        parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } } },
+        handler: () => 'Error: permission denied',
+      }],
+      maxSteps: 4,
+      timeoutMs: 5000,
+    });
+
+    assert.equal(requests.length, 3);
+    assert.match(String(requests[2].messages.at(-1)?.content ?? ''), /Do not claim success for failed, denied, or cancelled operations/);
+    assert.match(result.finalText, /write failed/i);
+    assert.equal(fs.existsSync(path.join(root, 'result.txt')), false);
+  });
+
   it('avoids stale hard-coded capability claims and guides natural conversation', () => {
     const prompt = buildAgentPrompt({ root: process.cwd() });
     assert.ok(prompt.includes('Capability accuracy contract:'));
