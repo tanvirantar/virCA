@@ -43,11 +43,12 @@ describe('@virca/cli - agent settings API', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-web-security-'));
     const web = await createWebServer({ port: 0, dir });
     try {
-      const ui = await fetch(`http://127.0.0.1:${web.port}/?token=${web.token}`);
-      const api = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`);
+      // Deadlines must be active immediately after listen, before the first request.
       assert.equal(web.server.headersTimeout, 60_000);
       assert.equal(web.server.requestTimeout, 120_000);
       assert.equal(web.server.keepAliveTimeout, 5_000);
+      const ui = await fetch(`http://127.0.0.1:${web.port}/?token=${web.token}`);
+      const api = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`);
       for (const response of [ui, api]) {
         assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
         assert.equal(response.headers.get('x-frame-options'), 'DENY');
