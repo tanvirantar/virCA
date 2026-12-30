@@ -276,7 +276,6 @@ describe('@virca/worker - runBounded', () => {
     assert.equal(result.error?.code, 'CANCELLED');
   });
 
-});
 
   it('renews a durable lease during worker execution', async () => {
     let renewals = 0;
@@ -419,3 +418,26 @@ describe('@virca/worker - runBounded', () => {
     assert.equal(result.status, 'cancelled');
     assert.equal(executed, false);
   });
+  it('honors timeout while draining a pending heartbeat before handoff', async () => {
+    let renewals = 0;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 130));
+      return 'must-not-hang';
+    } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'heartbeat-drain-timeout',
+      timeoutMs: 180,
+      lease: { intervalMs: 100, renew: () => {
+        renewals++;
+        if (renewals >= 2) return new Promise<void>(() => {});
+      } },
+    });
+    assert.ok(renewals >= 2);
+    assert.equal(result.status, 'timeout');
+    assert.equal(result.output, undefined);
+    assert.equal(result.error?.code, 'TIMEOUT');
+  });
+
+});
