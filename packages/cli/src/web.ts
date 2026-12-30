@@ -2562,6 +2562,14 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       json(res, 404, { error: 'not found' });
     } catch (e: any) {
+      // A route may fail after beginning a streamed/partial response. Never
+      // attempt a second writeHead in that case; terminate the broken response
+      // cleanly so the client can recover instead of triggering another error.
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) {
+        res.destroy(e instanceof Error ? e : undefined);
+        return;
+      }
       const status = e instanceof RequestBodyError ? e.status : 500;
       json(res, status, { error: e?.message ?? String(e) });
     }
