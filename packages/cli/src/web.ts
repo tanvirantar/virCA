@@ -1596,12 +1596,16 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const pid = body?.providerId || auth?.activeProviderId;
         const p = (auth?.providers ?? []).find((x: any) => x.id === pid) ?? (auth?.providers ?? [])[0];
         if (!p) { json(res, 404, { error: 'not found' }); return; }
+        if (body?.model !== undefined && typeof body.model !== 'string') { json(res, 400, { error: 'Model name must be text.' }); return; }
+        if (body?.enabled !== undefined && typeof body.enabled !== 'boolean') { json(res, 400, { error: 'Model enabled state must be a boolean.' }); return; }
         const model = String(body?.model ?? '');
         const enabled = body?.enabled !== false;
         if (!model) { json(res, 400, { error: 'model required' }); return; }
+        if (model.length > 256) { json(res, 400, { error: 'Model name must be at most 256 characters.' }); return; }
         if (!Array.isArray(p.models)) p.models = [];
         if (!Array.isArray(p.disabledModels)) p.disabledModels = [];
         if (enabled) {
+          if (!p.models.includes(model) && p.models.length >= 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
           if (!p.models.includes(model)) p.models.push(model);
           p.disabledModels = p.disabledModels.filter((m: string) => m !== model);
         } else {
