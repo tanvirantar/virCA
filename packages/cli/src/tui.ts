@@ -85,7 +85,7 @@ export const TUI_MAX_DIFFS = 100;
 /** Remove terminal control sequences from untrusted model, tool, and project text. */
 export function sanitizeTerminalText(value: unknown, maxLength = 32_768): string {
   return String(value ?? '')
-    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\\\)?/g, '')
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\|$)/g, '')
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')
     .slice(0, Math.max(0, maxLength));
@@ -259,13 +259,35 @@ function regPath(dir: string): string {
   return path.join(os.homedir(), '.virCA', 'servers', crypto.createHash('sha1').update(dir).digest('hex') + '.json');
 }
 
-async function readRegistry(dir: string): Promise<any | null> {
-  try { return JSON.parse(fs.readFileSync(regPath(dir), 'utf8')); } catch { return null; }
+export function validateServerRegistry(value: unknown): value is { port: number; token: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Number.isInteger(record.port) && Number(record.port) >= 1 && Number(record.port) <= 65_535
+    && typeof record.token === 'string' && /^[a-f0-9]{32}$/i.test(record.token);
 }
 
-async function tryAttach(info: any): Promise<boolean> {
+async function readRegistry(dir: string): Promise<{ port: number; token: string } | null> {
+  const file = regPath(dir);
+  let fd: number | undefined;
   try {
-    const r = await fetch(`http://127.0.0.1:${info.port}/api/state?token=${info.token}`);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16_384) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.size > 16_384 || opened.ino !== stat.ino || opened.dev !== stat.dev) return null;
+    const raw = fs.readFileSync(fd, 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    return validateServerRegistry(parsed) ? parsed : null;
+  } catch { return null; }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+async function tryAttach(info: unknown): Promise<boolean> {
+  if (!validateServerRegistry(info)) return false;
+  try {
+    const r = await fetch(`http://127.0.0.1:${info.port}/api/state?token=${info.token}`, {
+      signal: AbortSignal.timeout(1_500),
+    });
     return r.ok;
   } catch { return false; }
 }
