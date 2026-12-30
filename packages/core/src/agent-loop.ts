@@ -703,8 +703,27 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         if (options.onToolResult) options.onToolResult(name, r);
         break;
       }
-      let args: any = {};
-      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = {}; }
+      let args: any;
+      let argumentError: string | undefined;
+      try {
+        args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments;
+        if (!args || typeof args !== 'object' || Array.isArray(args) ||
+            (Object.getPrototypeOf(args) !== Object.prototype && Object.getPrototypeOf(args) !== null)) {
+          argumentError = 'tool arguments must be a JSON object';
+        }
+      } catch {
+        args = {};
+        argumentError = 'tool arguments contain malformed JSON';
+      }
+      if (argumentError) {
+        const result = { ok: false, error: argumentError, code: 'INVALID_TOOL_ARGUMENTS' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+        persistNewMessages();
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+        toolCalls.push({ id: call.id, name, arguments: {}, result });
+        if (options.onToolResult) options.onToolResult(name, result);
+        continue;
+      }
       if (options.onToolCall) options.onToolCall(name, args);
 
       const tool = toolByName.get(name) ?? (handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
