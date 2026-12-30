@@ -311,6 +311,21 @@ describe('conversation quality routing', () => {
   });
 
 
+  it('keeps the conversation usable when a steering source fails or returns invalid entries', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-steering-source-error-'));
+    let reads = 0;
+    const provider = { invoke: async (request: any) => {
+      reads += 1;
+      return { modelId: request.modelId, text: 'The response remains available.' };
+    } };
+    const result = await runAgentLoop({
+      provider, root, prompt: 'Answer normally.',
+      steeringMessages: () => { throw new Error('temporary queue failure'); },
+      maxSteps: 1, timeoutMs: 5000,
+    });
+    assert.equal(reads, 1);
+    assert.equal(result.finalText, 'The response remains available.');
+  });
   it('stops the remaining tool batch when steering arrives during a tool execution', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-tool-steering-'));
     const pending: string[] = [];
