@@ -95,7 +95,7 @@ function parseArgs(argv: string[]) {
 function boundedIntegerFlag(flags: Record<string, string | boolean>, name: string, fallback: number, min: number, max: number): number {
   const raw = flags[name];
   if (raw === undefined) return fallback;
-  if (typeof raw !== 'string' || !/^\\d+$/.test(raw)) failUsage(`--${name} must be an integer between ${min} and ${max}`);
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) failUsage(`--${name} must be an integer between ${min} and ${max}`);
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     failUsage(`--${name} must be an integer between ${min} and ${max}`);
@@ -1022,7 +1022,7 @@ async function cmdGit(argv: string[]) {
     process.exit(0);
   }
   if (sub === 'log') {
-    process.stdout.write(core.gitLog(dir, { limit: flags.limit ? Number(flags.limit) : 10 }).stdout + '\n');
+    process.stdout.write(core.gitLog(dir, { limit: boundedIntegerFlag(flags, 'limit', 10, 1, 1000) }).stdout + '\n');
     process.exit(0);
   }
   if (sub === 'commit') {
