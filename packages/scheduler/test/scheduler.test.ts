@@ -312,4 +312,56 @@ describe('@virca/scheduler - scheduler', () => {
     assert.ok(checkpoints.includes('completed'));
   });
 
+  it('rejects malformed recovery node states and unsafe attempt counts', () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'safe' });
+    for (const prior of [
+      { id: 'safe', state: 'unknown' as any, attempts: 0 },
+      { id: 'safe', state: 'completed' as const, attempts: Number.MAX_SAFE_INTEGER + 1 },
+      { id: 'safe', state: 'completed' as const, attempts: 0, error: 42 as any },
+    ]) {
+      assert.throws(() => createScheduler({
+        graph, concurrency: 1,
+        resumeFrom: { state: 'running', nodes: [prior] },
+        runner: async () => undefined,
+      }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_RECOVERY_SNAPSHOT');
+    }
+  });
+
+  it('fails closed and settles workers when snapshot persistence fails', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'not-started' });
+    let invoked = false;
+    const scheduler = createScheduler({
+      graph,
+      concurrency: 1,
+      onSnapshot: (snapshot) => {
+        if (snapshot.nodes.some((node) => node.state === 'running')) throw new Error('disk unavailable');
+      },
+      runner: async () => { invoked = true; },
+    });
+    await assert.rejects(scheduler.run(), (error: unknown) =>
+      error instanceof VirError && error.code === 'SCHEDULER_CHECKPOINT_FAILED');
+    assert.equal(invoked, false);
+    assert.equal(scheduler.snapshot().state, 'failed');
+  });
+
+  it('rejects concurrent or repeated run calls', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'slow' });
+    const scheduler = createScheduler({
+      graph, concurrency: 1,
+      runner: async (_id, context) => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        assert.equal(context.signal.aborted, false);
+      },
+    });
+    const first = scheduler.run();
+    await assert.rejects(scheduler.run(), (error: unknown) =>
+      error instanceof VirError && error.code === 'SCHEDULER_ALREADY_STARTED');
+    await first;
+    await assert.rejects(scheduler.run(), (error: unknown) =>
+      error instanceof VirError && error.code === 'SCHEDULER_ALREADY_STARTED');
+  });
+
 });
