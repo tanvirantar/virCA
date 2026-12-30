@@ -792,6 +792,23 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('fails export rather than silently dropping nested undefined values', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-nested-undefined-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('items', 'nested-record', { nested: { value: undefined } });
+      assert.throws(
+        () => exportSnapshot({ store: source, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(existsSync(snapshotPath), false);
+      assert.deepEqual(source.ids('items'), ['nested-record']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects collection names that cannot be restored safely during export', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-unsafe-export-'));
     const snapshotPath = join(dir, 'snapshot.json');
