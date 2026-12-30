@@ -380,6 +380,8 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(source, /The attached image reference is invalid/);
       assert.match(source, /The attached image is no longer available/);
       assert.match(source, /The attached image could not be read safely/);
+      assert.match(source, /no longer matches its image format/);
+      assert.match(source, /validSignature/);
       assert.match(ui, /imageUploadInProgress = false; inp\.disabled = false/);
       assert.match(ui, /Please wait for the image upload to finish before sending this message/);
       assert.match(ui, /try \{\s*reader\.readAsDataURL\(f\);\s*\} catch/);
