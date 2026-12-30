@@ -69,6 +69,66 @@ export function readBoundedJsonFile(filePath: string, maxBytes = 1_048_576): unk
   finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
 }
 
+export function readBoundedTextFile(filePath: string, maxBytes = 5 * 1_048_576): string | null | undefined {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) return null;
+  let descriptor: number | undefined;
+  try {
+    let parent: fs.Stats;
+    try { parent = fs.lstatSync(path.dirname(filePath)); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
+    if (!parent.isDirectory() || parent.isSymbolicLink()) return null;
+    let before: fs.Stats;
+    try { before = fs.lstatSync(filePath); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null;
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size !== before.size || opened.size > maxBytes ||
+        (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return null;
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let total = 0;
+    while (total < bytes.length) {
+      const count = fs.readSync(descriptor, bytes, total, bytes.length - total, null);
+      if (count === 0) break;
+      total += count;
+    }
+    if (total > maxBytes || total !== opened.size) return null;
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total));
+  } catch { return null; }
+  finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
+}
+
+export function appendBoundedJsonLine(filePath: string, value: unknown, maxBytes = 5 * 1_048_576): boolean {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) return false;
+  let line: string;
+  try { line = JSON.stringify(value) + '\n'; } catch { return false; }
+  const bytes = Buffer.from(line, 'utf8');
+  if (bytes.length > maxBytes) return false;
+  let descriptor: number | undefined;
+  try {
+    const directory = path.dirname(filePath);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const parent = fs.lstatSync(directory);
+    if (!parent.isDirectory() || parent.isSymbolicLink()) return false;
+    let before: fs.Stats | undefined;
+    try { before = fs.lstatSync(filePath); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') return false; }
+    if (before && (!before.isFile() || before.isSymbolicLink() || before.size + bytes.length > maxBytes)) return false;
+    descriptor = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size + bytes.length > maxBytes ||
+        (before && before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return false;
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = fs.writeSync(descriptor, bytes, offset, bytes.length - offset, null);
+      if (written <= 0) return false;
+      offset += written;
+    }
+    return true;
+  } catch { return false; }
+  finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
+}
+
 export function writeAtomicJsonFile(filePath: string, value: unknown, maxBytes = 16 * 1_048_576): void {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) throw new Error('Invalid JSON write limit');
   let serialized: string | undefined;
