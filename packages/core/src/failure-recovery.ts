@@ -220,9 +220,14 @@ export function recordRecoveryFailure(
     ledger.entries.push(entry);
   }
   entry.failures++;
-  entry.lastFailure = String(failure && typeof failure === 'object'
-    ? (failure as any).error ?? (failure as any).message ?? category
-    : failure ?? category).slice(0, 300);
+  try {
+    const detail = failure && typeof failure === 'object'
+      ? (failure as any).error ?? (failure as any).message ?? category
+      : failure ?? category;
+    entry.lastFailure = (typeof detail === 'string' ? detail : String(detail)).slice(0, 300);
+  } catch {
+    entry.lastFailure = category;
+  }
   if (ledger.entries.length > 50) ledger.entries.splice(0, ledger.entries.length - 50);
   return entry;
 }
