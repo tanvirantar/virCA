@@ -240,7 +240,7 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   return [...new Set(ids)];
 }
 
-export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;closeAllConnections:()=>void;runtime:any}> {
+export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:(callback?: (error?: Error) => void)=>void;closeAllConnections:()=>void;runtime:any}> {
   const token = crypto.randomBytes(16).toString('hex');
   const dir = path.resolve(opts.dir ?? process.cwd());
   if (opts.port !== undefined && (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65_535)) {
@@ -2611,11 +2611,18 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
   try { writeAtomicJsonFile(regPath, { dir, port, token, pid: process.pid }, 4096); } catch {}
   let closeStarted = false;
-  const close = () => {
-    if (closeStarted) return;
+  const close = (callback?: (error?: Error) => void) => {
+    if (closeStarted) {
+      if (callback) {
+        if (server.listening) server.close(callback);
+        else callback();
+      }
+      return;
+    }
     closeStarted = true;
     try { fs.unlinkSync(regPath); } catch { /* Registry entry may already be absent. */ }
-    if (server.listening) server.close();
+    if (server.listening) server.close(callback);
+    else callback?.();
   };
   shutdownServer = close;
   const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
@@ -4814,10 +4821,12 @@ export async function runWebServer(opts: WebOptions = {}): Promise<void> {
       stopping = true;
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
-      close();
-      // Let Node drain in-flight requests and close the listener naturally;
-      // process.exit() here would cut off active user work and final responses.
-      resolve();
+      // Resolve only after Node confirms that all in-flight HTTP requests have
+      // drained and the listener is fully closed.
+      close((error) => {
+        if (error) process.stderr.write('virCA Web UI shutdown error: ' + error.message + '\\n');
+        resolve();
+      });
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
