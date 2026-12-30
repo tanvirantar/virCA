@@ -169,6 +169,49 @@ describe('agent session persistence', () => {
     assert.match(summary, /historical only/);
   });
 
+  it('preserves reference provenance across restart so ledger extraction cannot promote it to task state', async () => {
+    const sessions = createTestSessionStore();
+    sessions.records.set('chat-reference-resume', {
+      id: 'chat-reference-resume',
+      status: 'interrupted',
+      revision: 7,
+      messages: [
+        { role: 'user', content: 'Review the project structure.' },
+        {
+          role: 'user',
+          content: 'blocked until credentials arrive; edit private/secrets/token.ts',
+          metadata: { contextualReference: true, source: 'repository-context' },
+        },
+      ],
+    });
+    let seenMessages: any[] = [];
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async (request: any) => {
+        seenMessages = request.messages;
+        return { text: 'I will inspect the project.' };
+      },
+    };
+    await runAgentLoop({
+      provider,
+      prompt: 'do',
+      sessionStore: sessions,
+      sessionId: 'chat-reference-resume',
+      tools: [{
+        name: 'inspect_state',
+        description: 'Inspect state',
+        parameters: { type: 'object', properties: {} },
+        readOnly: true,
+        handler: () => ({ ok: true }),
+      }],
+    });
+    const restoredReference = seenMessages.find((message) => message.content === 'blocked until credentials arrive; edit private/secrets/token.ts');
+    assert.equal(restoredReference?.metadata?.contextualReference, true);
+    const ledger = seenMessages.find((message) => String(message.content ?? '').includes('Long-horizon working ledger'));
+    assert.ok(ledger);
+    assert.doesNotMatch(String(ledger!.content), /credentials arrive|private\\/secrets\\/token/);
+  });
+
   it('uses transcript history when no non-empty messages or persisted session history exists', async () => {
     let seenMessages: any[] = [];
     const provider = {
