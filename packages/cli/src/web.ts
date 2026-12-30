@@ -1824,7 +1824,20 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             let imageBytes: Buffer | undefined;
             for (const candidate of names) {
               const buf = readBoundedBufferFile(candidate, 8 * 1_048_576);
-              if (buf) { imageBytes = buf; break; }
+              if (buf) {
+                const ext = path.extname(candidate).toLowerCase();
+                const validSignature =
+                  (ext === '.png' && buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+                  (ext === '.jpg' && buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ||
+                  (ext === '.webp' && buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') ||
+                  (ext === '.gif' && buf.length >= 6 && /^GIF8[79]a$/.test(buf.toString('ascii', 0, 6)));
+                if (!validSignature) {
+                  json(res, 400, { error: 'The attached image file no longer matches its image format. Please attach it again.' });
+                  return;
+                }
+                imageBytes = buf;
+                break;
+              }
             }
             if (!imageBytes) {
               json(res, 404, { error: 'The attached image is no longer available. Please attach it again and resend your message.' });
