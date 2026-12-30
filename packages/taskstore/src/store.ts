@@ -83,6 +83,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   const store = options.store;
   const clock = options.clock ?? (() => Date.now());
   const collection = 'tasks';
+  const maxProgressEntries = 10_000;
+  const maxProgressMessageLength = 8_192;
 
   function clone<T>(v: T): T {
     return structuredClone(v);
@@ -357,6 +359,18 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       assertRunningAncestors(rec);
       if (rec.state !== 'running') {
         throw new VirError('Progress can only be recorded while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      }
+      if (typeof message !== 'string' || message.length > maxProgressMessageLength) {
+        throw new VirError('Task progress message must be a string no longer than 8192 characters', {
+          code: 'TASK_PROGRESS_MESSAGE_INVALID', category: 'validation', retryable: false,
+          details: { maxLength: maxProgressMessageLength },
+        });
+      }
+      if (rec.progress.length >= maxProgressEntries) {
+        throw new VirError('Task progress history reached its storage limit', {
+          code: 'TASK_PROGRESS_LIMIT_REACHED', category: 'validation', retryable: false,
+          details: { maxEntries: maxProgressEntries },
+        });
       }
       rec.progress.push({ at: clock(), message });
       rec.updatedAt = clock();
