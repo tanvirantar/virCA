@@ -550,6 +550,15 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           const previousResumeState = rec.resumeState && typeof rec.resumeState === 'object'
             ? clone(rec.resumeState as Record<string, unknown>)
             : {};
+          const recoveryMessage = 'recovered on startup; task is blocked pending explicit resume';
+          const validProgress = Array.isArray(rec.progress) && rec.progress.every((entry) =>
+            entry && typeof entry === 'object' && typeof entry.message === 'string');
+          const progressCharacters = validProgress
+            ? rec.progress.reduce((total, entry) => total + entry.message.length, 0)
+            : Number.POSITIVE_INFINITY;
+          const canAppendRecoveryEvent = validProgress &&
+            rec.progress.length < maxProgressEntries &&
+            progressCharacters + recoveryMessage.length <= maxProgressTotalCharacters;
           const next: TaskRecord = {
             ...rec,
             state: 'blocked',
@@ -560,12 +569,17 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
                 recoveredAt,
                 previousState: 'running',
                 attempts: rec.attempts,
-                progressCount: rec.progress.length,
+                progressCount: Array.isArray(rec.progress) ? rec.progress.length : 0,
+                ...(canAppendRecoveryEvent ? {} : {
+                  progressNotice: 'Recovery was recorded in task metadata; progress history was preserved because it was malformed or at its configured storage limit.',
+                }),
               },
               resumable: true,
             },
             resumable: true,
-            progress: [...rec.progress, { at: recoveredAt, message: 'recovered on startup; task is blocked pending explicit resume' }],
+            ...(canAppendRecoveryEvent ? {
+              progress: [...rec.progress, { at: recoveredAt, message: recoveryMessage }],
+            } : {}),
             updatedAt: recoveredAt,
           };
           try {
