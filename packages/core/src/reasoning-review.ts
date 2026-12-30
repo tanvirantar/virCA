@@ -88,8 +88,8 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
       later?.name === call.name &&
       later.arguments !== undefined &&
       stableArguments(later.arguments) === stableArguments(call.arguments) &&
-      later.result !== undefined && later.result !== null &&
-      !isToolFailureResult(later.result));
+      isRecord(later.result) &&
+      isExplicitlySuccessfulToolResult(later.result));
     if (!recovered && !failedToolNames.includes(name)) failedToolNames.push(name);
   }
   const issues: string[] = [];
