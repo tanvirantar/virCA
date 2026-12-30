@@ -32,6 +32,15 @@ describe('@virca/team', () => {
     const a2 = t.delegateWork('w2');
     assert.notEqual(a1.childId, a2.childId);
   });
+  it('round-robins equal-load Team Leaders', () => {
+    const team = createTeam({ id: 'team1', name: 'Team', ulId: 'ul1', defaultCapacity: 4 });
+    team.registerTL('tl1', 4);
+    team.registerTL('tl2', 4);
+    assert.deepEqual(
+      [team.delegateWork('w1').childId, team.delegateWork('w2').childId, team.delegateWork('w3').childId, team.delegateWork('w4').childId],
+      ['tl1', 'tl2', 'tl1', 'tl2'],
+    );
+  });
   it('reassigns work', () => {
     const t = createTeam({ id: 'team1', name: 'Team', ulId: 'ul1', defaultCapacity: 2 });
     t.registerTL('tl1', 2);
