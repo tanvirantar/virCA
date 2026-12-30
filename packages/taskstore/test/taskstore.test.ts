@@ -354,6 +354,16 @@ describe('@virca/taskstore - store', () => {
     assert.deepEqual((updated.resumeState as any).completedSteps, ['change', 'verify']);
   });
 
+  it('rejects uncloneable resume checkpoint payloads with a typed validation error', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 7891 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
+    assert.throws(() => ts.setResumeState(task.id, { completedSteps: ['inspect'], callback: () => undefined }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_RESUME_STATE_NOT_CLONEABLE' && error.category === 'validation');
+    const stored = ts.get(task.id)!;
+    assert.equal(stored.revision, task.revision);
+    assert.equal(stored.resumeState, undefined);
+  });
+
   it('isolates nested resume checkpoint metadata from caller mutations', () => {
     const ts = createTaskStore({ store: createMemoryStore(), clock: () => 7890 });
     const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
