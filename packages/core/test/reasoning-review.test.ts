@@ -116,6 +116,23 @@ describe('reasoning review', () => {
   });
 
 
+
+  it('compares cyclic operation arguments without crashing final review', () => {
+    const first: Record<string, unknown> = { path: 'report.txt' };
+    first.self = first;
+    const retry: Record<string, unknown> = { path: 'report.txt' };
+    retry.self = retry;
+    const review = reviewReasoningDraft({
+      draft: 'The file was created successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: first, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: retry, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, true);
+    assert.deepEqual(review.failedToolNames, []);
+  });
+
   it('does not clear a failed operation from an opaque later result', () => {
     const args = { path: 'report.txt', content: 'final' };
     const review = reviewReasoningDraft({
