@@ -146,6 +146,39 @@ describe('@virca/taskstore - store', () => {
     assert.deepEqual((resumed.resumeState as any).filesChanged, ['src/export.ts']);
   });
 
+  it('clears stale errors and records verification state in checkpoint updates', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 4567 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    ts.setResumeState(task.id, { lastError: 'previous failure', verificationStatus: 'failed', recovery: { decision: 'retry' } });
+    const updated = ts.setResumeState(task.id, { lastError: null, verificationStatus: 'passed', completedSteps: ['change', 'verify'] });
+    assert.equal(updated.lastError, undefined);
+    assert.equal(updated.verificationStatus, 'passed');
+    assert.deepEqual((updated.resumeState as any).recovery, { decision: 'retry' });
+    assert.deepEqual((updated.resumeState as any).completedSteps, ['change', 'verify']);
+  });
+
+  it('only reopens completed tasks when verification recovery is explicitly pending', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 5678 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    ts.setResult(task.id, { ok: true });
+    ts.setResumeState(task.id, { resumable: true, verificationStatus: 'unknown' });
+    ts.setState(task.id, 'completed');
+    assert.throws(() => ts.reopen(task.id), VirError);
+    const recoveryTasks = createTaskStore({ store: createMemoryStore(), clock: () => 5679 });
+    const recoverable = recoveryTasks.create({ assignmentId: 'a2', department: 'd1', capability: 'build', correlationId: 'c2' });
+    recoveryTasks.setState(recoverable.id, 'ready');
+    recoveryTasks.setState(recoverable.id, 'running');
+    recoveryTasks.setResult(recoverable.id, { ok: true });
+    recoveryTasks.setResumeState(recoverable.id, { resumable: true, verificationStatus: 'unknown' });
+    recoveryTasks.setState(recoverable.id, 'completed');
+    const reopened = recoveryTasks.reopen(recoverable.id);
+    assert.equal(reopened.state, 'ready');
+  });
+
   it('requires explicit retry authorization for an interrupted task', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
