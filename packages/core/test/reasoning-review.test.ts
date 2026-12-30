@@ -133,6 +133,36 @@ describe('reasoning review', () => {
     assert.deepEqual(review.failedToolNames, []);
   });
 
+  it('does not reconcile cyclic operation arguments, even when both graphs look alike', () => {
+    const first: Record<string, unknown> = { path: 'report.txt' };
+    first.self = first;
+    const retry: Record<string, unknown> = { path: 'report.txt' };
+    retry.self = retry;
+    const review = reviewReasoningDraft({
+      draft: 'The file was created successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: first, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: retry, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
+  it('does not reconcile oversized argument containers by comparing only a prefix', () => {
+    const first = Object.fromEntries(Array.from({ length: 1_001 }, (_, index) => [`key${index}`, index]));
+    const retry = { ...first, key1000: 'different operation' };
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: first, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: retry, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
   it('does not clear a failed operation from an opaque later result', () => {
     const args = { path: 'report.txt', content: 'final' };
     const review = reviewReasoningDraft({
