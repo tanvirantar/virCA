@@ -229,3 +229,16 @@ describe('TUI output safety and resource bounds', () => {
     assert.equal(state.diffs.length, 100);
   });
 });
+
+
+describe('TUI server registry validation', () => {
+  it('accepts only bounded loopback server credentials', async () => {
+    const { validateServerRegistry } = await import('../src/tui.js');
+    assert.equal(validateServerRegistry({ port: 3210, token: 'a'.repeat(32) }), true);
+    assert.equal(validateServerRegistry({ port: 0, token: 'a'.repeat(32) }), false);
+    assert.equal(validateServerRegistry({ port: 65_536, token: 'a'.repeat(32) }), false);
+    assert.equal(validateServerRegistry({ port: 3210, token: 'short' }), false);
+    assert.equal(validateServerRegistry({ port: '3210', token: 'a'.repeat(32) }), false);
+    assert.equal(validateServerRegistry(null), false);
+  });
+});
