@@ -445,6 +445,15 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /Active combo not found/);
       assert.match(webSource, /Model name must be at most 256 characters/);
       assert.match(webSource, /A combo must contain between 1 and 32 steps/);
+      assert.match(webSource, /function normalizeComboSteps/);
+      assert.match(webSource, /Combo enabled state must be a boolean/);
+      assert.match(webSource, /A maximum of 64 combos is supported/);
+      assert.match(webSource, /const updated = \{ \.\.\.p \}/);
+      assert.match(webSource, /const updatedModels = Array\.isArray\(updated\.models\)/);
+      assert.match(webSource, /if \(body\.steps !== undefined\)/);
+      assert.match(webSource, /let nextSteps: any\[\] \| undefined/);
+      assert.match(webSource, /if \(normalized\.error\) \{ json\(res, 400, \{ error: normalized\.error \}\); return; \}/);
+
       assert.match(webSource, /Combo name must be 1–120 characters/);
       assert.match(webSource, /Unsupported combo strategy/);
       assert.match(webSource, /Combo steps contain invalid provider, model, weight or enabled values/);
