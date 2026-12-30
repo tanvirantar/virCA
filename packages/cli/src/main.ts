@@ -731,12 +731,23 @@ async function cmdSession(argv: string[]) {
     const source = path.resolve(String(file));
     let raw: string;
     try {
-      const stat = fs.statSync(source);
-      if (!stat.isFile() || stat.size > 20 * 1024 * 1024) failUsage('Session import file must be a regular file no larger than 20 MiB');
-      raw = fs.readFileSync(source, 'utf8');
+      const stat = fs.lstatSync(source);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 20 * 1024 * 1024) {
+        failUsage('Session import file must be a regular, non-symlink file no larger than 20 MiB');
+      }
+      const descriptor = fs.openSync(source, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      try {
+        const opened = fs.fstatSync(descriptor);
+        if (!opened.isFile() || opened.size !== stat.size || opened.size > 20 * 1024 * 1024) {
+          failUsage('Session import file changed or exceeded the 20 MiB limit');
+        }
+        raw = fs.readFileSync(descriptor, 'utf8');
+      } finally {
+        fs.closeSync(descriptor);
+      }
     } catch (error) {
       if (error instanceof Error && error.message.includes('Session import file')) throw error;
-      process.stderr.write('session import file could not be read\n');
+      process.stderr.write('session import file could not be read\\n');
       process.exit(1);
     }
     let record: any;
