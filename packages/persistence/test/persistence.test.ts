@@ -915,6 +915,41 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects circular values with a clear export failure', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-circular-'));
+    try {
+      const value: Record<string, unknown> = {};
+      value['self'] = value;
+      const source = createMemoryStore();
+      source.put('items', 'circular', value);
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('allows repeated shared references when every path stays within the depth limit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-shared-safe-'));
+    try {
+      const shared = { value: 'preserved' };
+      const source = createMemoryStore();
+      source.put('items', 'shared', { left: shared, right: shared });
+      const snapshotPath = join(dir, 'snapshot.json');
+      exportSnapshot({ store: source, path: snapshotPath });
+      const restored = createMemoryStore();
+      importSnapshot({ store: restored, path: snapshotPath });
+      assert.deepEqual(restored.get('items', 'shared'), {
+        left: { value: 'preserved' },
+        right: { value: 'preserved' },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rechecks shared object references at their deepest serialized path', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-shared-depth-'));
     try {
