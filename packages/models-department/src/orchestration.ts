@@ -1224,32 +1224,31 @@ export async function runDurableOrchestration(
       if (wave.some((result) => result.reason === 'cancelled')) reason = 'cancelled';
       else if (wave.some((result) => result.reason === 'interrupted')) reason = 'interrupted';
       else if (wave.some((result) => result.reason === 'failed')) reason = 'failed';
-      const after = store.children(parentTaskId).map((task) => [task.id, task.status, task.revision].join(':')).join('|');
+      const after = afterTasks.map((task) => [task.id, task.status, task.revision].join(':')).join('|');
       if (before === after) {
-        if (store.children(parentTaskId).some((task) => task.status === 'running')) reason = 'interrupted';
+        if (afterTasks.some((task) => task.status === 'running')) reason = 'interrupted';
         break;
       }
       if (reason !== 'completed') break;
     }
-    if (!options.deferParentFinalization) {
     if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) reason = 'limit';
-      parent = store.get(parentTaskId)!;
-      const state = inspectDurableOrchestration(store, parentTaskId);
-      const externallyRunning = state.running.length > 0;
-      if (reason === 'cancelled' && parent.status === 'running' && !externallyRunning) {
-        parent = store.transition(parentTaskId, { status: 'interrupted', expectedRevision: parent.revision, reason: 'parallel orchestration cancelled; review interrupted work before resuming' });
-      } else if (reason === 'failed' && parent.status === 'running' && !externallyRunning) {
-        parent = store.transition(parentTaskId, { status: 'failed', expectedRevision: parent.revision, error: { message: 'One or more parallel workers failed; inspect child records and explicitly authorize retries', retryable: true }, reason: 'parallel orchestration stopped after worker failure' });
-      } else if (reason === 'completed' && state.canComplete && state.completed.length === store.children(parentTaskId).length) {
-        parent = completeDurableOrchestration(store, parentTaskId, { completedSubtasks: state.completed.length, results: state.completed.map((task) => ({ taskId: task.id, result: task.result })) });
-      } else if (externallyRunning && reason === 'completed') {
-        reason = 'interrupted';
-      }
-      const finalState = inspectDurableOrchestration(store, parentTaskId);
-      return freezeCopy({ parent: store.get(parentTaskId)!, completed: finalState.completed, failed: finalState.failed, interrupted: finalState.interrupted, cancelled: finalState.cancelled, reason }) as RunDurableOrchestrationResult;
+    parent = store.get(parentTaskId)!;
+    const state = inspectDurableOrchestration(store, parentTaskId);
+    const externallyRunning = state.running.length > 0;
+    if (reason === 'cancelled' && parent.status === 'running' && !externallyRunning) {
+      parent = store.transition(parentTaskId, { status: 'interrupted', expectedRevision: parent.revision, reason: 'parallel orchestration cancelled; review interrupted work before resuming' });
+    } else if (reason === 'failed' && parent.status === 'running' && !externallyRunning) {
+      parent = store.transition(parentTaskId, { status: 'failed', expectedRevision: parent.revision, error: { message: 'One or more parallel workers failed; inspect child records and explicitly authorize retries', retryable: true }, reason: 'parallel orchestration stopped after worker failure' });
+    } else if (reason === 'completed' && state.canComplete && state.completed.length === store.children(parentTaskId).length) {
+      parent = completeDurableOrchestration(store, parentTaskId, { completedSubtasks: state.completed.length, results: state.completed.map((task) => ({ taskId: task.id, result: task.result })) });
+    } else if (externallyRunning && reason === 'completed') {
+      reason = 'interrupted';
     }
-  
-    const completed: import('@virca/persistence').TaskRecord[] = [];
+    const finalState = inspectDurableOrchestration(store, parentTaskId);
+    return freezeCopy({ parent: store.get(parentTaskId)!, completed: finalState.completed, failed: finalState.failed, interrupted: finalState.interrupted, cancelled: finalState.cancelled, reason }) as RunDurableOrchestrationResult;
+  }
+
+  const completed: import('@virca/persistence').TaskRecord[] = [];
     const failed: import('@virca/persistence').TaskRecord[] = [];
     const interrupted: import('@virca/persistence').TaskRecord[] = [];
     const cancelled: import('@virca/persistence').TaskRecord[] = [];
@@ -1408,42 +1407,44 @@ export async function runDurableOrchestration(
       }
     }
   
+    if (!options.deferParentFinalization) {
     if (dispatched >= maxSubtasks && reason === 'completed' && readyDurableSubtasks(store, parentTaskId).length > 0) {
-      reason = 'limit';
-    }
-  
-    if (reason === 'cancelled') {
-      parent = store.get(parentTaskId)!;
-      if (parent.status === 'running') parent = store.transition(parentTaskId, {
-        status: 'interrupted', expectedRevision: parent.revision,
-        reason: 'orchestration cancelled; explicitly review and requeue interrupted work before resuming',
-      });
-    } else if (reason === 'failed') {
-      parent = store.get(parentTaskId)!;
-      if (parent.status === 'running') parent = store.transition(parentTaskId, {
-        status: 'failed', expectedRevision: parent.revision,
-        error: { message: 'One or more orchestration workers failed; inspect child task records and explicitly authorize retries before resuming', retryable: true },
-        reason: 'orchestration stopped after worker failure',
-      });
-    } else if (reason === 'interrupted') {
-      parent = store.get(parentTaskId)!;
-    } else if (reason === 'limit') {
-      parent = store.get(parentTaskId)!;
-    } else {
-      const status = inspectDurableOrchestration(store, parentTaskId);
-      if (status.failed.length || status.cancelled.length || status.interrupted.length) {
-        reason = 'failed';
+        reason = 'limit';
+      }
+    
+      if (reason === 'cancelled') {
+        parent = store.get(parentTaskId)!;
+        if (parent.status === 'running') parent = store.transition(parentTaskId, {
+          status: 'interrupted', expectedRevision: parent.revision,
+          reason: 'orchestration cancelled; explicitly review and requeue interrupted work before resuming',
+        });
+      } else if (reason === 'failed') {
         parent = store.get(parentTaskId)!;
         if (parent.status === 'running') parent = store.transition(parentTaskId, {
           status: 'failed', expectedRevision: parent.revision,
-          error: { message: 'Orchestration contains failed, cancelled, or interrupted subtasks', retryable: true },
-          reason: 'orchestration has unresolved terminal child outcomes',
+          error: { message: 'One or more orchestration workers failed; inspect child task records and explicitly authorize retries before resuming', retryable: true },
+          reason: 'orchestration stopped after worker failure',
         });
-      } else if (status.canComplete && status.completed.length === store.children(parentTaskId).length) {
-        parent = completeDurableOrchestration(store, parentTaskId, {
-          completedSubtasks: status.completed.length,
-          results: status.completed.map((task) => ({ taskId: task.id, result: task.result })),
-        });
+      } else if (reason === 'interrupted') {
+        parent = store.get(parentTaskId)!;
+      } else if (reason === 'limit') {
+        parent = store.get(parentTaskId)!;
+      } else {
+        const status = inspectDurableOrchestration(store, parentTaskId);
+        if (status.failed.length || status.cancelled.length || status.interrupted.length) {
+          reason = 'failed';
+          parent = store.get(parentTaskId)!;
+          if (parent.status === 'running') parent = store.transition(parentTaskId, {
+            status: 'failed', expectedRevision: parent.revision,
+            error: { message: 'Orchestration contains failed, cancelled, or interrupted subtasks', retryable: true },
+            reason: 'orchestration has unresolved terminal child outcomes',
+          });
+        } else if (status.canComplete && status.completed.length === store.children(parentTaskId).length) {
+          parent = completeDurableOrchestration(store, parentTaskId, {
+            completedSubtasks: status.completed.length,
+            results: status.completed.map((task) => ({ taskId: task.id, result: task.result })),
+          });
+        }
       }
     }
   }
