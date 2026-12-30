@@ -4815,8 +4815,9 @@ export async function runWebServer(opts: WebOptions = {}): Promise<void> {
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
       close();
+      // Let Node drain in-flight requests and close the listener naturally;
+      // process.exit() here would cut off active user work and final responses.
       resolve();
-      process.exit(0);
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
