@@ -103,12 +103,17 @@ function isExplicitlySuccessfulToolResult(result: Record<string, unknown>): bool
 }
 
 function successfulEvidence(toolResults: ReasoningReviewInput['toolResults'], pattern: RegExp): boolean {
-  return (toolResults ?? []).some((call) => {
-    if (!pattern.test(String(call?.name ?? ''))) return false;
-    const result = call?.result;
-    if (!isRecord(result)) return false;
-    return isExplicitlySuccessfulToolResult(result);
-  });
+  // Tool results are recorded in execution order. The latest matching result is
+  // authoritative: an earlier success must not mask a later retry/failure.
+  let latestMatchingResult: unknown;
+  let found = false;
+  for (const call of toolResults ?? []) {
+    pattern.lastIndex = 0;
+    if (!pattern.test(String(call?.name ?? ''))) continue;
+    latestMatchingResult = call?.result;
+    found = true;
+  }
+  return found && isRecord(latestMatchingResult) && isExplicitlySuccessfulToolResult(latestMatchingResult);
 }
 
 /**
