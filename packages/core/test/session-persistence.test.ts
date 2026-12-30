@@ -161,9 +161,12 @@ describe('agent session persistence', () => {
       }],
     });
     const context = seenMessages.map((message) => String(message.content ?? '')).join('\\n');
-    assert.match(context, /JSON format/);
-    assert.match(context, /preserve every column/);
-    assert.doesNotMatch(context, /CSV format/);
+    const summary = context.split('Earlier conversation summary')[1] ?? '';
+    const activeConstraints = summary.split('Explicit user constraints')[1]?.split('Decisions and implementation direction')[0] ?? '';
+    assert.match(activeConstraints, /JSON format/);
+    assert.match(activeConstraints, /preserve every column/);
+    assert.doesNotMatch(activeConstraints, /CSV format/);
+    assert.match(summary, /historical only/);
   });
 
   it('uses transcript history when no non-empty messages or persisted session history exists', async () => {
