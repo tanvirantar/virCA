@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VirError } from '@virca/core';
@@ -753,6 +753,23 @@ describe('@virca/persistence - Backup', () => {
       importSnapshot({ store: s2, path });
       assert.equal(s2.list('items').length, 2);
       assert.deepEqual(s2.get('items', 'a'), { n: 7 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails snapshot export rather than silently dropping the reserved formatVersion collection', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-reserved-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('formatVersion', 'important-record', { value: 'must-not-disappear' });
+      assert.throws(
+        () => exportSnapshot({ store: source, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(existsSync(snapshotPath), false);
+      assert.deepEqual(source.get('formatVersion', 'important-record'), { value: 'must-not-disappear' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
