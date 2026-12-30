@@ -133,6 +133,7 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
         }
         if (seen.has(id)) fail(`Snapshot record id is duplicated in '${collection}': ${id}`);
         seen.add(id);
+        assertNoUndefined(item, `${collection}/${id}`);
         records.push({ collection, id, value: item });
       }
       continue;
@@ -144,7 +145,8 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
     if (collectionEntries.length > MAX_RECORDS_PER_COLLECTION) fail(`Snapshot collection '${collection}' contains too many records`);
     if (records.length + collectionEntries.length > MAX_RECORDS) fail('Snapshot contains too many records');
     for (const [id, item] of collectionEntries) {
-      if (!id.trim() || id.length > MAX_NAME_LENGTH) fail(`Snapshot record in '${collection}' has blank id`);
+      if (!id.trim() || id.length > MAX_NAME_LENGTH) fail(`Snapshot record in '${collection}' has an invalid id`);
+      assertNoUndefined(item, `${collection}/${id}`);
       records.push({ collection, id, value: item });
     }
   }
