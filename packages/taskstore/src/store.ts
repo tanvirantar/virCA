@@ -137,8 +137,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     reopen(id) {
       const rec = load(id);
-      if (rec.state === 'completed') {
-        throw new VirError('Cannot reopen a completed task', { code: 'INVALID_STATE', category: 'validation', retryable: false });
+      if (rec.state === 'completed' && !(rec.resumable === true && rec.verificationStatus !== 'passed')) {
+        throw new VirError('Cannot reopen a completed task without pending verification recovery', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
       if (rec.state !== 'ready' && rec.state !== 'running') {
         rec.state = 'ready';
@@ -226,14 +226,22 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const previous = rec.resumeState && typeof rec.resumeState === 'object' && !Array.isArray(rec.resumeState)
         ? clone(rec.resumeState as Record<string, unknown>)
         : {};
-      const next = state && typeof state === 'object' && !Array.isArray(state)
-        ? { ...previous, ...(clone(state) as Record<string, unknown>) }
+      const patch = state && typeof state === 'object' && !Array.isArray(state)
+        ? Object.fromEntries(Object.entries(clone(state) as Record<string, unknown>).filter(([, value]) => value !== undefined))
         : state;
+      const next = patch && typeof patch === 'object' && !Array.isArray(patch)
+        ? { ...previous, ...(patch as Record<string, unknown>) }
+        : patch;
       rec.resumeState = next;
       rec.completedSteps = (state as any)?.completedSteps ?? rec.completedSteps;
       rec.filesChanged = (state as any)?.filesChanged ?? rec.filesChanged;
       rec.pendingApprovals = (state as any)?.pendingApprovals ?? rec.pendingApprovals;
-      rec.lastError = (state as any)?.lastError ?? rec.lastError;
+      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(state, 'lastError')) {
+        rec.lastError = (state as any).lastError ?? undefined;
+      }
+      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(state, 'verificationStatus')) {
+        rec.verificationStatus = (state as any).verificationStatus;
+      }
       rec.snapshotId = (state as any)?.snapshotId ?? rec.snapshotId;
       rec.goal = (state as any)?.goal ?? rec.goal;
       rec.resumable = (state as any)?.resumable ?? true;
