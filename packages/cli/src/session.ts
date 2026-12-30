@@ -98,6 +98,74 @@ export function readBoundedTextFile(filePath: string, maxBytes = 5 * 1_048_576):
   finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
 }
 
+export function writeAtomicBufferFile(filePath: string, data: Buffer, maxBytes = 8 * 1_048_576): void {
+  if (!Buffer.isBuffer(data) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576 || data.length > maxBytes) {
+    throw new Error('Binary file exceeds the write limit');
+  }
+  const directory = path.dirname(filePath);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const parent = fs.lstatSync(directory);
+  if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('Refusing to write through a non-real directory');
+  let existing: fs.Stats | undefined;
+  try { existing = fs.lstatSync(filePath); }
+  catch (error) { if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error; }
+  if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error('Refusing to replace an unsafe file');
+  const temporary = path.join(directory, `.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    let offset = 0;
+    while (offset < data.length) {
+      const written = fs.writeSync(descriptor, data, offset, data.length - offset, offset);
+      if (written <= 0) throw new Error('Unable to complete binary file write');
+      offset += written;
+    }
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    if (existing) {
+      const current = fs.lstatSync(filePath);
+      if (!current.isFile() || current.isSymbolicLink() || (existing.ino !== 0 && current.ino !== 0 && (existing.dev !== current.dev || existing.ino !== current.ino))) {
+        throw new Error('Target file changed during write');
+      }
+    }
+    fs.renameSync(temporary, filePath);
+    try { const dirFd = fs.openSync(directory, fs.constants.O_RDONLY); try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); } } catch {}
+  } catch (error) {
+    if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} }
+    try { fs.unlinkSync(temporary); } catch {}
+    throw error;
+  }
+}
+
+export function readBoundedBufferFile(filePath: string, maxBytes = 8 * 1_048_576): Buffer | null | undefined {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) return null;
+  let descriptor: number | undefined;
+  try {
+    let parent: fs.Stats;
+    try { parent = fs.lstatSync(path.dirname(filePath)); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
+    if (!parent.isDirectory() || parent.isSymbolicLink()) return null;
+    let before: fs.Stats;
+    try { before = fs.lstatSync(filePath); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null;
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size !== before.size || opened.size > maxBytes ||
+        (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return null;
+    const output = Buffer.alloc(opened.size);
+    let offset = 0;
+    while (offset < output.length) {
+      const count = fs.readSync(descriptor, output, offset, output.length - offset, offset);
+      if (count <= 0) return null;
+      offset += count;
+    }
+    return output;
+  } catch { return null; }
+  finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
+}
+
 export function appendBoundedJsonLine(filePath: string, value: unknown, maxBytes = 5 * 1_048_576): boolean {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) return false;
   let line: string;
