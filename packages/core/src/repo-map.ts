@@ -176,6 +176,10 @@ function readRepoSourceFile(root: string, relativePath: string): string {
   if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return '';
   let descriptor: number | undefined;
   try {
+    const realRoot = fs.realpathSync(root);
+    const realParent = fs.realpathSync(path.dirname(target));
+    const parentRelative = path.relative(realRoot, realParent);
+    if (parentRelative === '..' || parentRelative.startsWith('..' + path.sep) || path.isAbsolute(parentRelative)) return '';
     descriptor = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(descriptor);
     if (!stat.isFile() || stat.size > MAX_REPO_FILE_BYTES) return '';
