@@ -114,6 +114,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         cause,
       });
     }
+    if (!record || typeof record !== 'object' || Array.isArray(record) ||
+        typeof record.id !== 'string' || record.id.length === 0 || record.id !== taskId ||
+        !['queued', 'ready', 'running', 'blocked', 'completed', 'failed', 'cancelled'].includes(record.state)) {
+      throw new VirError('Stored task record has an invalid identity or state shape', {
+        code: 'TASK_RECORD_INVALID',
+        category: 'storage',
+        retryable: false,
+        details: { taskId },
+      });
+    }
     if (record.revision !== undefined &&
         (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
       throw new VirError('Stored task revision metadata is invalid', {
