@@ -790,6 +790,9 @@ export function createAgentLoopDurableCandidateWorker(
   const workerId = options.workerId ?? `orchestrator-worker:${randomUUID()}`;
   const leaseTtlMs = options.leaseTtlMs ?? 60_000;
   if (!workerId.trim() || !Number.isSafeInteger(leaseTtlMs) || leaseTtlMs < 1000 || leaseTtlMs > 24 * 60 * 60 * 1000) fail('workerId and leaseTtlMs must define a valid execution lease');
+  const workerId = options.workerId ?? `orchestrator-worker:${randomUUID()}`;
+  const leaseTtlMs = options.leaseTtlMs ?? 60_000;
+  if (!workerId.trim() || !Number.isSafeInteger(leaseTtlMs) || leaseTtlMs < 1000 || leaseTtlMs > 24 * 60 * 60 * 1000) fail('workerId and leaseTtlMs must define a valid execution lease');
   if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 2) {
     fail('candidate maxCandidates must be a safe integer of at least 2');
   }
@@ -1202,7 +1205,7 @@ export async function runDurableOrchestration(
         const batch = await options.candidateWorker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal });
         if (!batch || !Array.isArray(batch.candidates)) fail('candidate worker must return a candidate array');
         if (batch.candidates.length > maxCandidates) fail('candidate count exceeds maxCandidates (' + maxCandidates + ')');
-        if (options.signal?.aborted) throw new Error('orchestration cancelled after candidate collection');
+        if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after candidate collection');
         const subtaskId = typeof task.metadata?.subtaskId === 'string' ? task.metadata.subtaskId : task.id;
         const decision = reconcile({ subtaskId, candidates: batch.candidates });
         // Use the normalized IDs accepted by reconciliation so whitespace or
@@ -1228,7 +1231,7 @@ export async function runDurableOrchestration(
             candidates: decision.synthesisCandidates!,
             signal: workerController.signal,
           });
-          if (options.signal?.aborted) throw new Error('orchestration cancelled after synthesis');
+          if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled after synthesis');
           const expectedSources = decision.synthesisCandidates!.map((candidate) => candidate.modelId).sort();
           const actualSources = Array.isArray(synthesized?.sourceModelIds) ? [...synthesized.sourceModelIds].sort() : [];
           if (synthesized.subtaskId !== subtaskId || typeof synthesized.modelId !== 'string' ||
@@ -1254,15 +1257,15 @@ export async function runDurableOrchestration(
         handoff = validateHandoff({ subtaskId, output, evidenceRefs });
       } else {
         if (!worker) fail('worker callback is unavailable');
-        handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: options.signal }));
+        handoff = validateHandoff(await worker({ parentTaskId, task: freezeCopy(task), signal: workerController.signal }));
       }
-      if (options.signal?.aborted) {
+      if (workerController.signal.aborted) {
         const latest = store.get(task.id);
         if (latest?.status === 'running') interrupted.push(store.transition(task.id, {
           status: 'interrupted', expectedRevision: latest.revision,
           reason: 'orchestration cancelled after worker returned; result was not accepted',
         }));
-        reason = 'cancelled';
+        reason = leaseLost ? 'interrupted' : 'cancelled';
         break;
       }
       if (options.verifier) {
@@ -1271,7 +1274,7 @@ export async function runDurableOrchestration(
           ...(disallowedVerifierIds.length ? { excludedModelIds: [...disallowedVerifierIds] } : {}),
           signal: workerController.signal,
         });
-        if (options.signal?.aborted) throw new Error('orchestration cancelled during independent verification');
+        if (workerController.signal.aborted) throw new Error('worker lease lost or orchestration cancelled during independent verification');
         const checked = validateHandoff({ ...handoff, verification });
         const producerId = isPlainObject(handoff.output) && typeof handoff.output.modelId === 'string' ? handoff.output.modelId : undefined;
         if ((producerId && checked.verification!.verifierId === producerId) ||
