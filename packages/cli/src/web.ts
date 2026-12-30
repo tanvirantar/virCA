@@ -47,7 +47,7 @@ async function createProviderInstance(p: any) {
 }
 function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignore */ } }
 
-function normalizeOAuthConnections(value: unknown): Record<string, any> {
+export function normalizeOAuthConnections(value: unknown): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const output: Record<string, any> = {};
   for (const [id, connection] of Object.entries(value as Record<string, unknown>).slice(0, 128)) {
@@ -69,7 +69,7 @@ function normalizeOAuthConnections(value: unknown): Record<string, any> {
   return output;
 }
 
-function publicOAuthResult(result: any): any {
+export function publicOAuthResult(result: any): any {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return { status: 'error', error: 'Invalid OAuth provider response' };
   const safe: Record<string, unknown> = {};
   for (const key of ['status', 'connected', 'verificationUri', 'verificationUrl', 'userCode', 'user_code', 'expiresIn', 'interval', 'message', 'error', 'error_description']) {
@@ -2436,13 +2436,14 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
         function loadConns2(): Record<string, any> {
           const stored = readBoundedJsonFile(connFile, 1_048_576);
-          return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, any> : {};
+          return normalizeOAuthConnections(stored);
         }
         function saveConns2(connections: Record<string, any>): void {
           writeAtomicJsonFile(connFile, connections);
         }
-        let cfg: any = { id: pid };
-        try { const { OAUTH_PROVIDERS } = await import('@virca/oauth'); cfg = (OAUTH_PROVIDERS as any[]).find((p: any) => p.id === pid) || cfg; } catch {}
+        let cfg: any = null;
+        try { const { OAUTH_PROVIDERS } = await import('@virca/oauth'); cfg = (OAUTH_PROVIDERS as any[]).find((p: any) => p.id === pid) ?? null; } catch {}
+        if (!cfg) { json(res, 404, { error: 'provider not found' }); return; }
         const conns = loadConns2();
         let c = conns[pid];
         // auto-refresh before use if expired
