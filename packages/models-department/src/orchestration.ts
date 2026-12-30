@@ -2414,6 +2414,7 @@ export async function runDurableOrchestration(
         if (!leaseLost && latest?.status === 'running') interrupted.push(store.transition(task.id, {
           status: 'interrupted', expectedRevision: latest.revision,
           reason: 'orchestration cancelled after worker returned; result was not accepted',
+          workerId, leaseToken,
         }));
         reason = leaseLost ? 'interrupted' : 'cancelled';
         break;
@@ -2443,19 +2444,29 @@ export async function runDurableOrchestration(
       if (leaseLost || (error instanceof VirError && error.code === 'TASK_LEASE_LOST')) { reason = 'interrupted'; break; }
       const message = error instanceof Error ? error.message : String(error);
       if (latest?.status === 'running') {
-        if (options.signal?.aborted) {
-          interrupted.push(store.transition(task.id, {
-            status: 'interrupted', expectedRevision: latest.revision,
-            reason: 'worker interrupted by orchestration cancellation',
-          }));
-          reason = 'cancelled';
-        } else {
-          failed.push(store.transition(task.id, {
-            status: 'failed', expectedRevision: latest.revision,
-            error: { message, retryable: false },
-            reason: 'worker execution or handoff failed',
-          }));
-          reason = 'failed';
+        try {
+          if (options.signal?.aborted) {
+            interrupted.push(store.transition(task.id, {
+              status: 'interrupted', expectedRevision: latest.revision,
+              reason: 'worker interrupted by orchestration cancellation',
+              workerId, leaseToken,
+            }));
+            reason = 'cancelled';
+          } else {
+            failed.push(store.transition(task.id, {
+              status: 'failed', expectedRevision: latest.revision,
+              error: { message, retryable: false },
+              reason: 'worker execution or handoff failed',
+              workerId, leaseToken,
+            }));
+            reason = 'failed';
+          }
+        } catch (transitionError) {
+          if (transitionError instanceof VirError && transitionError.code === 'TASK_LEASE_LOST') {
+            reason = 'interrupted';
+          } else {
+            throw transitionError;
+          }
         }
       } else {
         reason = options.signal?.aborted ? 'cancelled' : 'failed';
