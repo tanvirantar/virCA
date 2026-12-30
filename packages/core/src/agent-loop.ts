@@ -436,7 +436,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
     }
   }
-  const messages: any[] = options.messages ? [...options.messages] : [...restoredSessionMessages];
+  // Empty caller arrays are common in resumed runtimes; treat them as absent so\n  // durable session history (or an explicitly supplied transcript) still reaches\n  // the model. Prefer explicit non-empty messages, then restored session history,\n  // then transcript-only history when no durable session exists.\n  const messages: any[] = options.messages?.length\n    ? [...options.messages]\n    : restoredSessionMessages.length\n      ? [...restoredSessionMessages]\n      : options.transcript?.length\n        ? [...options.transcript]\n        : [];
   if (options.prompt?.trim()) {
     const intent = classifyConversationIntent(options.prompt, messages);
     untrustedContextParts.push(formatConversationIntentHint(intent));
