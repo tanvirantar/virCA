@@ -60,7 +60,9 @@ const MAX_APPROVALS = 10_000;
 const MAX_APPROVAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const store = new Map<string, Approval>();
   if (backing) {
-    for (const raw of backing.list(COLLECTION)) {
+    const persisted = backing.list(COLLECTION);
+    if (persisted.length > MAX_APPROVALS) fail('Persisted approval store exceeds its supported capacity');
+    for (const raw of persisted) {
       const ap = cloneApproval(raw as Approval);
       store.set(ap.id, ap);
     }
