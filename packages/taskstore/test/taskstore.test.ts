@@ -9,6 +9,24 @@ import { createTaskStore } from '../src/index.js';
 import { canTransition, assertTransition, ALLOWED_TRANSITIONS } from '../src/state.js';
 
 describe('@virca/taskstore - state', () => {
+  it('stores detached snapshots for verification reports and plans', () => {
+    const store = createMemoryStore();
+    const tasks = createTaskStore({ store });
+    const task = tasks.create({ assignmentId: 'snapshot-isolation', department: 'quality', capability: 'verify', correlationId: 'snapshot-isolation' });
+    const report = { status: 'passed', commands: [{ name: 'typecheck', output: { lines: ['ok'] } }] };
+    tasks.setVerification(task.id, report);
+    report.commands[0].output.lines[0] = 'mutated outside store';
+    const afterReportMutation = tasks.get(task.id)!;
+    assert.equal((afterReportMutation.verification as any).commands[0].output.lines[0], 'ok');
+    assert.equal((afterReportMutation.checks as any)[0].output.lines[0], 'ok');
+
+    const plan = { status: 'active', goal: 'ship safely', steps: [{ id: 'step-1', notes: ['inspect'] }] };
+    tasks.setPlan(task.id, plan);
+    plan.steps[0].notes[0] = 'mutated outside store';
+    const afterPlanMutation = tasks.get(task.id)!;
+    assert.equal((afterPlanMutation.plan as any).steps[0].notes[0], 'inspect');
+  });
+
   it('valid transitions', () => {
     assert.equal(canTransition('queued', 'ready'), true);
     assert.equal(canTransition('running', 'completed'), true);
