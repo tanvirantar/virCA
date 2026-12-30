@@ -14,9 +14,11 @@ const MAX_PROVIDER_MODELS = 100;
 
 function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
 
-function readBoundedAuthFile(filePath: string): any | null {
+export function readBoundedAuthFile(filePath: string): any | null {
   let descriptor: number | undefined;
   try {
+    const parent = fs.lstatSync(path.dirname(filePath));
+    if (!parent.isDirectory() || parent.isSymbolicLink()) return null;
     const before = fs.lstatSync(filePath);
     if (!before.isFile() || before.isSymbolicLink() || before.size > MAX_AUTH_FILE_BYTES) return null;
     descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
@@ -38,7 +40,7 @@ function readBoundedAuthFile(filePath: string): any | null {
   finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
 }
 
-function writeNormalizedAuthFile(filePath: string, value: unknown): void {
+export function writeNormalizedAuthFile(filePath: string, value: unknown): void {
   const directory = path.dirname(filePath);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const directoryStat = fs.lstatSync(directory);
