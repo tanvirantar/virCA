@@ -2439,7 +2439,7 @@ export async function runDurableOrchestration(
       completed.push(completeDurableSubtask(store, parentTaskId, task.id, handoff, { workerId, leaseToken }));
     } catch (error) {
       const latest = store.get(task.id);
-      if (leaseLost) { reason = 'interrupted'; break; }
+      if (leaseLost || (error instanceof VirError && error.code === 'TASK_LEASE_LOST')) { reason = 'interrupted'; break; }
       const message = error instanceof Error ? error.message : String(error);
       if (latest?.status === 'running') {
         if (options.signal?.aborted) {
