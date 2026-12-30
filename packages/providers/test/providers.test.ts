@@ -78,6 +78,18 @@ describe('@virca/providers - runtime', () => {
     );
   });
 
+  it('caller cancellation promptly settles an invoke whose provider ignores abort', async () => {
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'm1', providerId: 'fake', apiModelId: 'fake-1', capabilities: ['chat'], limits: { maxInputTokens: 100, maxOutputTokens: 50 } });
+    const hanging = { id: 'fake', name: 'Hanging', capabilities: ['chat'], invoke: () => new Promise<never>(() => {}) };
+    const rt = createProviderRuntime({ models, providers: [hanging as any], defaultTimeoutMs: 5000 });
+    const controller = new AbortController();
+    const pending = rt.invoke({ modelId: 'm1', prompt: 'hi', correlationId: 'cancel-invoke' }, controller.signal as any);
+    controller.abort();
+    await assert.rejects(() => pending, (err: unknown) => err instanceof VirError && err.category === 'timeout');
+  });
+
   it('timeout produces category timeout', async () => {
     const store = createMemoryStore();
     const models = createModelRegistry({ store });
