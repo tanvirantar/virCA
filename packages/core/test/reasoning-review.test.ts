@@ -84,6 +84,22 @@ describe('reasoning quality controller', () => {
     assert.equal(report.acceptable, false);
     assert.equal(report.dimensions.completionClaims, false);
   });
+  it('catches natural-language variants of test, build, and verification success claims', () => {
+    const claims = [
+      'The tests have passed.',
+      'The test suite has passed.',
+      'The build has succeeded.',
+      'The build is successful.',
+      'This change has been verified.',
+      'Verification is complete.',
+    ];
+    for (const draft of claims) {
+      const report = reviewReasoningQuality({ draft });
+      assert.equal(report.acceptable, false, draft);
+      assert.equal(report.dimensions.completionClaims, false, draft);
+    }
+  });
+
   it('detects Bangla and Banglish test, build, and verification claims without evidence', () => {
     for (const draft of ['সব টেস্ট পাস করেছে।', 'shob test pass', 'বিল্ড সফলভাবে সম্পন্ন', 'verify hoyeche']) {
       const report = reviewReasoningQuality({ draft });
