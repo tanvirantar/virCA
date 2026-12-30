@@ -94,7 +94,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   const correctionTokens = new Set(
     (correctionIndex >= 0 ? userRequests.slice(correctionIndex) : [])
       .flatMap((request) => splitConstraintClauses(request))
-      .flatMap((clause) => clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\\u0980-\\u09ff]+/g) ?? [])
+      .flatMap((clause) => clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\u0980-\u09ff]+/g) ?? [])
       .filter((token) => !new Set(['the', 'a', 'an', 'i', 'we', 'you', 'it', 'to', 'and', 'or', 'but', 'use', 'must', 'should', 'actually', 'correction', 'instead', 'rather', 'than', 'please']).has(token)),
   );
   // Preserve independent clauses from earlier constraints, while dropping a
@@ -104,7 +104,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
     for (const request of userRequests.slice(0, correctionIndex)) {
       for (const clause of splitConstraintClauses(request)) {
         if (!constraintPattern.test(clause)) continue;
-        const tokens = clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\\u0980-\\u09ff]+/g) ?? [];
+        const tokens = clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\u0980-\u09ff]+/g) ?? [];
         if (tokens.some((token) => correctionTokens.has(token))) continue;
         if (!constraints.includes(clause)) constraints.push(clause.slice(0, 700));
       }
