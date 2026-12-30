@@ -44,7 +44,8 @@ function assertSnapshotValue(
   if (Array.isArray(value)) {
     if (value.length > MAX_CONTAINER_ENTRIES) throw new Error(`Snapshot array exceeds the entry limit at ${location}`);
     const keys = Object.keys(value);
-    if (keys.length !== value.length || keys.some((key) => !/^(0|[1-9]\\d*)$/.test(key) || Number(key) >= value.length)) {
+    const ownNames = Object.getOwnPropertyNames(value).filter((key) => key !== 'length');
+    if (ownNames.length !== value.length || keys.length !== value.length || keys.some((key) => !/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length)) {
       throw new Error(`Snapshot array contains holes or extra properties at ${location}`);
     }
     for (let index = 0; index < value.length; index++) {
@@ -59,6 +60,7 @@ function assertSnapshotValue(
     throw new Error(`Snapshot contains a non-plain object at ${location}`);
   }
   const keys = Object.keys(value);
+  if (Object.getOwnPropertyNames(value).length !== keys.length) throw new Error(`Snapshot object contains non-enumerable properties at ${location}`);
   if (keys.length > MAX_CONTAINER_ENTRIES) throw new Error(`Snapshot object exceeds the entry limit at ${location}`);
   for (const key of keys) {
     if (key.length > MAX_NAME_LENGTH) throw new Error(`Snapshot property name exceeds the supported length at ${location}`);
