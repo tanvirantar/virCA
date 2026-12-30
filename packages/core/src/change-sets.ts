@@ -5,6 +5,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { resolveConfinedPath, safeWriteFile, safeDeleteFile } from './safe-file.js';
+
+const MAX_CHANGESET_FILES = 200;
+const MAX_CHANGESET_FILE_BYTES = 16 * 1_048_576;
+const MAX_CHANGESET_TOTAL_BYTES = 32 * 1_048_576;
 
 export interface ChangeSetFile {
   path: string;
@@ -41,7 +46,8 @@ function saveAll(root: string, list: ChangeSet[]): void {
 }
 
 export function recordChangeSet(root: string, files: ChangeSetFile[]): ChangeSet {
-  const cs: ChangeSet = { id: 'cs_' + Date.now(), ts: Date.now(), files, undone: false };
+  validateChangeSetFiles(root, files);
+  const cs: ChangeSet = { id: 'cs_' + Date.now(), ts: Date.now(), files: structuredClone(files), undone: false };
   const list = loadAll(root);
   list.push(cs);
   while (list.length > 20) list.shift();
@@ -104,32 +110,49 @@ export function hasForeignChanges(root: string, csFiles: string[]): boolean {
   }
 }
 
-export function applyUndo(root: string, cs: ChangeSet): string[] {
-  const restored: string[] = [];
-  for (const f of cs.files) {
-    const full = path.resolve(root, f.path);
-    if (f.before === null) {
-      try { if (fs.existsSync(full)) fs.unlinkSync(full); } catch {}
-    } else {
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, f.before, 'utf8');
+function validateChangeSetFiles(root: string, files: unknown): asserts files is ChangeSetFile[] {
+  if (!Array.isArray(files) || files.length > MAX_CHANGESET_FILES) throw new Error('Change set contains too many files');
+  const seen = new Set<string>();
+  let total = 0;
+  for (const entry of files) {
+    if (!entry || typeof entry !== 'object' || typeof entry.path !== 'string' || !entry.path.trim() ||
+        (entry.before !== null && typeof entry.before !== 'string') || (entry.after !== null && typeof entry.after !== 'string')) {
+      throw new Error('Change set file entry is invalid');
     }
-    restored.push(f.path);
+    resolveConfinedPath(root, entry.path);
+    if (seen.has(entry.path)) throw new Error('Change set contains duplicate file paths');
+    seen.add(entry.path);
+    for (const content of [entry.before, entry.after]) {
+      if (content !== null) {
+        const bytes = Buffer.byteLength(content, 'utf8');
+        if (bytes > MAX_CHANGESET_FILE_BYTES) throw new Error('Change set file content exceeds its size limit');
+        total += bytes;
+        if (total > MAX_CHANGESET_TOTAL_BYTES) throw new Error('Change set content exceeds its total size limit');
+      }
+    }
+  }
+}
+
+export function applyUndo(root: string, cs: ChangeSet): string[] {
+  if (!cs || typeof cs !== 'object') throw new Error('Change set is invalid');
+  validateChangeSetFiles(root, cs.files);
+  const restored: string[] = [];
+  for (const file of cs.files) {
+    if (file.before === null) safeDeleteFile(root, file.path, { force: true });
+    else safeWriteFile(root, file.path, file.before, { recursive: true });
+    restored.push(file.path);
   }
   return restored;
 }
 
 export function applyRedo(root: string, cs: ChangeSet): string[] {
+  if (!cs || typeof cs !== 'object') throw new Error('Change set is invalid');
+  validateChangeSetFiles(root, cs.files);
   const restored: string[] = [];
-  for (const f of cs.files) {
-    const full = path.resolve(root, f.path);
-    if (f.after === null) {
-      try { if (fs.existsSync(full)) fs.unlinkSync(full); } catch {}
-    } else {
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, f.after, 'utf8');
-    }
-    restored.push(f.path);
+  for (const file of cs.files) {
+    if (file.after === null) safeDeleteFile(root, file.path, { force: true });
+    else safeWriteFile(root, file.path, file.after, { recursive: true });
+    restored.push(file.path);
   }
   return restored;
 }
