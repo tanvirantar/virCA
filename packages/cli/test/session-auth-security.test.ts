@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
+import { loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
 
 describe('provider auth file safety', () => {
   it('rejects symlinked auth files and symlinked parent directories', () => {
@@ -105,6 +105,24 @@ describe('provider auth file safety', () => {
     assert.equal(normalized.combos[0].strategy, 'priority');
     assert.equal(normalized.combos[0].steps.length, 1);
     assert.equal(normalized.combos[0].steps[0].model, 'model-a');
+  });
+
+
+  it('uses the bounded reader and persists normalized legacy auth consistently', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-auth-load-'));
+    const authFile = path.join(root, 'auth.json');
+    try {
+      fs.writeFileSync(authFile, JSON.stringify({ preset: 'fake', model: 'models/demo-model' }));
+      const normalized = loadNormalizedAuthFile(authFile);
+      assert.equal(normalized.providers[0].kind, 'fake');
+      assert.equal(normalized.providers[0].model, 'demo-model');
+      assert.deepEqual(JSON.parse(fs.readFileSync(authFile, 'utf8')), normalized);
+      fs.unlinkSync(authFile);
+      fs.symlinkSync(path.join(root, 'missing-target.json'), authFile);
+      assert.equal(loadNormalizedAuthFile(authFile), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
 });
