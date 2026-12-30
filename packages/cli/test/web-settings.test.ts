@@ -425,7 +425,10 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /process\.once\('SIGTERM', stop\)/);
       const runWebServerSource = webSource.slice(webSource.indexOf('export async function runWebServer('));
       assert.doesNotMatch(runWebServerSource, /process\.exit\(0\)/);
-      assert.match(runWebServerSource, /close\(\);[\s\S]*resolve\(\);/);
+      assert.match(runWebServerSource, /close\(\(error\) => \{[\s\S]*resolve\(\);/);
+      assert.match(webSource, /closeCallbacks: Array</);
+      assert.match(webSource, /server\.close\(finishClose\)/);
+      assert.match(webSource, /for \(const callback of closeCallbacks\.splice\(0\)\) callback\(error\)/);
       assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
       assert.match(webSource, /if \(res\.destroyed \|\| res\.writableEnded\) return/);
