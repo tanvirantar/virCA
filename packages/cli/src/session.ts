@@ -149,6 +149,16 @@ export function normalizeAuth(auth: any): any {
   return auth;
 }
 
+export function loadNormalizedAuthFile(filePath: string): any | null {
+  const raw = readBoundedAuthFile(filePath);
+  const normalized = normalizeAuth(raw);
+  if (normalized && raw && normalized !== raw) {
+    try { writeNormalizedAuthFile(filePath, normalized); } catch { /* keep safe in-memory settings usable */ }
+  }
+  return normalized;
+}
+
+
 async function createProviderInstance(p: any) {
   if (p.kind === 'fake' || p.preset === 'fake') {
     const { createFakeProvider } = await import('@virca/providers');
@@ -251,12 +261,7 @@ export async function createSession(dir: string): Promise<any> {
   const depts = cfg?.org?.enabledDepartments?.length ? cfg.org.enabledDepartments : ['Engineering'];
   seedOrganization({ runtime, departments: depts });
 
-  const authFile = authPath();
-  const rawAuth = readBoundedAuthFile(authFile);
-  const auth = normalizeAuth(rawAuth);
-  if (auth && auth !== rawAuth) {
-    try { writeNormalizedAuthFile(authFile, auth); } catch { /* keep the in-memory normalized settings usable */ }
-  }
+  const auth = loadNormalizedAuthFile(authPath());
 
   const providers = Array.isArray(auth?.providers) ? auth.providers : [];
   const activeCombo = auth?.activeComboId ? (auth.combos ?? []).find((c: any) => c.id === auth.activeComboId && c.enabled !== false) : null;
