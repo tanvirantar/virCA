@@ -308,10 +308,28 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const interrupted: TaskRecord[] = [...this.reapExpiredExecutionLeases()];
       const running = options.store.list(COLLECTION).map(validateTask)
         .filter((task) => task.status === 'running' && !task.executionLease);
+      // Recover descendants before ancestors: child transitions require every
+      // parent to remain running, so parent-first recovery can strand children.
+      const depthOf = (task: TaskRecord): number => {
+        let depth = 0;
+        let parentId = task.parentTaskId;
+        const seen = new Set([task.id]);
+        while (parentId) {
+          if (seen.has(parentId)) fail('TASK_HIERARCHY_CYCLE', 'Task hierarchy contains a cycle', 'conflict');
+          seen.add(parentId);
+          const parent = read(parentId);
+          depth++;
+          parentId = parent.parentTaskId;
+        }
+        return depth;
+      };
+      running.sort((a, b) => depthOf(b) - depthOf(a) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
       for (const task of running) {
+        const latest = read(task.id);
+        if (latest.status !== 'running' || latest.executionLease) continue;
         interrupted.push(this.transition(task.id, {
           status: 'interrupted',
-          expectedRevision: task.revision,
+          expectedRevision: latest.revision,
           reason: 'process restarted while an unleased task was running; outcome requires reconciliation',
         }));
       }
