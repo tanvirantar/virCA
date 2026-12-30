@@ -1,3 +1,5 @@
+import { hasAffirmativeMatch } from './negation.js';
+
 export interface ContextMessage {
   role: string;
   content?: string;
@@ -336,10 +338,10 @@ export function trackLongHorizonState(messages: ContextMessage[]): LongHorizonSt
     if (!content) continue;
     const belongsToCurrentGoal = index > latestCorrectionIndex;
     if (message.role === 'assistant') {
-      if (/\b(?:completed|finished|implemented|added|fixed|created|committed)\b|(?:সম্পন্ন|শেষ করেছি|যোগ করেছি|ঠিক করেছি)/i.test(content)) addUnique(completedWork, content, 10);
-      if (belongsToCurrentGoal && /\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/i.test(content)) addUnique(pendingWork, content, 10);
+      if (hasAffirmativeMatch(content, /\b(?:completed|finished|implemented|added|fixed|created|committed)\b|(?:সম্পন্ন|শেষ করেছি|যোগ করেছি|ঠিক করেছি)/iu)) addUnique(completedWork, content, 10);
+      if (belongsToCurrentGoal && hasAffirmativeMatch(content, /\b(?:remaining|still need|next step|pending|not yet|unfinished|incomplete|to do)\b|(?:বাকি|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ)/iu)) addUnique(pendingWork, content, 10);
     }
-    if (belongsToCurrentGoal && /\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/i.test(content)) addUnique(blockers, content, 8);
+    if (belongsToCurrentGoal && hasAffirmativeMatch(content, /\b(?:blocked|blocker|cannot proceed|waiting for|dependency missing|failed|denied)\b|(?:আটকে|বাধা|অনুমতি নেই)/iu)) addUnique(blockers, content, 8);
     if (belongsToCurrentGoal && message.role === 'tool') addUnique(latestEvidence, content, 8);
     if (belongsToCurrentGoal) {
       const matches = content.match(/(?:^|[\s`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? [];
