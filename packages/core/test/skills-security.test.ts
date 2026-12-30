@@ -11,7 +11,7 @@ describe('skill file boundaries', () => {
     const outside = path.join(root, '..', 'virca-outside-skill-' + Date.now() + '.md');
     const skillDir = path.join(root, '.virca', 'skills', 'linked-skill');
     fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(outside, '---\\nname: linked-skill\\ndescription: outside data\\n---\\nsecret');
+    fs.writeFileSync(outside, '---\nname: linked-skill\ndescription: outside data\n---\nsecret');
     fs.symlinkSync(outside, path.join(skillDir, 'SKILL.md'));
     try {
       assert.deepEqual(discoverSkills(root), []);
@@ -26,7 +26,7 @@ describe('skill file boundaries', () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-outside-'));
     const outsideSkill = path.join(outside, 'external-skill');
     fs.mkdirSync(outsideSkill);
-    fs.writeFileSync(path.join(outsideSkill, 'SKILL.md'), '---\\nname: external-skill\\ndescription: outside skill\\n---\\nsecret');
+    fs.writeFileSync(path.join(outsideSkill, 'SKILL.md'), '---\nname: external-skill\ndescription: outside skill\n---\nsecret');
     fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
     try {
       fs.symlinkSync(outside, path.join(root, '.virca', 'skills'), 'dir');
@@ -44,7 +44,7 @@ describe('skill file boundaries', () => {
     const skillDir = path.join(root, '.virca', 'skills', 'safe-skill');
     fs.mkdirSync(skillDir, { recursive: true });
     fs.writeFileSync(outside, 'outside content');
-    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\\nname: safe-skill\\ndescription: safe skill\\n---\\nbody');
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: safe-skill\ndescription: safe skill\n---\nbody');
     fs.symlinkSync(outside, path.join(skillDir, 'external.txt'));
     try {
       assert.equal(readSkillFile(root, 'safe-skill', 'external.txt'), null);
@@ -65,7 +65,7 @@ describe('skill resource bounds', () => {
       const name = 'skill-' + String(i).padStart(3, '0');
       const dir = path.join(skillsRoot, name);
       fs.mkdirSync(dir);
-      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: ' + name + '\\ndescription: ' + 'd'.repeat(80) + '\\n---\\nbody');
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + 'd'.repeat(80) + '\n---\nbody');
     }
     const discovered = discoverSkills(root);
     assert.equal(discovered.length, 200);
@@ -73,7 +73,7 @@ describe('skill resource bounds', () => {
 
     const invalidDir = path.join(skillsRoot, 'aaa-oversized-description');
     fs.mkdirSync(invalidDir);
-    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\\nname: aaa-oversized-description\\ndescription: ' + 'x'.repeat(600) + '\\n---\\nbody');
+    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\nname: aaa-oversized-description\ndescription: ' + 'x'.repeat(600) + '\n---\nbody');
     assert.equal(discoverSkills(root).some((skill) => skill.name === 'aaa-oversized-description'), false);
   });
 });
@@ -84,7 +84,7 @@ describe('skill metadata and prompt context limits', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-empty-'));
     const dir = path.join(root, '.virca', 'skills', 'empty-body');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: empty-body\\ndescription: valid empty body\\n---\\n');
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: empty-body\ndescription: valid empty body\n---\n');
     try {
       const found = discoverSkills(root);
       assert.equal(found.length, 1);
@@ -102,7 +102,7 @@ describe('skill metadata and prompt context limits', () => {
       const name = 'large-skill-' + String(i).padStart(3, '0');
       const dir = path.join(skillsRoot, name);
       fs.mkdirSync(dir);
-      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: ' + name + '\\ndescription: ' + 'd'.repeat(512) + '\\n---\\nbody');
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + 'd'.repeat(512) + '\n---\nbody');
     }
     try {
       assert.ok(buildSkillsContext(root).length <= 12_000);
