@@ -949,3 +949,18 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     }), (error: unknown) => error instanceof VirError && error.code === 'TASK_CHILDREN_INCOMPLETE');
     assert.equal(store.get(parent.id)?.status, 'running');
   });
+
+  it('blocks child execution and worker outcomes when the parent is not running', () => {
+    const store = createTaskStore({ store: createMemoryStore() });
+    const parent = store.create({ id: 'parent-gate', title: 'Parent gate' });
+    const child = store.create({ id: 'child-gate', title: 'Child gate', parentTaskId: parent.id });
+    assert.throws(() => store.transition(child.id, { status: 'running' }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_NOT_RUNNING');
+    store.transition(parent.id, { status: 'running' });
+    const running = store.transition(child.id, { status: 'running' });
+    store.transition(parent.id, { status: 'interrupted' });
+    assert.throws(() => store.transition(child.id, {
+      status: 'completed', expectedRevision: running.revision, result: { ok: true },
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_NOT_RUNNING');
+    assert.equal(store.get(child.id)?.status, 'running');
+  });
