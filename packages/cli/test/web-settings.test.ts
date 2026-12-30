@@ -429,6 +429,10 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /closeCallbacks: Array</);
       assert.match(webSource, /server\.close\(finishClose\)/);
       assert.match(webSource, /for \(const callback of closeCallbacks\.splice\(0\)\) callback\(error\)/);
+      assert.match(webSource, /closeDrainTimeout = setTimeout\(\(\) => \{/);
+      assert.match(webSource, /closeAllConnections\(\);\s*\}, 30_000\)/);
+      assert.match(webSource, /if \(closeDrainTimeout\) clearTimeout\(closeDrainTimeout\)/);
+      assert.match(webSource, /closeDrainTimeout\.unref\?\.\(\)/);
       assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
       assert.match(webSource, /if \(res\.destroyed \|\| res\.writableEnded\) return/);
