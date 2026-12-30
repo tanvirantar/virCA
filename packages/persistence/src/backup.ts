@@ -5,24 +5,32 @@ import * as path from 'node:path';
 import type { RecordStore } from './store.js';
 
 const FORMAT_VERSION = 1;
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+const MAX_COLLECTIONS = 256;
+const MAX_RECORDS = 100_000;
+const MAX_RECORDS_PER_COLLECTION = 20_000;
+const MAX_NAME_LENGTH = 512;
+const MAX_VALUE_DEPTH = 64;
 
 function fail(message: string): never {
   throw new VirError(message, { code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false });
 }
 
-function assertNoUndefined(value: unknown, location: string, seen = new WeakSet<object>()): void {
+function assertNoUndefined(value: unknown, location: string, seen = new WeakSet<object>(), depth = 0): void {
+  if (depth > MAX_VALUE_DEPTH) throw new Error(`Snapshot value exceeds maximum nesting depth at ${location}`);
   if (value === undefined) throw new Error(`Undefined value cannot be represented in a snapshot: ${location}`);
   if (value === null || typeof value !== 'object') return;
   if (seen.has(value)) return;
   seen.add(value);
   if (Array.isArray(value)) {
-    for (let index = 0; index < value.length; index++) assertNoUndefined(value[index], `${location}[${index}]`, seen);
+    for (let index = 0; index < value.length; index++) assertNoUndefined(value[index], `${location}[${index}]`, seen, depth + 1);
     return;
   }
-  for (const key of Object.keys(value)) assertNoUndefined((value as Record<string, unknown>)[key], `${location}.${key}`, seen);
+  for (const key of Object.keys(value)) assertNoUndefined((value as Record<string, unknown>)[key], `${location}.${key}`, seen, depth + 1);
 }
 
 function validateCollectionName(collection: string): void {
+  if (collection.length > MAX_NAME_LENGTH) fail('Snapshot collection name exceeds the supported length');
   if (
     !collection.trim() ||
     collection === '.' ||
@@ -54,14 +62,22 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     // disk writes so callers always receive one actionable export error.
     const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     snapshot['formatVersion'] = FORMAT_VERSION;
-    for (const collection of store.collections()) {
+    const collections = store.collections();
+    if (collections.length > MAX_COLLECTIONS) throw new Error('Snapshot contains too many collections');
+    let totalRecords = 0;
+    for (const collection of collections) {
       // Reject names that cannot be restored safely by any RecordStore backend.
       validateCollectionName(collection);
       if (collection === 'formatVersion') {
         throw new Error("Collection name 'formatVersion' is reserved by snapshot format v1");
       }
+      const ids = store.ids(collection);
+      if (ids.length > MAX_RECORDS_PER_COLLECTION) throw new Error(`Snapshot collection '${collection}' contains too many records`);
+      totalRecords += ids.length;
+      if (totalRecords > MAX_RECORDS) throw new Error('Snapshot contains too many records');
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-      for (const id of store.ids(collection)) {
+      for (const id of ids) {
+        if (id.length > MAX_NAME_LENGTH) throw new Error(`Snapshot record id exceeds the supported length in '${collection}'`);
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
         // Refuse the export rather than producing a backup that loses a record.
@@ -71,6 +87,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
       snapshot[collection] = records;
     }
     const serialized = JSON.stringify(snapshot);
+    if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > MAX_SNAPSHOT_BYTES) throw new Error('Snapshot exceeds the maximum supported size');
     if (serialized === undefined) throw new Error('Snapshot serialization produced no data');
     fsSync.mkdirSync(dir, { recursive: true });
     fsSync.writeFileSync(temporary, serialized, { encoding: 'utf8', flag: 'wx' });
@@ -97,17 +114,21 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
   const snapshot = parsed as Record<string, unknown>;
   if (snapshot['formatVersion'] !== FORMAT_VERSION) fail('Snapshot format version is not supported');
   const records: SnapshotRecord[] = [];
-  for (const [collection, value] of Object.entries(snapshot)) {
+  const entries = Object.entries(snapshot).filter(([collection]) => collection !== 'formatVersion');
+  if (entries.length > MAX_COLLECTIONS) fail('Snapshot contains too many collections');
+  for (const [collection, value] of entries) {
     if (collection === 'formatVersion') continue;
     validateCollectionName(collection);
     if (Array.isArray(value)) {
+      if (value.length > MAX_RECORDS_PER_COLLECTION) fail(`Snapshot collection '${collection}' contains too many records`);
+      if (records.length + value.length > MAX_RECORDS) fail('Snapshot contains too many records');
       const seen = new Set<string>();
       for (const item of value) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) {
           fail(`Snapshot record in '${collection}' must be an object`);
         }
         const id = (item as { id?: unknown }).id;
-        if (typeof id !== 'string' || !id.trim()) {
+        if (typeof id !== 'string' || !id.trim() || id.length > MAX_NAME_LENGTH) {
           fail(`Snapshot record in '${collection}' is missing a valid id`);
         }
         if (seen.has(id)) fail(`Snapshot record id is duplicated in '${collection}': ${id}`);
@@ -119,8 +140,11 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
     if (!value || typeof value !== 'object') {
       fail(`Snapshot collection '${collection}' must be an object or array`);
     }
-    for (const [id, item] of Object.entries(value as Record<string, unknown>)) {
-      if (!id.trim()) fail(`Snapshot record in '${collection}' has blank id`);
+    const collectionEntries = Object.entries(value as Record<string, unknown>);
+    if (collectionEntries.length > MAX_RECORDS_PER_COLLECTION) fail(`Snapshot collection '${collection}' contains too many records`);
+    if (records.length + collectionEntries.length > MAX_RECORDS) fail('Snapshot contains too many records');
+    for (const [id, item] of collectionEntries) {
+      if (!id.trim() || id.length > MAX_NAME_LENGTH) fail(`Snapshot record in '${collection}' has blank id`);
       records.push({ collection, id, value: item });
     }
   }
@@ -148,7 +172,18 @@ export function importSnapshot(options: ImportSnapshotOptions): void {
         code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false,
       });
     }
-    raw = fsSync.readFileSync(fd, 'utf8');
+    if (opened.size > MAX_SNAPSHOT_BYTES) fail('Snapshot exceeds the maximum supported size');
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    while (true) {
+      const bytesRead = fsSync.readSync(fd, chunk, 0, Math.min(chunk.length, MAX_SNAPSHOT_BYTES + 1 - totalBytes), null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_SNAPSHOT_BYTES) fail('Snapshot exceeds the maximum supported size');
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+    raw = Buffer.concat(chunks, totalBytes).toString('utf8');
   } catch (error) {
     if (error instanceof VirError) throw error;
     throw new VirError('Snapshot file could not be read as a regular file', {
