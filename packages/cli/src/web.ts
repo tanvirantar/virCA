@@ -1577,10 +1577,15 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const pid = body?.providerId || auth?.activeProviderId;
         const p = (auth?.providers ?? []).find((x: any) => x.id === pid) ?? (auth?.providers ?? [])[0];
         if (!p) { json(res, 404, { error: 'not found' }); return; }
+        if (body?.model !== undefined && typeof body.model !== 'string') { json(res, 400, { error: 'Model name must be text.' }); return; }
         const model = String(body?.model ?? '').trim();
         if (!model) { json(res, 400, { error: 'model required' }); return; }
+        if (model.length > 256) { json(res, 400, { error: 'Model name must be at most 256 characters.' }); return; }
         if (!Array.isArray(p.models)) p.models = [];
-        if (!p.models.includes(model)) p.models.push(model);
+        if (!p.models.includes(model)) {
+          if (p.models.length >= 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          p.models.push(model);
+        }
         saveAuth(auth);
         json(res, 200, { ok: true, models: p.models });
         return;
@@ -1647,8 +1652,23 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/combos' && req.method === 'POST') {
         const body = await readBody(req);
         const auth = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
+        if (body?.steps !== undefined && (!Array.isArray(body.steps) || body.steps.length > 32)) {
+          json(res, 400, { error: 'A combo must contain between 1 and 32 steps.' }); return;
+        }
+        if (body?.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120)) {
+          json(res, 400, { error: 'Combo name must be 1–120 characters.' }); return;
+        }
+        if (body?.strategy !== undefined && !['priority', 'round-robin', 'weighted'].includes(body.strategy)) {
+          json(res, 400, { error: 'Unsupported combo strategy.' }); return;
+        }
         let steps: any[] = [];
         if (Array.isArray(body?.steps) && body.steps.length) {
+          if (body.steps.some((step: any) => !step || typeof step !== 'object' || Array.isArray(step) || typeof step.providerId !== 'string' || typeof step.model !== 'string' || (step.weight !== undefined && (typeof step.weight !== 'number' || !Number.isFinite(step.weight) || step.weight <= 0)) || (step.enabled !== undefined && typeof step.enabled !== 'boolean'))) {
+            json(res, 400, { error: 'Combo steps contain invalid provider, model, weight or enabled values.' }); return;
+          }
+          if (body.steps.some((step: any) => step.model.length > 256 || step.providerId.length > 128)) {
+            json(res, 400, { error: 'Combo step provider IDs and model names exceed their limits.' }); return;
+          }
           steps = body.steps.map((s: any) => ({ providerId: String(s?.providerId ?? ''), model: String(s?.model ?? '').replace(/^models\//i, '').trim(), weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1, enabled: s?.enabled !== false })).filter((s: any) => s.providerId && s.model);
         } else {
           const providerId = body?.providerId ?? auth.activeProviderId;
