@@ -121,6 +121,10 @@ function summarizeMessages(messages: ContextMessage[]): string {
   const trackedState = trackConversationState(messages);
 
   for (const message of messages) {
+    // Reference payloads are excluded from transcript summaries so untrusted
+    // repository or recalled text cannot become goals, blockers, artifacts,
+    // pending work, errors, or tool evidence after context compaction.
+    if (message.metadata?.contextualReference === true) continue;
     const content = messageText(message).trim();
     if (!content) continue;
     if (/\b(error|failed|failure|exception|blocked)\b/i.test(content)) errors.push(content.slice(0, 220));
