@@ -41,7 +41,20 @@ describe('persistent recovery memory', () => {
     assert.throws(() => memory.recall({ projectId: 'project-a', limit: 101 }));
   });
 
-  it('uses deterministic fingerprints for equivalent argument objects', () => {
+
+  it('rejects cyclic, oversized, accessor, and hostile proxy arguments instead of colliding', () => {
+    const store = createMemoryStore();
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => 1 });
+    const cyclic: any = {}; cyclic.self = cyclic;
+    const accessor = Object.defineProperty({}, 'secret', { enumerable: true, get() { throw new Error('getter executed'); } });
+    const hostile = new Proxy({}, { ownKeys() { throw new Error('proxy trap'); } });
+    const oversized = Array.from({ length: 1001 }, (_, index) => index);
+    for (const args of [cyclic, accessor, hostile, oversized]) {
+      assert.throws(() => memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'unknown', args }));
+    }
+    assert.equal(memory.recall({ projectId: 'project-a' }).length, 0);
+  });
+\n  it('uses deterministic fingerprints for equivalent argument objects', () => {
     const store = createMemoryStore();
     const memory = createPersistentRecoveryMemoryStore({ store, now: () => 1 });
     memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'validation', args: { a: 1, b: 2 } });
