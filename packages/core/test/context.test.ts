@@ -306,14 +306,14 @@ describe('context manager', () => {
   it('does not misclassify negated completion or blocker statements in the long-horizon ledger', () => {
     const state = trackLongHorizonState([
       { role: 'user', content: 'Finish the deployment.' },
-      { role: 'assistant', content: 'The deployment is not completed yet; tests have not passed.' },
+      { role: 'assistant', content: 'The deployment is not completed yet; rollout is not yet finished; tests have not passed.' },
       { role: 'assistant', content: 'The service is not blocked and can proceed.' },
       { role: 'assistant', content: 'The documentation is still pending.' },
       { role: 'tool', content: 'Deployment failed: dependency missing.' },
     ] as any);
     assert.equal(state.completedWork.length, 0);
     assert.equal(state.blockers.length, 0);
-    assert.ok(state.pendingWork.some((item) => item.includes('not completed yet')));
+    assert.ok(state.pendingWork.some((item) => item.includes('not yet finished')));
     assert.ok(state.pendingWork.some((item) => item.includes('still pending')));
     assert.ok(state.latestEvidence.some((item) => item.includes('Deployment failed')));
   });
