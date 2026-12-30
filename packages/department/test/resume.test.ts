@@ -88,6 +88,32 @@ describe('@virca/department - resume', () => {
     assert.ok(res.status === 'completed' || res.status === 'completed_with_warnings');
   });
 
+  it('re-runs verification for completed-with-warnings work without repeating the worker change', async () => {
+    const { org, dept } = buildOrg();
+    const catalog = createCapabilityCatalog({ store: createMemoryStore() });
+    catalog.register({ capability: 'process', departmentId: 'Engineering', ownerRole: 'eng', deliverable: 'out' });
+    const w = { id: createCanonicalId('wrk'), name: 'w1', capability: 'process', version: '1' };
+    const workerReg = { find: (cap: string) => cap === 'process' ? [w] : [], get: (_id: string) => w, register: () => w, list: () => [w] } as any;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-resume-verify-'));
+    allowProjectBash(root);
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+    let calls = 0;
+    const workerInstance: any = { id: w.id, name: 'w1', capability: 'process', validateInput() {}, async execute() { calls++; return { ok: true, cwd: root }; } };
+    const engine = createWorkerEngine({ registry: new Map([[w.id, workerInstance]]) });
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    const runtime = createDepartmentRuntime({ org, catalog, workers: workerReg, engine, tasks });
+    const task = tasks.create({ assignmentId: createCanonicalId('asn'), department: dept.id, capability: 'process', correlationId: createCanonicalId('cor') });
+    tasks.setState(task.id, 'ready');
+    tasks.setState(task.id, 'running');
+    tasks.setResult(task.id, { ok: true, cwd: root });
+    tasks.setResumeState(task.id, { goal: 'verify completed work', completedSteps: ['change'], filesChanged: [], pendingApprovals: [], resumable: true, verificationStatus: 'unknown' });
+    tasks.setState(task.id, 'completed');
+    const resumed: any = await runtime.resume(task.id);
+    assert.equal(calls, 0);
+    assert.equal(resumed.status, 'completed');
+    assert.equal(tasks.get(task.id)?.verificationStatus, 'passed');
+  });
+
   it('requires an explicit retry decision after startup interruption recovery', async () => {
     const { org, dept } = buildOrg();
     const catalog = createCapabilityCatalog({ store: createMemoryStore() });
