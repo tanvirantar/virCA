@@ -253,6 +253,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const next: TaskRecord = {
         ...current,
         status: input.status,
+        ...(input.status !== 'running' ? { executionLease: undefined } : {}),
         attempts: current.attempts + (input.status === 'running' ? 1 : 0),
         ...(input.status === 'queued' ? { finishedAt: undefined } : {}),
         ...(input.status === 'running' ? { startedAt: timestamp, finishedAt: undefined, error: undefined } : {}),
