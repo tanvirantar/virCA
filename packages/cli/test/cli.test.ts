@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfig, writeConfigIfAbsent } from '../src/io.js';
 
 const ROOT = process.cwd();
 const BIN = path.join(ROOT, 'dist', 'packages', 'cli', 'src', 'main.js');
@@ -320,5 +321,39 @@ describe('CLI argument and file input boundaries', () => {
     const result = run(['session', 'import', link, '--dir', dir], dir);
     assert.equal(result.status, 64);
     assert.match(result.stderr, /non-symlink/);
+  });
+});
+
+
+describe('CLI config file safety and initialization', () => {
+  it('rejects symlinked configuration instead of following it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-config-link-'));
+    const outside = path.join(dir, 'outside.json');
+    const config = path.join(dir, 'virCA.config.json');
+    fs.writeFileSync(outside, JSON.stringify({ profile: 'development' }));
+    fs.symlinkSync(outside, config);
+    assert.throws(() => readConfig(dir), /regular, non-symlink/);
+  });
+
+  it('rejects oversized and invalid UTF-8 configuration files', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-config-size-'));
+    const config = path.join(dir, 'virCA.config.json');
+    fs.writeFileSync(config, Buffer.alloc(1_048_577, 0x20));
+    assert.throws(() => readConfig(dir), /no larger than 1 MiB/);
+    fs.writeFileSync(config, Buffer.from([0xff, 0xfe, 0xfd]));
+    assert.throws(() => readConfig(dir), /valid UTF-8/);
+  });
+
+  it('initializes config exclusively and never overwrites an existing file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-config-init-'));
+    const first = writeConfigIfAbsent(dir);
+    const config = path.join(dir, 'virCA.config.json');
+    const stat = fs.statSync(config);
+    assert.equal(first.written, true);
+    assert.equal(stat.mode & 0o777, 0o600);
+    const before = fs.readFileSync(config, 'utf8');
+    const second = writeConfigIfAbsent(dir);
+    assert.equal(second.written, false);
+    assert.equal(fs.readFileSync(config, 'utf8'), before);
   });
 });
