@@ -263,7 +263,9 @@ export function manageContext(messages: ContextMessage[], options: ContextOption
   const older = nonSystem.slice(0, activeStart);
   const fixed = systems;
   const available = Math.max(32, budget - tokenCount(fixed) - tokenCount(activeTurn));
-  const summary = older.length ? summarizeMessages(older, nonSystem) : '';
+  // Preserve correction precedence from the original transcript even when
+  // this is a second-stage reduction of an already compacted summary.
+  const summary = older.length ? summarizeMessages(older, messages.filter((message) => message.role !== 'system')) : '';
   // The configured budget is soft: system instructions and the complete active
   // turn are never discarded, even when they alone exceed the estimate.
   const result = [...fixed];
