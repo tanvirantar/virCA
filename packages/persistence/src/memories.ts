@@ -225,6 +225,7 @@ export function createPersistentMemoryStore(options: {
 
   const create = (input: CreateMemoryInput): MemoryRecord => {
     validateCreateInput(input);
+    if (options.store.list(COLLECTION).length >= MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store has reached the supported record limit');
     const timestamp = now();
     const memory = check({
       id: input.id ?? makeId(),
@@ -309,7 +310,7 @@ export function createPersistentMemoryStore(options: {
       const incomingTerms = terms(content);
       const incomingNegated = hasNegation(content);
       const records = options.store.list(COLLECTION);
-      if (records.length >= MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store has reached the supported record limit');
+      if (records.length > MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store exceeds the supported record limit');
       const allMemories = records.map(check);
       const successorGroups = new Map<string, MemoryRecord[]>();
       for (const candidate of allMemories) {
