@@ -464,6 +464,14 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /Combo provider is missing; repair or remove this combo before activation/);
       assert.match(webSource, /Backup provider ID is invalid/);
       assert.match(webSource, /Backup provider not found/);
+      assert.match(webSource, /Model refresh must be a JSON object/);
+      assert.match(webSource, /Provider not found/);
+      assert.match(webSource, /Model addition must be a JSON object/);
+      assert.match(webSource, /Model toggle must be a JSON object/);
+      assert.match(webSource, /Combo activation must be a JSON object/);
+      assert.match(webSource, /Combo model is invalid; repair this combo before activation/);
+      assert.match(webSource, /providerExists = auth\.providers\.some/);
+
 
       assert.match(webSource, /const updated = \{ \.\.\.p \}/);
       assert.match(webSource, /const updatedModels = Array\.isArray\(updated\.models\)/);
