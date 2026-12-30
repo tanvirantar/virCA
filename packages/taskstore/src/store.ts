@@ -103,15 +103,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const now = clock();
       const parentTaskId = input.parentTaskId;
       const dependsOnTaskIds = [...new Set(input.dependsOnTaskIds ?? [])];
-      if (parentTaskId && parentTaskId === undefined) {
-        throw new VirError('A task cannot be its own parent', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
-      }
       if (dependsOnTaskIds.includes(parentTaskId ?? '')) {
         throw new VirError('A task cannot depend on its parent task', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
       }
       for (const dependencyId of [...dependsOnTaskIds, ...(parentTaskId ? [parentTaskId] : [])]) {
-        if (!store.get(collection, dependencyId)) {
+        const dependency = store.get(collection, dependencyId) as TaskRecord | undefined;
+        if (!dependency) {
           throw new VirError(`Task dependency not found: ${dependencyId}`, { code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false });
+        }
+        if (dependencyId === parentTaskId && ['completed', 'failed', 'cancelled'].includes(dependency.state)) {
+          throw new VirError('Cannot attach a child to a terminal parent task', { code: 'TASK_PARENT_TERMINAL', category: 'validation', retryable: false });
         }
       }
       const rec: TaskRecord = {
