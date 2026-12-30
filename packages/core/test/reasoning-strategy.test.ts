@@ -118,6 +118,23 @@ describe('adaptive reasoning strategy', () => {
     assert.equal(next.strategy, 'debug_hypotheses');
     assert.match(next.rationale, /tool outcome failed/i);
   });
+  it('uses the shared failure classifier for plain-text adapter errors', () => {
+    const current = selectReasoningStrategy({ prompt: 'Implement a feature', hasTools: true });
+    for (const result of [
+      'Error: permission denied',
+      'FAILED - process exited',
+      'timeout: operation exceeded limit',
+      { status: 'timed_out' },
+      { denied: true },
+    ]) {
+      const next = adaptReasoningStrategy({
+        current,
+        latestToolOutcome: { toolName: 'run_task', result },
+      });
+      assert.equal(next.strategy, 'debug_hypotheses', String(result));
+    }
+  });
+
   it('switches to debugging for explicit failure status variants', () => {
     const current = selectReasoningStrategy({ prompt: 'Implement a feature', hasTools: true });
     for (const result of [
