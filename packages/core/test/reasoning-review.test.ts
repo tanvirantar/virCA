@@ -117,22 +117,6 @@ describe('reasoning review', () => {
 
 
 
-  it('compares cyclic operation arguments without crashing final review', () => {
-    const first: Record<string, unknown> = { path: 'report.txt' };
-    first.self = first;
-    const retry: Record<string, unknown> = { path: 'report.txt' };
-    retry.self = retry;
-    const review = reviewReasoningDraft({
-      draft: 'The file was created successfully.',
-      toolResults: [
-        { name: 'write_file', arguments: first, result: 'Error: permission denied' },
-        { name: 'write_file', arguments: retry, result: { ok: true } },
-      ],
-    });
-    assert.equal(review.acceptable, true);
-    assert.deepEqual(review.failedToolNames, []);
-  });
-
   it('does not reconcile cyclic operation arguments, even when both graphs look alike', () => {
     const first: Record<string, unknown> = { path: 'report.txt' };
     first.self = first;
@@ -157,6 +141,23 @@ describe('reasoning review', () => {
       toolResults: [
         { name: 'write_file', arguments: first, result: 'Error: permission denied' },
         { name: 'write_file', arguments: retry, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
+  it('does not reconcile arguments that exceed the canonicalization depth limit', () => {
+    const nested = (depth: number) => {
+      let value: Record<string, unknown> = { path: 'report.txt' };
+      for (let index = 0; index < depth; index++) value = { child: value };
+      return value;
+    };
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: nested(40), result: 'Error: permission denied' },
+        { name: 'write_file', arguments: nested(40), result: { ok: true } },
       ],
     });
     assert.equal(review.acceptable, false);
