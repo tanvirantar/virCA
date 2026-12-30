@@ -133,6 +133,24 @@ describe('@virca/taskstore - store', () => {
     assert.equal((backing.get('tasks', task.id) as any).progress.length, 10_000);
   });
 
+  it('bounds total progress text and fails clearly on corrupt stored history', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing });
+    const task = ts.create({ assignmentId: 'progress-size', department: 'engineering', capability: 'build', correlationId: 'progress-size' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    const stored = backing.get('tasks', task.id) as any;
+    stored.progress = [{ at: 1, message: 'x'.repeat(1_048_576) }];
+    backing.put('tasks', task.id, stored);
+    assert.throws(() => ts.recordProgress(task.id, 'y'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_PROGRESS_SIZE_LIMIT_REACHED');
+    const corrupt = backing.get('tasks', task.id) as any;
+    corrupt.progress = null;
+    backing.put('tasks', task.id, corrupt);
+    assert.throws(() => ts.recordProgress(task.id, 'new event'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_PROGRESS_HISTORY_INVALID');
+  });
+
   it('result only while running', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
