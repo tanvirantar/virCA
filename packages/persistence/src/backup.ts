@@ -11,22 +11,61 @@ const MAX_RECORDS = 100_000;
 const MAX_RECORDS_PER_COLLECTION = 20_000;
 const MAX_NAME_LENGTH = 512;
 const MAX_VALUE_DEPTH = 64;
+const MAX_VALUE_NODES = 100_000;
+const MAX_CONTAINER_ENTRIES = 20_000;
 
 function fail(message: string): never {
   throw new VirError(message, { code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false });
 }
 
-function assertNoUndefined(value: unknown, location: string, seen = new WeakSet<object>(), depth = 0): void {
+function assertSnapshotValue(
+  value: unknown,
+  location: string,
+  seen = new WeakMap<object, number>(),
+  depth = 0,
+  budget = { nodes: 0 },
+): void {
   if (depth > MAX_VALUE_DEPTH) throw new Error(`Snapshot value exceeds maximum nesting depth at ${location}`);
-  if (value === undefined) throw new Error(`Undefined value cannot be represented in a snapshot: ${location}`);
+  budget.nodes++;
+  if (budget.nodes > MAX_VALUE_NODES) throw new Error('Snapshot record contains too many values');
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
+    throw new Error(`Snapshot value is not JSON-safe at ${location}`);
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(`Non-finite number cannot be represented in a snapshot: ${location}`);
+  }
   if (value === null || typeof value !== 'object') return;
-  if (seen.has(value)) return;
-  seen.add(value);
+  const previousDepth = seen.get(value);
+  if (previousDepth !== undefined && previousDepth > depth) return;
+  seen.set(value, depth);
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new Error(`Symbol-keyed properties cannot be represented in a snapshot: ${location}`);
+  }
   if (Array.isArray(value)) {
-    for (let index = 0; index < value.length; index++) assertNoUndefined(value[index], `${location}[${index}]`, seen, depth + 1);
+    if (value.length > MAX_CONTAINER_ENTRIES) throw new Error(`Snapshot array exceeds the entry limit at ${location}`);
+    const keys = Object.keys(value);
+    if (keys.length !== value.length || keys.some((key) => !/^(0|[1-9]\\d*)$/.test(key) || Number(key) >= value.length)) {
+      throw new Error(`Snapshot array contains holes or extra properties at ${location}`);
+    }
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !('value' in descriptor)) throw new Error(`Snapshot array contains an accessor at ${location}[${index}]`);
+      assertSnapshotValue(descriptor.value, `${location}[${index}]`, seen, depth + 1, budget);
+    }
     return;
   }
-  for (const key of Object.keys(value)) assertNoUndefined((value as Record<string, unknown>)[key], `${location}.${key}`, seen, depth + 1);
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new Error(`Snapshot contains a non-plain object at ${location}`);
+  }
+  const keys = Object.keys(value);
+  if (keys.length > MAX_CONTAINER_ENTRIES) throw new Error(`Snapshot object exceeds the entry limit at ${location}`);
+  for (const key of keys) {
+    if (key.length > MAX_NAME_LENGTH) throw new Error(`Snapshot property name exceeds the supported length at ${location}`);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !('value' in descriptor)) throw new Error(`Snapshot contains an accessor property at ${location}.${key}`);
+    assertSnapshotValue(descriptor.value, `${location}.${key}`, seen, depth + 1, budget);
+  }
 }
 
 function validateCollectionName(collection: string): void {
@@ -81,7 +120,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
         // Refuse the export rather than producing a backup that loses a record.
-        assertNoUndefined(value, `${collection}/${id}`);
+        assertSnapshotValue(value, `${collection}/${id}`);
         records[id] = value;
       }
       snapshot[collection] = records;
@@ -133,7 +172,7 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
         }
         if (seen.has(id)) fail(`Snapshot record id is duplicated in '${collection}': ${id}`);
         seen.add(id);
-        assertNoUndefined(item, `${collection}/${id}`);
+        assertSnapshotValue(item, `${collection}/${id}`);
         records.push({ collection, id, value: item });
       }
       continue;
@@ -146,7 +185,7 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
     if (records.length + collectionEntries.length > MAX_RECORDS) fail('Snapshot contains too many records');
     for (const [id, item] of collectionEntries) {
       if (!id.trim() || id.length > MAX_NAME_LENGTH) fail(`Snapshot record in '${collection}' has an invalid id`);
-      assertNoUndefined(item, `${collection}/${id}`);
+      assertSnapshotValue(item, `${collection}/${id}`);
       records.push({ collection, id, value: item });
     }
   }
