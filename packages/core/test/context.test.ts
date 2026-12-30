@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { trimToolOutputs, compactHistory, manageContext, trackConversationState } from '../src/index.js';
+import { trimToolOutputs, compactHistory, manageContext, trackConversationState, trackLongHorizonState } from '../src/index.js';
 
 describe('context manager', () => {
   it('trims oversized tool output while preserving both beginning and ending evidence', () => {
@@ -300,6 +300,22 @@ describe('context manager', () => {
     assert.ok(!state.artifacts.includes('packages/export/csv.ts'));
     assert.ok(state.artifacts.includes('packages/export/json.ts'));
     assert.ok(state.latestEvidence.some((item) => item.includes('JSON module inspected')));
+  });
+
+
+  it('does not misclassify negated completion or blocker statements in the long-horizon ledger', () => {
+    const state = trackLongHorizonState([
+      { role: 'user', content: 'Finish the deployment.' },
+      { role: 'assistant', content: 'The deployment is not completed yet; tests have not passed.' },
+      { role: 'assistant', content: 'The service is not blocked and can proceed.' },
+      { role: 'assistant', content: 'The documentation is still pending.' },
+      { role: 'tool', content: 'Deployment failed: dependency missing.' },
+    ] as any);
+    assert.equal(state.completedWork.length, 0);
+    assert.equal(state.blockers.length, 0);
+    assert.ok(state.pendingWork.some((item) => item.includes('not completed yet')));
+    assert.ok(state.pendingWork.some((item) => item.includes('still pending')));
+    assert.ok(state.latestEvidence.some((item) => item.includes('Deployment failed')));
   });
 
   it('never promotes injected reference payloads into long-horizon goals or evidence', () => {
