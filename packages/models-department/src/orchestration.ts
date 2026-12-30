@@ -64,23 +64,49 @@ export interface DecomposeOptions {
   }[];
 }
 
+const MAX_ORCHESTRATION_SUBTASKS = 512;
+const MAX_SUBTASK_DEPENDENCIES = 64;
+const MAX_SUBTASK_CAPABILITIES = 32;
+
+function validateStringList(value: unknown, label: string, maxItems: number, maxLength: number): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > maxItems) fail(`${label} must be an array with at most ${maxItems} entries`);
+  const output: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim() === '' || item.trim().length > maxLength) {
+      fail(`${label} entries must be non-empty strings no longer than ${maxLength} characters`);
+    }
+    const normalized = item.trim();
+    if (seen.has(normalized)) fail(`${label} contains duplicate entry: ${normalized}`);
+    seen.add(normalized);
+    output.push(normalized);
+  }
+  return output;
+}
+
 function validateSubtask(raw: any, index: number): Subtask {
   if (!isPlainObject(raw)) fail(`subtask ${index} must be an object`);
   const id = raw.id;
-  if (typeof id !== 'string' || id.trim().length === 0) fail(`subtask ${index} id is required`);
-  const title = typeof raw.title === 'string' ? raw.title : String(raw.title ?? id);
-  const dependsOn = Array.isArray(raw.dependsOn) ? raw.dependsOn.map((d: any) => String(d)) : [];
-  const requiredCapabilities = Array.isArray(raw.requiredCapabilities) ? raw.requiredCapabilities.map((c: any) => String(c)) : [];
-  const roleRaw = raw.role;
-  const role = roleRaw === 'specialist' || roleRaw === 'reviewer' || roleRaw === 'verifier' || roleRaw === 'synthesizer' ? roleRaw : 'specialist';
-  return { id: id.trim(), title, dependsOn, requiredCapabilities, role };
+  if (typeof id !== 'string' || id.trim().length === 0 || id.trim().length > 128) fail(`subtask ${index} id must be a non-empty string of at most 128 characters`);
+  const title = raw.title === undefined ? id.trim() : raw.title;
+  if (typeof title !== 'string' || title.trim() === '' || title.length > 1_000) fail(`subtask ${index} title must be a non-empty string of at most 1000 characters`);
+  const dependsOn = validateStringList(raw.dependsOn, `subtask ${index} dependsOn`, MAX_SUBTASK_DEPENDENCIES, 128);
+  const requiredCapabilities = validateStringList(raw.requiredCapabilities, `subtask ${index} requiredCapabilities`, MAX_SUBTASK_CAPABILITIES, 100);
+  const roleRaw = raw.role ?? 'specialist';
+  if (roleRaw !== 'specialist' && roleRaw !== 'reviewer' && roleRaw !== 'verifier' && roleRaw !== 'synthesizer') {
+    fail(`subtask ${index} has an unsupported role`);
+  }
+  return { id: id.trim(), title: title.trim(), dependsOn, requiredCapabilities, role: roleRaw };
 }
 
 export function decomposeTask(options: DecomposeOptions): OrchestrationPlan {
   if (!isPlainObject(options)) fail('options must be an object');
   const taskId = options.taskId;
-  if (typeof taskId !== 'string' || taskId.trim().length === 0) fail('taskId is required');
-  if (!Array.isArray(options.subtasks)) fail('subtasks must be an array');
+  if (typeof taskId !== 'string' || taskId.trim().length === 0 || taskId.trim().length > 256) fail('taskId must be a non-empty string of at most 256 characters');
+  if (!Array.isArray(options.subtasks) || options.subtasks.length === 0 || options.subtasks.length > MAX_ORCHESTRATION_SUBTASKS) {
+    fail(`subtasks must contain between 1 and ${MAX_ORCHESTRATION_SUBTASKS} entries`);
+  }
 
   const subtasks = options.subtasks.map((s, i) => validateSubtask(s, i));
 
