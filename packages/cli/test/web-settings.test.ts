@@ -371,6 +371,14 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(ui, /8 \* 1024 \* 1024/);
       assert.match(ui, /Image upload failed because the server could not be reached/);
 
+      const malformedBase64 = await fetch(`${base}/api/attach/image?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ image: 'AB==' }),
+      });
+      assert.equal(malformedBase64.status, 400);
+      assert.match((await malformedBase64.json() as any).error, /canonical base64/);
+
       const invalid = await fetch(`${base}/api/attach/image?token=${web.token}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
