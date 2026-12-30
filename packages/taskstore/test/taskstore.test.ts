@@ -115,6 +115,45 @@ describe('@virca/taskstore - store', () => {
     assert.equal(ts.get('legacy-task')?.revision, 1);
   });
 
+  it('rejects persisted task records with invalid identity or state shape', () => {
+    const backing = createMemoryStore();
+    backing.put('tasks', 'null-record', null);
+    backing.put('tasks', 'wrong-id', {
+      id: 'different-id',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'queued',
+      correlationId: 'wrong-id',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 0,
+      progress: [],
+    });
+    backing.put('tasks', 'unknown-state', {
+      id: 'unknown-state',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'finished',
+      correlationId: 'unknown-state',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 0,
+      progress: [],
+    });
+    const tasks = createTaskStore({ store: backing });
+    const isInvalidRecord = (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_RECORD_INVALID' &&
+      error.category === 'storage' &&
+      error.retryable === false;
+
+    assert.throws(() => tasks.get('null-record'), isInvalidRecord);
+    assert.throws(() => tasks.get('wrong-id'), isInvalidRecord);
+    assert.throws(() => tasks.get('unknown-state'), isInvalidRecord);
+  });
+
   it('rejects malformed and exhausted task revisions without mutating records', () => {
     const seed = (revision: number) => ({
       id: 'revision-task',
