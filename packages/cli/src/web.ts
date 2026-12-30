@@ -1916,6 +1916,18 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           }
           if (body.thinking) reqThinking = String(body.thinking);
         }
+        if (prompt.length > 1_000_000) {
+          json(res, 413, { error: 'Prompt exceeds the 1,000,000 character limit.' });
+          return;
+        }
+        if (mode !== 'plan' && mode !== 'build') {
+          json(res, 400, { error: 'Mode must be either plan or build.' });
+          return;
+        }
+        if (reqThinking.length > 128) {
+          json(res, 400, { error: 'Thinking option must be at most 128 characters.' });
+          return;
+        }
         if (mode === 'plan') process.env.VIRCA_PLAN_MODE = '1';
         else delete process.env.VIRCA_PLAN_MODE;
         process.env.VIRCA_ROOT = dir;
