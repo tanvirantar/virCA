@@ -209,7 +209,7 @@ describe('agent session persistence', () => {
     assert.equal(restoredReference?.metadata?.contextualReference, true);
     const ledger = seenMessages.find((message) => String(message.content ?? '').includes('Long-horizon working ledger'));
     assert.ok(ledger);
-    assert.doesNotMatch(String(ledger!.content), /credentials arrive|private\\/secrets\\/token/);
+    assert.doesNotMatch(String(ledger!.content), /credentials arrive|private/);
   });
 
   it('uses transcript history when no non-empty messages or persisted session history exists', async () => {
