@@ -10,6 +10,18 @@ function fail(message: string): never {
   throw new VirError(message, { code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false });
 }
 
+function assertNoUndefined(value: unknown, location: string, seen = new WeakSet<object>()): void {
+  if (value === undefined) throw new Error(`Undefined value cannot be represented in a snapshot: ${location}`);
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) assertNoUndefined(value[index], `${location}[${index}]`, seen);
+    return;
+  }
+  for (const key of Object.keys(value)) assertNoUndefined((value as Record<string, unknown>)[key], `${location}.${key}`, seen);
+}
+
 function validateCollectionName(collection: string): void {
   if (
     !collection.trim() ||
@@ -53,9 +65,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
         // Refuse the export rather than producing a backup that loses a record.
-        if (value === undefined) {
-          throw new Error(`Record disappeared or has an unsupported undefined value: ${collection}/${id}`);
-        }
+        assertNoUndefined(value, `${collection}/${id}`);
         records[id] = value;
       }
       snapshot[collection] = records;
