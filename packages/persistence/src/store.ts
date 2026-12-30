@@ -81,31 +81,6 @@ export function createMemoryStore(): RecordStore {
       m!.delete(i);
       return true;
     },
-    compareAndDelete(collection, id, expectedRevision) {
-      const c = nonBlank(collection, 'collection');
-      const i = nonBlank(id, 'id');
-      if (!Number.isInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive expected revision');
-      return withCollectionLock(c, () => false, (latest) => {
-        const current = latest.get(i) as { revision?: unknown } | undefined;
-        if (!current || current.revision !== expectedRevision) return false;
-        latest.delete(i);
-        if (latest.size === 0) {
-          try { fsSync.unlinkSync(filePath(c)); } catch (error) {
-            if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
-              throw new VirError('Failed to delete record-store collection file', {
-                code: 'STORE_DELETE_FAILED', category: 'storage', retryable: true,
-                details: { collection: c }, cause: error,
-              });
-            }
-          }
-          data.delete(c);
-        } else {
-          persistCollection(c, latest);
-          data.set(c, latest);
-        }
-        return true;
-      });
-    },
     delete(collection, id) {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
@@ -330,6 +305,31 @@ export function createFileStore(options: { dir: string }): RecordStore {
         latest.set(i, nextValue);
         persistCollection(c, latest);
         data.set(c, latest);
+        return true;
+      });
+    },
+    compareAndDelete(collection, id, expectedRevision) {
+      const c = nonBlank(collection, 'collection');
+      const i = nonBlank(id, 'id');
+      if (!Number.isInteger(expectedRevision) || expectedRevision < 1) fail('INVALID_REVISION', 'validation', 'compareAndDelete requires a positive expected revision');
+      return withCollectionLock(c, () => false, (latest) => {
+        const current = latest.get(i) as { revision?: unknown } | undefined;
+        if (!current || current.revision !== expectedRevision) return false;
+        latest.delete(i);
+        if (latest.size === 0) {
+          try { fsSync.unlinkSync(filePath(c)); } catch (error) {
+            if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'ENOENT')) {
+              throw new VirError('Failed to delete record-store collection file', {
+                code: 'STORE_DELETE_FAILED', category: 'storage', retryable: true,
+                details: { collection: c }, cause: error,
+              });
+            }
+          }
+          data.delete(c);
+        } else {
+          persistCollection(c, latest);
+          data.set(c, latest);
+        }
         return true;
       });
     },
