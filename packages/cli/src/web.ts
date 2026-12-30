@@ -2567,7 +2567,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // cleanly so the client can recover instead of triggering another error.
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) {
-        res.destroy(e instanceof Error ? e : undefined);
+        res.destroy();
         return;
       }
       const status = e instanceof RequestBodyError ? e.status : 500;
