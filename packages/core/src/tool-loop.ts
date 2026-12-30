@@ -4,6 +4,11 @@
 
 import { manageContext } from './context.js';
 
+const MAX_TOOL_LOOP_ROUNDS = 20;
+const MAX_TOOL_CALLS_PER_ROUND = 32;
+const MAX_TOOL_ARGUMENT_BYTES = 64 * 1024;
+const MAX_FALLBACK_TEXT_BYTES = 64 * 1024;
+
 export interface ToolDefinition {
   name: string;
   description?: string;
@@ -40,9 +45,11 @@ export interface ToolLoopResult {
 
 export function parseFallbackToolCalls(text: string, tools: ToolDefinition[]): ToolCall[] {
   const calls: ToolCall[] = [];
+  if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_FALLBACK_TEXT_BYTES) return calls;
   const toolNames = new Set(tools.map((t) => t.name));
   const has = (n: string) => toolNames.has(n);
   const push = (name: string, args: any) => {
+    if (calls.length >= MAX_TOOL_CALLS_PER_ROUND) return;
     let resolved = name;
     let resolvedArgs = args ?? {};
     if (!has(resolved) && has('run_command')) {
@@ -63,7 +70,9 @@ export function parseFallbackToolCalls(text: string, tools: ToolDefinition[]): T
         argStr = resolvedArgs;
       } else {
         argStr = JSON.stringify(resolvedArgs ?? {});
+        if (argStr === undefined) return;
       }
+      if (Buffer.byteLength(argStr, 'utf8') > MAX_TOOL_ARGUMENT_BYTES) return;
     } catch {
       argStr = JSON.stringify({ raw: String(resolvedArgs ?? '') });
     }
@@ -137,6 +146,20 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
   const tools = options.tools ?? [];
   const handlers = options.handlers ?? {};
   const maxRounds = options.maxRounds ?? options.maxToolRounds ?? 5;
+  if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > MAX_TOOL_LOOP_ROUNDS) {
+    throw new Error(`maxRounds must be an integer between 1 and ${MAX_TOOL_LOOP_ROUNDS}`);
+  }
+  const contextBudget = options.contextBudget ?? 8000;
+  if (!Number.isSafeInteger(contextBudget) || contextBudget < 256 || contextBudget > 1_000_000) {
+    throw new Error('contextBudget must be an integer between 256 and 1000000');
+  }
+  const toolNames = new Set<string>();
+  for (const tool of tools) {
+    if (!tool || typeof tool.name !== 'string' || !tool.name.trim() || toolNames.has(tool.name)) {
+      throw new Error('Tool definitions must have unique non-empty names');
+    }
+    toolNames.add(tool.name);
+  }
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? 'cor';
 
@@ -144,7 +167,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
   let lastToolCalls: ToolCall[] = [];
 
   while (rounds < maxRounds) {
-    const managed = manageContext(messages as any, { budgetTokens: options.contextBudget ?? 8000 });
+    const managed = manageContext(messages as any, { budgetTokens: contextBudget });
     messages.length = 0;
     messages.push(...managed);
     const response = await options.invoke({
@@ -155,10 +178,19 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       correlationId,
     });
 
-    const toolCalls: ToolCall[] =
-      Array.isArray(response?.toolCalls) && response.toolCalls.length > 0
-        ? response.toolCalls
-        : parseFallbackToolCalls(String(response?.text ?? ''), tools);
+    const rawToolCalls = Array.isArray(response?.toolCalls) && response.toolCalls.length > 0
+      ? response.toolCalls.slice(0, MAX_TOOL_CALLS_PER_ROUND)
+      : parseFallbackToolCalls(String(response?.text ?? ''), tools);
+    const seenCallIds = new Set<string>();
+    const toolCalls: ToolCall[] = rawToolCalls.filter((call: any) => {
+      if (!call || typeof call.id !== 'string' || !call.id.trim() ||
+          typeof call.name !== 'string' || !call.name.trim() ||
+          typeof call.arguments !== 'string' ||
+          Buffer.byteLength(call.arguments, 'utf8') > MAX_TOOL_ARGUMENT_BYTES ||
+          seenCallIds.has(call.id)) return false;
+      seenCallIds.add(call.id);
+      return true;
+    });
 
     if (!toolCalls || toolCalls.length === 0) {
       return {
@@ -174,24 +206,37 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
     messages.push({ role: 'assistant', content: String(response?.text ?? ''), tool_calls: toolCalls });
 
     for (const call of toolCalls) {
-      let args: any = {};
+      let args: unknown;
+      let argumentError: string | undefined;
       try {
-        args = JSON.parse(call.arguments || '{}');
+        args = JSON.parse(call.arguments);
+        if (!args || typeof args !== 'object' || Array.isArray(args)) {
+          argumentError = 'tool arguments must be a JSON object';
+        }
       } catch {
-        args = {};
+        argumentError = 'tool arguments contain malformed JSON';
       }
       let result: unknown;
-      try {
-        const handler = handlers[call.name];
-        if (typeof handler !== 'function') {
-          result = { error: `Unknown tool: ${call.name}` };
-        } else {
-          result = await handler(args, call);
+      if (argumentError) {
+        result = { ok: false, code: 'INVALID_TOOL_ARGUMENTS', error: argumentError };
+      } else {
+        try {
+          const handler = handlers[call.name];
+          if (typeof handler !== 'function') {
+            result = { ok: false, code: 'UNKNOWN_TOOL', error: `Unknown tool: ${call.name}` };
+          } else {
+            result = await handler(args, call);
+          }
+        } catch (err) {
+          result = { ok: false, code: 'TOOL_EXECUTION_FAILED', error: err instanceof Error ? err.message : String(err) };
         }
-      } catch (err) {
-        result = { error: err instanceof Error ? err.message : String(err) };
       }
-      const content = typeof result === 'string' ? result : JSON.stringify(result);
+      let content: string;
+      try {
+        content = typeof result === 'string' ? result : JSON.stringify(result) ?? 'null';
+      } catch {
+        content = JSON.stringify({ ok: false, code: 'TOOL_RESULT_SERIALIZATION_FAILED', error: 'Tool result could not be serialized' });
+      }
       messages.push({ role: 'tool', tool_call_id: call.id, content });
     }
 
