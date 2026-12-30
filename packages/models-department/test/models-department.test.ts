@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMemoryStore, createFileStore } from '@virca/persistence';
+import { createMemoryStore, createFileStore, createTaskStore } from '@virca/persistence';
 import { createAuditLog } from '@virca/audit';
 import { VirError, generateId } from '@virca/core';
 import { createContractMetadata } from '@virca/contracts';
