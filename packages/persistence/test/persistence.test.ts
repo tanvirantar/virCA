@@ -836,8 +836,7 @@ describe('@virca/persistence - Backup', () => {
         ['nan', Number.NaN],
         ['infinity', Number.POSITIVE_INFINITY],
       ] as const) {
-        const source = createMemoryStore();
-        source.put('items', id, { value });
+        const source = { collections: () => ['items'], ids: () => [id], get: () => ({ value }) } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
         assert.throws(
           () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
           (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
@@ -852,8 +851,7 @@ describe('@virca/persistence - Backup', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-object-safety-'));
     try {
       for (const [id, value] of [['date', new Date()], ['map', new Map([['key', 'value']])]] as const) {
-        const source = createMemoryStore();
-        source.put('items', id, { value });
+        const source = { collections: () => ['items'], ids: () => [id], get: () => ({ value }) } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
         assert.throws(
           () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
           (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
@@ -869,8 +867,7 @@ describe('@virca/persistence - Backup', () => {
     try {
       let getterCalls = 0;
       const value = Object.defineProperty({}, 'secret', { enumerable: true, get() { getterCalls++; return 'hidden'; } });
-      const source = createMemoryStore();
-      source.put('items', 'accessor', value);
+      const source = { collections: () => ['items'], ids: () => ['accessor'], get: () => value } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
       assert.throws(
         () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
         (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
