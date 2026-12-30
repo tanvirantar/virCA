@@ -40,6 +40,41 @@ describe('@virca/taskstore - state', () => {
 });
 
 describe('@virca/taskstore - store', () => {
+
+  it('rejects stale task updates instead of overwriting a newer revision', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing, clock: () => 1000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    assert.equal(task.revision, 1);
+
+    const staleWriter = {
+      ...backing,
+      compareAndSwap(collection: string, id: string, expectedRevision: number | null, value: unknown) {
+        return backing.compareAndSwap(collection, id, expectedRevision, value);
+      },
+    };
+    const staleStore = createTaskStore({ store: staleWriter, clock: () => 2000 });
+    ts.setState(task.id, 'ready');
+    assert.throws(() => staleStore.setState(task.id, 'ready'), (error: unknown) => {
+      assert(error instanceof VirError);
+      assert.equal((error as VirError).code, 'TASK_REVISION_CONFLICT');
+      return true;
+    });
+    assert.equal(ts.get(task.id)?.state, 'ready');
+    assert.equal(ts.get(task.id)?.revision, 2);
+  });
+
+  it('increments task revisions for every persisted mutation', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 1000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    const ready = ts.setState(task.id, 'ready');
+    const running = ts.setState(task.id, 'running');
+    const progress = ts.recordProgress(task.id, 'working');
+    assert.equal(ready.revision, 2);
+    assert.equal(running.revision, 3);
+    assert.equal(progress.revision, 4);
+  });
+
   it('created task is queued', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
