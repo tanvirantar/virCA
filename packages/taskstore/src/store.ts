@@ -98,6 +98,31 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     store.put(collection, rec.id, rec, { replace: true });
   }
 
+  function assertRunningAncestors(task: TaskRecord): void {
+    const visited = new Set<string>([task.id]);
+    let parentTaskId = task.parentTaskId;
+    while (parentTaskId) {
+      if (visited.has(parentTaskId)) {
+        throw new VirError('Task hierarchy contains a cycle', {
+          code: 'TASK_HIERARCHY_CYCLE', category: 'validation', retryable: false,
+        });
+      }
+      visited.add(parentTaskId);
+      const parent = store.get(collection, parentTaskId) as TaskRecord | undefined;
+      if (!parent) {
+        throw new VirError(`Task parent not found: ${parentTaskId}`, {
+          code: 'TASK_PARENT_NOT_FOUND', category: 'not_found' as never, retryable: false,
+        });
+      }
+      if (parent.state !== 'running') {
+        throw new VirError('Child work requires every ancestor task to remain running', {
+          code: 'TASK_PARENT_NOT_RUNNING', category: 'validation', retryable: false,
+        });
+      }
+      parentTaskId = parent.parentTaskId;
+    }
+  }
+
   return {
     create(input) {
       const now = clock();
@@ -148,6 +173,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setState(id, next) {
       const rec = load(id);
+      if (next === 'running' || next === 'completed') assertRunningAncestors(rec);
       if (next === 'running') {
         const pending = (rec.dependsOnTaskIds ?? []).filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
         if (pending.length) {
@@ -183,6 +209,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     recordProgress(id, message) {
       const rec = load(id);
+      assertRunningAncestors(rec);
       if (rec.state !== 'running') {
         throw new VirError('Progress can only be recorded while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
@@ -193,6 +220,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setResult(id, result) {
       const rec = load(id);
+      assertRunningAncestors(rec);
       if (rec.state !== 'running') {
         throw new VirError('Result can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
@@ -203,6 +231,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setError(id, error) {
       const rec = load(id);
+      assertRunningAncestors(rec);
       if (rec.state !== 'running') {
         throw new VirError('Error can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
