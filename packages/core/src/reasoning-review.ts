@@ -43,7 +43,13 @@ function hasAffirmativeClaim(text: string, pattern: RegExp): boolean {
   return false;
 }
 
-function isFailedToolResult(result: Record<string, unknown>): boolean {
+function isFailedToolResult(result: unknown): boolean {
+  if (typeof result === 'string') {
+    // Some adapters return plain-text failures instead of structured objects.
+    // Require a clear failure prefix to avoid treating ordinary prose as an error.
+    return /^\\s*(?:error|failed|failure|denied|cancelled|canceled|timeout|timed[_ -]?out)\\s*[:—-]/i.test(result);
+  }
+  if (!isRecord(result)) return false;
   const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
   return Boolean(
     result.error ||
@@ -66,7 +72,7 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   const failedToolNames: string[] = [];
   for (const call of input.toolResults ?? []) {
     const result = call?.result;
-    if (!isRecord(result)) continue;
+    if (result === undefined || result === null) continue;
     if (isFailedToolResult(result)) {
       const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
       if (!failedToolNames.includes(name)) failedToolNames.push(name);
