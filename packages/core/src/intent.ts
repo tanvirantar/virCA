@@ -32,7 +32,7 @@ function hasAffirmativeActionSignal(value: string, pattern: RegExp): boolean {
     const before = value.slice(Math.max(0, start - 36), start);
     const after = value.slice(end, Math.min(value.length, end + 24));
     const negatedBefore = /(?:\\b(?:do\\s+not|don['’]?t|does\\s+not|doesn['’]?t|did\\s+not|didn['’]?t|never|avoid|without|stop|should\\s+not|shouldn['’]?t|cannot|can['’]?t|must\\s+not)\\s+)$/iu.test(before);
-    const negatedAfter = /^\\s*(?:না|নয়|নেই|nai|noy|na)\\b?/iu.test(after) ||
+    const negatedAfter = /^\\s*(?:না|নয়|নেই|nai|noy|na)(?:\\s|$)/iu.test(after) ||
       /^\\s+(?:not|na|noy)\\b/iu.test(after);
     return !negatedBefore && !negatedAfter;
   });
