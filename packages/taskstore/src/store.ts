@@ -9,6 +9,8 @@ export interface TaskProgressEntry {
 
 export interface TaskRecord {
   id: string;
+  /** Monotonic persistence revision used to reject stale concurrent updates. */
+  revision?: number;
   assignmentId: string;
   parentTaskId?: string;
   dependsOnTaskIds?: string[];
@@ -95,7 +97,32 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   }
 
   function persist(rec: TaskRecord): void {
-    store.put(collection, rec.id, rec, { replace: true });
+    const expectedRevision = Number.isSafeInteger(rec.revision) && (rec.revision as number) > 0
+      ? rec.revision as number
+      : 0;
+    const next = { ...rec, revision: expectedRevision + 1 };
+    if (!store.compareAndSwap(collection, rec.id, expectedRevision, next)) {
+      throw new VirError('Task changed concurrently; reload the latest task state before retrying this update', {
+        code: 'TASK_REVISION_CONFLICT',
+        category: 'conflict',
+        retryable: true,
+        details: { taskId: rec.id, expectedRevision },
+      });
+    }
+    rec.revision = next.revision;
+  }
+
+  function persistNew(rec: TaskRecord): void {
+    const next = { ...rec, revision: 1 };
+    if (!store.compareAndSwap(collection, rec.id, null, next)) {
+      throw new VirError('Task identifier was already created by another writer', {
+        code: 'TASK_CREATE_CONFLICT',
+        category: 'conflict',
+        retryable: true,
+        details: { taskId: rec.id },
+      });
+    }
+    rec.revision = 1;
   }
 
   function assertRunningAncestors(task: TaskRecord): void {
@@ -154,7 +181,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         attempts: 0,
         progress: [],
       };
-      persist(rec);
+      persistNew(rec);
       return clone(rec);
     },
     get(id) {
