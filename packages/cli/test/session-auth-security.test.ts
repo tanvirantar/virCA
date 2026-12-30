@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, readBoundedJsonFile, writeAtomicJsonFile, writeNormalizedAuthFile } from '../src/session.js';
+import { appendBoundedJsonLine, loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicJsonFile, writeNormalizedAuthFile } from '../src/session.js';
 
 describe('provider auth file safety', () => {
   it('rejects symlinked auth files and symlinked parent directories', () => {
