@@ -23,6 +23,13 @@ const patterns: Array<{ intent: ConversationIntent; pattern: RegExp; signal: str
   { intent: 'conversation', pattern: /^(?:hi|hello|hey|thanks|thank you|good morning|good night|হ্যালো|ধন্যবাদ|সুপ্রভাত|শুভরাত্রি)[!. ]*$/i, signal: 'greeting or social exchange', weight: 3 },
 ];
 
+function isShortFollowUp(value: string): boolean {
+  const normalized = value.normalize('NFKC').toLocaleLowerCase().trim()
+    .replace(/[.!?,;:،。！？]+$/gu, '')
+    .replace(/\s+/g, ' ');
+  return /^(?:continue|go on|next|do|yes|ok|okay|why|how|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন|কিভাবে|হ্যাঁ|ঠিক আছে|হুম|egiye jao|chaliye jao|porer ta|hya|ha|thik ache|thik ase)$/iu.test(normalized);
+}
+
 export function classifyConversationIntent(
   prompt: string,
   history: readonly IntentMessage[] = [],
@@ -38,16 +45,14 @@ export function classifyConversationIntent(
     evidence.set(item.intent, [...(evidence.get(item.intent) ?? []), item.signal]);
   }
 
-  const shortFollowUp = /^(?:continue|go on|next|do|yes|ok|okay|why\??|how\??|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন\??|কিভাবে\??|হ্যাঁ|ঠিক আছে|হুম)$/i.test(current);
+  const shortFollowUp = isShortFollowUp(current);
   if (shortFollowUp) {
-    // Walk past a chain of short acknowledgements/follow-ups to recover the
-    // most recent substantive user request, rather than inspecting only the
-    // immediately preceding user turn ("do" -> "continue" -> original task).
-    const shortFollowUpPattern = /^(?:continue|go on|next|do|yes|ok|okay|why\\??|how\\??|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন\\??|কিভাবে\\??|হ্যাঁ|ঠিক আছে|হুম)$/i;
+    // Use the same normalizer for current and historical turns so punctuation
+    // and multilingual acknowledgements cannot break a follow-up chain.
     const previousSubstantive = [...history].reverse().find((message) =>
       message?.role === 'user' && message.metadata?.contextualReference !== true &&
       typeof message.content === 'string' && message.content.trim() &&
-      !shortFollowUpPattern.test(message.content.trim()),
+      !isShortFollowUp(message.content),
     );
     if (previousSubstantive) {
       const previousText = String(previousSubstantive.content);
