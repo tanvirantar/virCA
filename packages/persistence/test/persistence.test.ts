@@ -874,6 +874,8 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     assert.throws(() => competing.releaseExecutionLease(task.id, 'worker-b', lease.executionLease!.token),
       (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
     time = 1501;
+    assert.throws(() => first.claimExecutionLease(task.id, 'replacement-worker', 1000),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_EXPIRED_REQUIRES_REVIEW');
     assert.throws(() => first.releaseExecutionLease(task.id, 'worker-a', lease.executionLease!.token),
       (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_LOST');
     assert.throws(() => first.transition(task.id, {
