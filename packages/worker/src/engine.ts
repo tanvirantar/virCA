@@ -210,7 +210,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                     clearInterval(heartbeat);
                     heartbeat = undefined;
                   }
-                  if (heartbeatPromise) await heartbeatPromise;
+                  if (heartbeatPromise) await Promise.race([heartbeatPromise, abortPromise]);
                   if (leaseLost) throw Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' });
                   try {
                     await Promise.race([Promise.resolve().then(() => input.lease!.renew()), abortPromise]);
