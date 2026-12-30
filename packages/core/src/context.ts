@@ -103,7 +103,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
     correctionPattern.test(messageText(message).trim()) ? index : latest, -1);
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index]!;
-    if (index <= latestCorrectionMessageIndex || message.role !== 'assistant') continue;
+    if (index <= latestCorrectionMessageIndex || message.role !== 'assistant' || message.metadata?.contextualReference === true || message.tool_calls?.length) continue;
     const content = messageText(message).trim();
     if (content && decisionPattern.test(content) && !decisions.includes(content)) decisions.push(content.slice(0, 500));
   }
