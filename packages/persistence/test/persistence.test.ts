@@ -886,8 +886,7 @@ describe('@virca/persistence - Backup', () => {
       const extra: unknown[] & { label?: string } = ['safe'];
       extra.label = 'silently omitted by JSON';
       for (const [id, value] of [['sparse', sparse], ['extra', extra]] as const) {
-        const source = createMemoryStore();
-        source.put('items', id, { value });
+        const source = { collections: () => ['items'], ids: () => [id], get: () => ({ value }) } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
         assert.throws(
           () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
           (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
@@ -905,8 +904,7 @@ describe('@virca/persistence - Backup', () => {
       const largeValue: Record<string, number> = {};
       for (let index = 0; index < 20_001; index++) largeValue[`key-${index}`] = index;
       for (const [id, value] of [['symbol-key', symbolValue], ['large-object', largeValue]] as const) {
-        const source = createMemoryStore();
-        source.put('items', id, value);
+        const source = { collections: () => ['items'], ids: () => [id], get: () => value } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
         assert.throws(
           () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
           (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
