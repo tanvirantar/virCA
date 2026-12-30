@@ -173,9 +173,15 @@ function readBody(req: http.IncomingMessage): Promise<any> {
         return;
       }
       try {
-        resolve(JSON.parse(Buffer.concat(chunks, totalBytes).toString('utf8')));
+        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, totalBytes));
+        const parsed = JSON.parse(decoded);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new RequestBodyError('Request body must be a JSON object', 400));
+          return;
+        }
+        resolve(parsed);
       } catch {
-        reject(new RequestBodyError('Request body must contain valid JSON', 400));
+        reject(new RequestBodyError('Request body must contain valid UTF-8 JSON object data', 400));
       }
     });
     req.on('aborted', () => {
