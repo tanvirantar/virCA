@@ -15,11 +15,15 @@ export interface FailureRecoveryAdvice {
 }
 
 export function classifyFailure(value: unknown): RecoveryCategory {
-  const message = typeof value === 'string'
-    ? value
-    : value && typeof value === 'object'
-      ? String((value as any).error ?? (value as any).message ?? JSON.stringify(value))
-      : String(value ?? '');
+  let message = '';
+  try {
+    if (typeof value === 'string') message = value;
+    else if (value && typeof value === 'object') {
+      const item = value as Record<string, unknown>;
+      const direct = item.error ?? item.message;
+      message = typeof direct === 'string' ? direct : JSON.stringify(value) ?? '';
+    } else message = String(value ?? '');
+  } catch { message = ''; }
   const lower = message.toLowerCase();
   if (/permission|denied|not authorized|forbidden|approval required/.test(lower)) return 'permission';
   if (/not found|enoent|does not exist|unknown file|unknown tool/.test(lower)) return 'not_found';
@@ -132,14 +136,69 @@ export interface RecoveryLedger {
   entries: RecoveryLedgerEntry[];
 }
 
-function stableValue(value: unknown): string {
-  if (Array.isArray(value)) return '[' + value.map(stableValue).join(',') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value as Record<string, unknown>).sort().map((key) =>
-      JSON.stringify(key) + ':' + stableValue((value as Record<string, unknown>)[key])).join(',') + '}';
+/**
+ * Canonicalizes JSON-like tool arguments without invoking accessors or trusting
+ * proxy traps. Ambiguous, cyclic, oversized, or non-plain values are not
+ * fingerprinted; callers must not treat them as the same operation.
+ */
+export function recoveryArgumentFingerprint(value: unknown): string | undefined {
+  const active = new WeakSet<object>();
+  let visited = 0;
+  let characters = 0;
+  function encode(input: unknown, depth: number): string | undefined {
+    if (++visited > 10_000 || depth > 32) return undefined;
+    let part: string | undefined;
+    if (input === null) part = 'null';
+    else if (typeof input === 'string') part = JSON.stringify(input);
+    else if (typeof input === 'boolean') part = input ? 'true' : 'false';
+    else if (typeof input === 'number') part = Number.isFinite(input) ? String(input) : undefined;
+    else if (typeof input !== 'object' || input === undefined) return undefined;
+    else {
+      const object = input as object;
+      if (active.has(object)) return undefined;
+      active.add(object);
+      try {
+        if (Array.isArray(object)) {
+          const length = object.length;
+          if (!Number.isSafeInteger(length) || length > 1_000) return undefined;
+          const values: string[] = [];
+          for (let index = 0; index < length; index++) {
+            const descriptor = Object.getOwnPropertyDescriptor(object, String(index));
+            if (!descriptor) { values.push('null'); continue; }
+            if (!('value' in descriptor)) return undefined;
+            const encoded = encode(descriptor.value, depth + 1);
+            if (encoded === undefined) return undefined;
+            values.push(encoded);
+          }
+          part = '[' + values.join(',') + ']';
+        } else {
+          const prototype = Object.getPrototypeOf(object);
+          if (prototype !== Object.prototype && prototype !== null) return undefined;
+          const keys = Object.keys(object);
+          if (keys.length > 1_000) return undefined;
+          const values: string[] = [];
+          for (const key of keys.sort()) {
+            const descriptor = Object.getOwnPropertyDescriptor(object, key);
+            if (!descriptor || !('value' in descriptor)) return undefined;
+            const encoded = encode(descriptor.value, depth + 1);
+            if (encoded === undefined) return undefined;
+            values.push(JSON.stringify(key) + ':' + encoded);
+          }
+          part = '{' + values.join(',') + '}';
+        }
+      } catch {
+        return undefined;
+      } finally {
+        active.delete(object);
+      }
+    }
+    characters += part.length;
+    return characters <= 12_000 ? part : undefined;
   }
-  try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+  try { return encode(value, 0); } catch { return undefined; }
 }
+
+let uncomparableFingerprintSequence = 0;
 
 export function createRecoveryLedger(): RecoveryLedger {
   return { entries: [] };
@@ -153,7 +212,7 @@ export function recordRecoveryFailure(
   failure: unknown,
 ): RecoveryLedgerEntry {
   const category = classifyFailure(failure);
-  const fingerprint = stableValue(args).slice(0, 1200);
+  const fingerprint = recoveryArgumentFingerprint(args) ?? 'uncomparable:' + (++uncomparableFingerprintSequence);
   let entry = ledger.entries.find((item) =>
     item.toolName === toolName && item.category === category && item.fingerprint === fingerprint);
   if (!entry) {
@@ -169,7 +228,7 @@ export function recordRecoveryFailure(
 }
 
 export function recordRecoverySuccess(ledger: RecoveryLedger, toolName: string, args: unknown): void {
-  const fingerprint = stableValue(args).slice(0, 1200);
+  const fingerprint = recoveryArgumentFingerprint(args);\n  if (fingerprint === undefined) return;
   ledger.entries = ledger.entries.filter((item) => !(item.toolName === toolName && item.fingerprint === fingerprint));
 }
 
