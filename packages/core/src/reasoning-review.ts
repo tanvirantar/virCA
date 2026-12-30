@@ -126,23 +126,28 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
     if (!argumentKeys.has(index)) argumentKeys.set(index, stableArguments(calls[index]?.arguments));
     return argumentKeys.get(index);
   };
-  for (let index = 0; index < calls.length; index++) {
+  // Walk backwards so each failed call can only be cleared by a later
+  // successful call with the exact same tool name and complete argument key.
+  // This avoids allocating a suffix slice and rescanning it for every failure.
+  const laterSuccessfulOperations = new Set<string>();
+  const unresolvedFailures = new Set<number>();
+  for (let index = calls.length - 1; index >= 0; index--) {
     const call = calls[index];
     const result = call?.result;
-    if (result === undefined || result === null || !isToolFailureResult(result)) continue;
-    const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
-    // A later successful retry of the exact same tool operation resolves the
-    // earlier failure. A different operation using the same tool never does.
-    const failedOperationKey = call.arguments === undefined ? undefined : getArgumentKey(index);
-    const recovered = failedOperationKey !== undefined && calls.slice(index + 1).some((later, offset) => {
-      const laterIndex = index + 1 + offset;
-      return later?.name === call.name &&
-        later.arguments !== undefined &&
-        getArgumentKey(laterIndex) === failedOperationKey &&
-        isRecord(later.result) &&
-        isExplicitlySuccessfulToolResult(later.result);
-    });
-    if (!recovered && !failedToolNames.includes(name)) failedToolNames.push(name);
+    const operationKey = call?.arguments === undefined ? undefined : getArgumentKey(index);
+    const identity = operationKey === undefined ? undefined : JSON.stringify([call?.name, operationKey]);
+    if (result !== undefined && result !== null && isToolFailureResult(result)) {
+      if (identity === undefined || !laterSuccessfulOperations.has(identity)) unresolvedFailures.add(index);
+    }
+    if (identity !== undefined && isRecord(result) && isExplicitlySuccessfulToolResult(result)) {
+      laterSuccessfulOperations.add(identity);
+    }
+  }
+  for (let index = 0; index < calls.length; index++) {
+    if (!unresolvedFailures.has(index)) continue;
+    const call = calls[index];
+    const name = typeof call?.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
+    if (!failedToolNames.includes(name)) failedToolNames.push(name);
   }
   const issues: string[] = [];
   if (!draft) issues.push('The final response is empty.');
