@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VirError } from '@virca/core';
@@ -799,7 +799,7 @@ describe('@virca/persistence - Backup', () => {
       const source = createMemoryStore();
       source.put('items', 'private', { secret: 'user data' });
       exportSnapshot({ store: source, path: snapshotPath });
-      const mode = (require('node:fs') as typeof import('node:fs')).statSync(snapshotPath).mode & 0o777;
+      const mode = statSync(snapshotPath).mode & 0o777;
       if (process.platform !== 'win32') assert.equal(mode, 0o600);
     } finally {
       rmSync(dir, { recursive: true, force: true });
