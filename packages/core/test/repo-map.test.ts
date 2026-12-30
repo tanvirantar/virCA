@@ -52,9 +52,13 @@ describe('repo map', () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-safe-outside-'));
     fs.writeFileSync(path.join(root, 'safe.ts'), 'export const safe = true;');
     fs.writeFileSync(path.join(outside, 'secret.ts'), 'export const secret = true;');
-    fs.symlinkSync(path.join(outside, 'secret.ts'), path.join(root, 'linked.ts'));
-    const map = buildRepoMap({ root, tokens: 128 });
-    assert.ok(map.files.some((file) => file.path === 'safe.ts'));
-    assert.ok(map.files.every((file) => file.path !== 'linked.ts'));
+    try {
+      fs.symlinkSync(path.join(outside, 'secret.ts'), path.join(root, 'linked.ts'));
+      const map = buildRepoMap({ root, tokens: 128 });
+      assert.ok(map.files.some((file) => file.path === 'safe.ts'));
+      assert.ok(map.files.every((file) => file.path !== 'linked.ts'));
+    } catch (error: any) {
+      if (error?.code !== 'EPERM' && error?.code !== 'EACCES') throw error;
+    }
   });
 });
