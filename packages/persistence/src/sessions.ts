@@ -57,6 +57,12 @@ export interface SessionStoreOptions {
 }
 
 const COLLECTION = 'agent_sessions';
+const MAX_SESSION_MESSAGES = 10_000;
+const MAX_SESSION_MESSAGE_BYTES = 1_048_576;
+const MAX_SESSION_TOTAL_BYTES = 16 * 1_048_576;
+const MAX_SESSION_ID_LENGTH = 256;
+const MAX_SESSION_TITLE_LENGTH = 512;
+const MAX_SESSION_METADATA_BYTES = 65_536;
 
 function fail(code: string, message: string, category: 'validation' | 'not_found' | 'conflict' = 'validation'): never {
   throw new VirError(message, { code, category, retryable: false });
@@ -65,32 +71,45 @@ function fail(code: string, message: string, category: 'validation' | 'not_found
 function validateSession(value: unknown): SessionRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('INVALID_SESSION', 'Session must be an object');
   const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || !v.id.trim()) fail('INVALID_SESSION', 'Session id is required');
+  if (typeof v.id !== 'string' || !v.id.trim() || v.id.length > MAX_SESSION_ID_LENGTH) fail('INVALID_SESSION', 'Session id must be non-blank and at most 256 characters');
   if (!['active', 'interrupted', 'completed'].includes(String(v.status))) fail('INVALID_SESSION', 'Session status is invalid');
-  if (!Array.isArray(v.messages)) fail('INVALID_SESSION', 'Session messages must be an array');
+  if (!Array.isArray(v.messages) || v.messages.length > MAX_SESSION_MESSAGES) fail('INVALID_SESSION', `Session messages must contain at most ${MAX_SESSION_MESSAGES} entries`);
   if (!Number.isSafeInteger(v.revision) || Number(v.revision) < 1) fail('INVALID_SESSION', 'Session revision is invalid');
   if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt) ||
       typeof v.updatedAt !== 'number' || !Number.isFinite(v.updatedAt) || v.updatedAt < v.createdAt) {
     fail('INVALID_SESSION', 'Session timestamps are invalid');
   }
-  if (v.title !== undefined && typeof v.title !== 'string') fail('INVALID_SESSION', 'Session title is invalid');
-  if (v.metadata !== undefined && (!v.metadata || typeof v.metadata !== 'object' || Array.isArray(v.metadata))) {
-    fail('INVALID_SESSION', 'Session metadata must be an object');
-  }
+  if (v.title !== undefined && (typeof v.title !== 'string' || v.title.length > MAX_SESSION_TITLE_LENGTH)) fail('INVALID_SESSION', 'Session title is invalid');
+  const validateMetadata = (metadata: unknown, label: string): void => {
+    if (metadata === undefined) return;
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) ||
+        (Object.getPrototypeOf(metadata) !== Object.prototype && Object.getPrototypeOf(metadata) !== null)) {
+      fail('INVALID_SESSION', `${label} must be a plain object`);
+    }
+    let serialized: string;
+    try { serialized = JSON.stringify(metadata); } catch {
+      fail('INVALID_SESSION', `${label} must contain JSON-safe values`);
+    }
+    if (Buffer.byteLength(serialized!, 'utf8') > MAX_SESSION_METADATA_BYTES) {
+      fail('INVALID_SESSION', `${label} exceeds the metadata size limit`);
+    }
+  };
+  validateMetadata(v.metadata, 'Session metadata');
   const messageIds = new Set<string>();
+  let totalMessageBytes = 0;
   for (const message of v.messages) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) fail('INVALID_SESSION', 'Session message is invalid');
     const m = message as Record<string, unknown>;
-    if (typeof m.id !== 'string' || !m.id.trim() || typeof m.role !== 'string' || !m.role.trim() ||
-        typeof m.content !== 'string' || typeof m.createdAt !== 'number' || !Number.isFinite(m.createdAt) ||
+    if (typeof m.id !== 'string' || !m.id.trim() || m.id.length > 256 || typeof m.role !== 'string' || !m.role.trim() || m.role.length > 128 ||
+        typeof m.content !== 'string' || Buffer.byteLength(m.content, 'utf8') > MAX_SESSION_MESSAGE_BYTES || typeof m.createdAt !== 'number' || !Number.isFinite(m.createdAt) ||
         m.createdAt < v.createdAt || m.createdAt > v.updatedAt) {
       fail('INVALID_SESSION', 'Session message fields are invalid');
     }
     if (messageIds.has(m.id)) fail('INVALID_SESSION', 'Session message ids must be unique');
     messageIds.add(m.id);
-    if (m.metadata !== undefined && (!m.metadata || typeof m.metadata !== 'object' || Array.isArray(m.metadata))) {
-      fail('INVALID_SESSION', 'Session message metadata must be an object');
-    }
+    totalMessageBytes += Buffer.byteLength(m.content as string, 'utf8');
+    if (totalMessageBytes > MAX_SESSION_TOTAL_BYTES) fail('INVALID_SESSION', 'Session message history exceeds the total size limit');
+    validateMetadata(m.metadata, 'Session message metadata');
   }
   return structuredClone(v) as unknown as SessionRecord;
 }
@@ -136,7 +155,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
   return {
     create(input = {}) {
       const id = input.id ?? idFactory('session');
-      if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
+      if (typeof id !== 'string' || !id.trim() || id.length > MAX_SESSION_ID_LENGTH) fail('INVALID_ID', 'Session id must be non-blank and at most 256 characters');
       if (store.get(COLLECTION, id)) fail('SESSION_CONFLICT', `Session already exists: ${id}`, 'conflict');
       const timestamp = now();
       const session = validateSession({
@@ -169,8 +188,10 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       return true;
     },
     append(id, input) {
-      if (typeof input.role !== 'string' || !input.role.trim() || typeof input.content !== 'string' ||
-          (input.metadata !== undefined && (!input.metadata || typeof input.metadata !== 'object' || Array.isArray(input.metadata)))) {
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          typeof input.role !== 'string' || !input.role.trim() || input.role.length > 128 ||
+          typeof input.content !== 'string' || Buffer.byteLength(input.content, 'utf8') > MAX_SESSION_MESSAGE_BYTES ||
+          (input.id !== undefined && (typeof input.id !== 'string' || !input.id.trim() || input.id.length > 256))) {
         fail('INVALID_MESSAGE', 'Message role, string content and object metadata are required');
       }
       const current = read(id);
