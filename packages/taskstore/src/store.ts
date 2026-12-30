@@ -491,7 +491,15 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       // recovery authorization and audit metadata unless explicitly replaced.
       // Snapshot the complete caller payload once. Both the merged resume state
       // and denormalized recovery fields must be detached from caller-owned objects.
-      const snapshot = clone(state);
+      let snapshot: unknown;
+      try {
+        snapshot = clone(state);
+      } catch (cause) {
+        throw new VirError('Resume checkpoint contains values that cannot be safely persisted', {
+          code: 'TASK_RESUME_STATE_NOT_CLONEABLE', category: 'validation', retryable: false,
+          details: { taskId: id }, cause,
+        });
+      }
       const previous = rec.resumeState && typeof rec.resumeState === 'object' && !Array.isArray(rec.resumeState)
         ? clone(rec.resumeState as Record<string, unknown>)
         : {};
@@ -505,10 +513,10 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       rec.completedSteps = (snapshot as any)?.completedSteps ?? rec.completedSteps;
       rec.filesChanged = (snapshot as any)?.filesChanged ?? rec.filesChanged;
       rec.pendingApprovals = (snapshot as any)?.pendingApprovals ?? rec.pendingApprovals;
-      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(snapshot as object, 'lastError')) {
+      if (snapshot && typeof snapshot === 'object' && Object.prototype.hasOwnProperty.call(snapshot, 'lastError')) {
         rec.lastError = (snapshot as any).lastError ?? undefined;
       }
-      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(snapshot as object, 'verificationStatus')) {
+      if (snapshot && typeof snapshot === 'object' && Object.prototype.hasOwnProperty.call(snapshot, 'verificationStatus')) {
         rec.verificationStatus = (snapshot as any).verificationStatus;
       }
       rec.snapshotId = (snapshot as any)?.snapshotId ?? rec.snapshotId;
