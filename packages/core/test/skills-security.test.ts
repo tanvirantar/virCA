@@ -144,7 +144,7 @@ describe('skill file lookup ergonomics and path validation', () => {
       assert.equal(readSkillFile(root, 'path-skill', '/etc/passwd'), null);
       assert.equal(readSkillFile(root, 'path-skill', 'C:\\Windows\\win.ini'), null);
       assert.equal(readSkillFile(root, 'path-skill', 'nested/../../outside.txt'), null);
-      assert.equal(readSkillFile(root, 'path-skill', 'bad\\0path'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'bad\0path'), null);
       assert.equal(readSkillFile(root, 'path-skill', ''), null);
       assert.equal(readSkillFile(root, 'path-skill', 'guide.md'), 'safe guide');
       assert.equal(readSkillFile(root, 'missing-skill', 'guide.md'), null);
