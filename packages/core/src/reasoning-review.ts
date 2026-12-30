@@ -138,9 +138,10 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   const responseClarity = draft.length > 0 && !/(.)\1{9,}/.test(draft);
   if (!responseClarity && draft) issues.push('The response contains an unusually repeated character sequence and may be malformed.');
   const uniqueIssues = [...new Set(issues)];
+  const unsupportedCompletionAfterFailure = base.failedToolNames.length > 0 && hasAffirmativeClaim(draft, SUCCESS_CLAIM);
   const dimensions = {
-    evidenceConsistency: base.failedToolNames.length === 0 || !hasAffirmativeClaim(draft, SUCCESS_CLAIM),
-    completionClaims: !(claimsTestsPassed && !testsEvidence) && !(claimsBuildPassed && !buildEvidence) && !(claimsVerified && !verificationEvidence),
+    evidenceConsistency: !unsupportedCompletionAfterFailure,
+    completionClaims: !unsupportedCompletionAfterFailure && !(claimsTestsPassed && !testsEvidence) && !(claimsBuildPassed && !buildEvidence) && !(claimsVerified && !verificationEvidence),
     constraintCoverage: missingConstraints.length === 0,
     responseClarity,
   };
