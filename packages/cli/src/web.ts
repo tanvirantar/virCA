@@ -519,7 +519,17 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   } catch { /* no file */ }
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    // Apply browser-facing protections before any route can return a response.
+    // The UI is self-contained and uses inline scripts/styles, so the policy
+    // permits those while disallowing plugins, framing, and external origins.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    // Never let an untrusted Host header influence URL parsing or redirects.
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const pathname = url.pathname;
 
     if (pathname === '/') {
