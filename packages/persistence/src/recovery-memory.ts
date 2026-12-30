@@ -19,16 +19,55 @@ function validText(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 200) throw new Error(field + ' must be a non-blank string up to 200 characters');
   return value.trim();
 }
-function stable(value: unknown, depth = 0): string {
-  if (depth > 8) return '"[depth-limit]"';
-  if (value === null || typeof value !== 'object') {
-    if (typeof value === 'string') return JSON.stringify(value.slice(0, 2000));
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-    return '"[unsupported]"';
+function stable(value: unknown): string {
+  const active = new WeakSet<object>();
+  let visited = 0;
+  let characters = 0;
+  function encode(input: unknown, depth: number): string {
+    if (++visited > 10_000 || depth > 32) throw new Error('Recovery arguments exceed safe fingerprint limits');
+    if (input === null) return 'null';
+    if (typeof input === 'string') return JSON.stringify(input);
+    if (typeof input === 'boolean') return input ? 'true' : 'false';
+    if (typeof input === 'number' && Number.isFinite(input)) return String(input);
+    if (typeof input !== 'object' || input === undefined) throw new Error('Recovery arguments contain unsupported values');
+    const object = input as object;
+    if (active.has(object)) throw new Error('Recovery arguments contain a cycle');
+    active.add(object);
+    let part: string;
+    try {
+      if (Array.isArray(object)) {
+        const length = object.length;
+        if (!Number.isSafeInteger(length) || length > 1_000) throw new Error('Recovery argument array is too large');
+        const values: string[] = [];
+        for (let index = 0; index < length; index++) {
+          const descriptor = Object.getOwnPropertyDescriptor(object, String(index));
+          if (!descriptor) { values.push('null'); continue; }
+          if (!('value' in descriptor)) throw new Error('Recovery arguments cannot contain accessors');
+          values.push(encode(descriptor.value, depth + 1));
+        }
+        part = '[' + values.join(',') + ']';
+      } else {
+        const prototype = Object.getPrototypeOf(object);
+        if (prototype !== Object.prototype && prototype !== null) throw new Error('Recovery arguments must be plain objects');
+        const keys = Object.keys(object);
+        if (keys.length > 1_000) throw new Error('Recovery argument object is too large');
+        const values: string[] = [];
+        for (const key of keys.sort()) {
+          const descriptor = Object.getOwnPropertyDescriptor(object, key);
+          if (!descriptor || !('value' in descriptor)) throw new Error('Recovery arguments cannot contain accessors');
+          values.push(JSON.stringify(key) + ':' + encode(descriptor.value, depth + 1));
+        }
+        part = '{' + values.join(',') + '}';
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Recovery arguments')) throw error;
+      throw new Error('Recovery arguments could not be inspected safely');
+    } finally { active.delete(object); }
+    characters += part.length;
+    if (characters > 12_000) throw new Error('Recovery arguments exceed safe fingerprint size');
+    return part;
   }
-  if (Array.isArray(value)) return '[' + value.slice(0, 100).map((item) => stable(item, depth + 1)).join(',') + ']';
-  const object = value as Record<string, unknown>;
-  return '{' + Object.keys(object).sort().slice(0, 100).map((key) => JSON.stringify(key) + ':' + stable(object[key], depth + 1)).join(',') + '}';
+  return encode(value, 0);
 }
 function fingerprint(args: unknown): string { return createHash('sha256').update(stable(args)).digest('hex'); }
 function validateRecord(value: unknown): RecoveryMemoryEntry {
