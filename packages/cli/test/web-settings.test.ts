@@ -425,6 +425,8 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /process\.once\('SIGTERM', stop\)/);
       assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
+      assert.match(webSource, /if \(res\.destroyed \|\| res\.writableEnded\) return/);
+      assert.match(webSource, /if \(res\.headersSent\) \{\s*res\.destroy/);
       assert.match(webSource, /fallbackAttempts < 20/);
       assert.match(webSource, /Web UI port must be an integer between 0 and 65535/);
       assert.match(ui, /imageUploadInProgress = false; inp\.disabled = false/);
