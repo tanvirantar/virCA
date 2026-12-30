@@ -122,6 +122,37 @@ describe('context manager', () => {
     assert.match(String(summary!.content), /Review the current project/);
   });
 
+  it('keeps a correction in the retained tail authoritative over older summarized requests', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'The export must use CSV format and preserve every column.' },
+      { role: 'assistant', content: 'I will prepare the CSV exporter.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Historical progress note ' + index })),
+      { role: 'user', content: 'Correction: use JSON format instead; preserve every column.' },
+      { role: 'assistant', content: 'I will continue with JSON.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 2 });
+    const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
+    assert.match(summary, /later user correction exists in the retained conversation/);
+    assert.match(summary, /historical only/);
+    assert.doesNotMatch(summary, /CSV format/);
+    assert.match(String(result[result.length - 2]!.content), /Correction: use JSON format instead/);
+  });
+
+  it('keeps active constraints from a correction even when the correction is summarized', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'The export must use CSV format and preserve every column.' },
+      { role: 'assistant', content: 'I will prepare the CSV exporter.' },
+      { role: 'user', content: 'Correction: use JSON format instead; preserve every column.' },
+      ...Array.from({ length: 10 }, (_, index) => ({ role: 'assistant', content: 'Later progress note ' + index })),
+      { role: 'user', content: 'Continue.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 2 });
+    const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
+    assert.match(summary, /JSON format/);
+    assert.match(summary, /preserve every column/);
+    assert.doesNotMatch(summary, /CSV format/);
+  });
+
   it('tracks explicit constraints and assistant decisions across conversation history', () => {
     const state = trackConversationState([
       { role: 'user', content: 'Build a CLI. It must preserve existing config and never overwrite user files.' },
