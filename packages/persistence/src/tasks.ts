@@ -161,6 +161,22 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     return structuredClone(saved);
   }
 
+  function assertRunningAncestors(task: TaskRecord): void {
+    const visited = new Set<string>([task.id]);
+    let parentTaskId = task.parentTaskId;
+    while (parentTaskId) {
+      if (visited.has(parentTaskId)) fail('TASK_HIERARCHY_CYCLE', 'Task hierarchy contains a cycle', 'conflict');
+      visited.add(parentTaskId);
+      const parentValue = options.store.get(COLLECTION, parentTaskId);
+      if (parentValue === undefined) fail('TASK_PARENT_NOT_FOUND', 'Child task parent no longer exists', 'not_found');
+      const parent = validateTask(parentValue);
+      if (parent.status !== 'running') {
+        fail('TASK_PARENT_NOT_RUNNING', 'Child execution requires every ancestor orchestration to remain running', 'conflict');
+      }
+      parentTaskId = parent.parentTaskId;
+    }
+  }
+
   return {
     create(input) {
       if (!input || typeof input !== 'object' || typeof input.title !== 'string' || !input.title.trim()) {
@@ -231,13 +247,8 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
         fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       }
-      if (['running', 'completed', 'failed', 'interrupted'].includes(input.status) && current.parentTaskId) {
-        const parentValue = options.store.get(COLLECTION, current.parentTaskId);
-        if (parentValue === undefined) fail('TASK_PARENT_NOT_FOUND', 'Child task parent no longer exists', 'not_found');
-        const parent = validateTask(parentValue);
-        if (parent.status !== 'running') {
-          fail('TASK_PARENT_NOT_RUNNING', 'Child execution transitions require the parent orchestration to remain running', 'conflict');
-        }
+      if (['running', 'completed', 'failed', 'interrupted'].includes(input.status)) {
+        assertRunningAncestors(current);
       }
       if (!TRANSITIONS[current.status].includes(input.status)) {
         fail('INVALID_TRANSITION', `Task cannot transition from ${current.status} to ${input.status}`, 'conflict');
@@ -313,6 +324,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (task.status !== 'queued') fail('LEASE_TASK_NOT_QUEUED', 'Only queued tasks can be atomically started with a lease', 'conflict');
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       if (task.attempts >= task.maxAttempts) fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
+      assertRunningAncestors(task);
       const timestamp = now();
       return save({
         ...task,
@@ -330,6 +342,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 24 * 60 * 60 * 1000) fail('INVALID_LEASE_TTL', 'Lease TTL must be between 1 second and 24 hours');
       const task = read(id);
       if (task.status !== 'running') fail('LEASE_TASK_NOT_RUNNING', 'Only running tasks can be leased', 'conflict');
+      assertRunningAncestors(task);
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       if (task.executionLease) {
         if (task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
@@ -343,6 +356,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const task = read(id);
       const lease = task.executionLease;
       if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= now()) fail('TASK_LEASE_LOST', 'Worker no longer owns an active execution lease', 'conflict');
+      assertRunningAncestors(task);
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       return save({ ...task, executionLease: { ...lease, expiresAt: now() + ttlMs } }, task.revision);
     },
