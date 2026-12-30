@@ -31,6 +31,9 @@ export interface ScreenshotResult {
   message: string;
 }
 
+const MAX_PREVIEW_TIMEOUT_MS = 120_000;
+const MAX_PREVIEW_PORT = 65_535;
+
 const STATIC_SERVER_CODE = `
 const http = require('http');
 const fs = require('fs');
@@ -116,6 +119,8 @@ export async function startPreview(root: unknown, options: PreviewStartOptions =
   const detect = detectPreviewCommand(safeRoot);
   const timeoutMs = options.timeoutMs ?? 20000;
   const preferredPort = options.port;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_PREVIEW_TIMEOUT_MS) throw new RangeError('Preview timeout must be between 1 and 120000 ms');
+  if (preferredPort !== undefined && (!Number.isSafeInteger(preferredPort) || preferredPort < 1 || preferredPort >= MAX_PREVIEW_PORT)) throw new RangeError('Preview port must be an integer between 1 and 65534');
 
   let child: ChildProcess;
   let command: string;
@@ -186,6 +191,11 @@ export async function stopPreview(session: PreviewSession): Promise<void> {
 }
 
 export async function captureScreenshot(url: string, options?: { root?: unknown; out?: string }): Promise<ScreenshotResult> {
+  let parsedUrl: URL;
+  try { parsedUrl = new URL(url); } catch { return { available: false, path: null, message: 'screenshot URL is invalid' }; }
+  if (parsedUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsedUrl.hostname)) {
+    return { available: false, path: null, message: 'screenshots are restricted to the local preview server' };
+  }
   const root = options?.root ? path.resolve(String(options.root)) : null;
   const outDir = root ? path.join(root, '.virCA', 'preview') : path.resolve(process.cwd(), '.virCA', 'preview');
   fs.mkdirSync(outDir, { recursive: true });
