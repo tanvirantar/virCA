@@ -89,6 +89,40 @@ describe('context manager', () => {
   });
 
 
+  it('drops superseded pending work, failures, and tool evidence from compacted context', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'Build the CSV exporter.' },
+      { role: 'assistant', content: 'Next step: finish CSV serialization in packages/export/csv.ts.' },
+      { role: 'tool', content: 'CSV export failed: missing dependency.' },
+      { role: 'user', content: 'Correction: build a JSON exporter instead.' },
+      { role: 'assistant', content: 'Next step: finish JSON serialization in packages/export/json.ts.' },
+      { role: 'tool', content: 'JSON export inspection succeeded.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Later implementation note ' + index })),
+      { role: 'user', content: 'Continue the JSON exporter.' },
+      { role: 'assistant', content: 'I will continue with the current JSON implementation.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 2 });
+    const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
+    assert.match(summary, /JSON serialization/);
+    assert.match(summary, /JSON export inspection succeeded/);
+    assert.doesNotMatch(summary, /CSV serialization|CSV export failed|packages\\/export\\/csv\\.ts/);
+  });
+
+  it('does not carry stale pending work or failure evidence when the latest correction is in the retained tail', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'Build the CSV exporter.' },
+      { role: 'assistant', content: 'Next step: finish CSV serialization.' },
+      { role: 'tool', content: 'CSV export failed.' },
+      ...Array.from({ length: 8 }, (_, index) => ({ role: 'assistant', content: 'Historical note ' + index })),
+      { role: 'user', content: 'Correction: build a JSON exporter instead.' },
+      { role: 'assistant', content: 'Continuing with JSON.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 2 });
+    const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
+    assert.doesNotMatch(summary, /finish CSV serialization|CSV export failed/);
+    assert.match(summary, /later user correction exists in the retained conversation/);
+  });
+
   it('keeps corrected constraints authoritative through second-stage budget reduction', () => {
     const messages: any[] = [
       { role: 'user', content: 'The export must use CSV format and preserve every column.' },
