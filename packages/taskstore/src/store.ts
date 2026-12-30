@@ -334,9 +334,23 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const rec = load(id);
       if (next === 'running' || next === 'completed') assertRunningAncestors(rec);
       if (next === 'running') {
-        const pending = (rec.dependsOnTaskIds ?? []).filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
+        const dependencyIds = rec.dependsOnTaskIds ?? [];
+        if (!Array.isArray(dependencyIds) || dependencyIds.length > 256 ||
+            dependencyIds.some((dependencyId) => typeof dependencyId !== 'string' || dependencyId.trim().length === 0)) {
+          throw new VirError('Task contains invalid dependency metadata and cannot start', {
+            code: 'TASK_DEPENDENCY_METADATA_INVALID', category: 'storage', retryable: false,
+            details: { taskId: id, maxDependencies: 256 },
+          });
+        }
+        const pending = dependencyIds.filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
         if (pending.length) {
           throw new VirError(`Task dependencies are not complete: ${pending.join(', ')}`, { code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false });
+        }
+        if (!Number.isSafeInteger(rec.attempts) || rec.attempts < 0 || rec.attempts >= Number.MAX_SAFE_INTEGER) {
+          throw new VirError('Task attempt counter is invalid or exhausted; task cannot start another attempt', {
+            code: 'TASK_ATTEMPT_LIMIT_REACHED', category: 'storage', retryable: false,
+            details: { taskId: id, attempts: rec.attempts },
+          });
         }
       }
       if (next === 'completed') {
