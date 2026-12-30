@@ -76,6 +76,27 @@ describe('@virca/taskstore - store', () => {
     assert.equal(progress.revision, 4);
   });
 
+  it('upgrades legacy task records without revisions on first successful mutation', () => {
+    const backing = createMemoryStore();
+    backing.put('tasks', 'legacy-task', {
+      id: 'legacy-task',
+      assignmentId: 'legacy-assignment',
+      department: 'engineering',
+      capability: 'build',
+      state: 'queued',
+      correlationId: 'legacy-correlation',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 0,
+      progress: [],
+    });
+    const ts = createTaskStore({ store: backing, clock: () => 2 });
+    const updated = ts.setState('legacy-task', 'ready');
+    assert.equal(updated.state, 'ready');
+    assert.equal(updated.revision, 1);
+    assert.equal(ts.get('legacy-task')?.revision, 1);
+  });
+
   it('created task is queued', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
