@@ -354,6 +354,30 @@ describe('@virca/taskstore - store', () => {
     assert.deepEqual((updated.resumeState as any).completedSteps, ['change', 'verify']);
   });
 
+  it('isolates nested resume checkpoint metadata from caller mutations', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 7890 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
+    const completedSteps = ['inspect'];
+    const filesChanged = [{ path: 'src/a.ts', lines: [1, 2] }];
+    const pendingApprovals = [{ tool: 'write', args: { path: 'src/a.ts' } }];
+    const state = {
+      completedSteps,
+      filesChanged,
+      pendingApprovals,
+      plan: { steps: [{ id: 'step-1', metadata: { owner: 'worker' } }] },
+    };
+    ts.setResumeState(task.id, state);
+    completedSteps.push('mutated');
+    filesChanged[0]!.lines.push(3);
+    pendingApprovals[0]!.args.path = 'src/other.ts';
+    state.plan.steps[0]!.metadata.owner = 'caller';
+    const stored = ts.get(task.id)!;
+    assert.deepEqual(stored.completedSteps, ['inspect']);
+    assert.deepEqual(stored.filesChanged, [{ path: 'src/a.ts', lines: [1, 2] }]);
+    assert.deepEqual(stored.pendingApprovals, [{ tool: 'write', args: { path: 'src/a.ts' } }]);
+    assert.deepEqual((stored.resumeState as any).plan.steps[0].metadata, { owner: 'worker' });
+  });
+
   it('only reopens completed tasks when verification recovery is explicitly pending', () => {
     const ts = createTaskStore({ store: createMemoryStore(), clock: () => 5678 });
     const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
