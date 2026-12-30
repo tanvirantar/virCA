@@ -124,6 +124,48 @@ describe('agent session persistence', () => {
     assert.equal(sessions.records.get('chat-empty-messages')!.status, 'active');
   });
 
+  it('restores a corrected task without reviving superseded constraints after restart', async () => {
+    const sessions = createTestSessionStore();
+    sessions.records.set('chat-correction-resume', {
+      id: 'chat-correction-resume',
+      status: 'interrupted',
+      revision: 20,
+      messages: [
+        { role: 'user', content: 'The export must use CSV format and preserve every column.' },
+        { role: 'assistant', content: 'I will prepare the CSV exporter.' },
+        { role: 'user', content: 'Correction: use JSON format instead; preserve every column.' },
+        ...Array.from({ length: 12 }, (_, index) => ({ role: 'assistant', content: 'Historical progress note ' + index })),
+      ],
+    });
+    let seenMessages: any[] = [];
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async (request: any) => {
+        seenMessages = request.messages;
+        return { text: 'Continuing the corrected JSON task.' };
+      },
+    };
+    await runAgentLoop({
+      provider,
+      prompt: 'do',
+      sessionStore: sessions,
+      sessionId: 'chat-correction-resume',
+      contextBudgetTokens: 420,
+      contextKeepLast: 2,
+      tools: [{
+        name: 'inspect_state',
+        description: 'Inspect state',
+        parameters: { type: 'object', properties: {} },
+        readOnly: true,
+        handler: () => ({ ok: true }),
+      }],
+    });
+    const context = seenMessages.map((message) => String(message.content ?? '')).join('\\n');
+    assert.match(context, /JSON format/);
+    assert.match(context, /preserve every column/);
+    assert.doesNotMatch(context, /CSV format/);
+  });
+
   it('uses transcript history when no non-empty messages or persisted session history exists', async () => {
     let seenMessages: any[] = [];
     const provider = {
