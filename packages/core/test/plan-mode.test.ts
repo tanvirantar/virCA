@@ -12,6 +12,27 @@ describe('plan mode', () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-')); });
   afterEach(() => { delete process.env.VIRCA_PLAN_MODE; });
 
+  it('rejects malformed and non-object tool arguments without invoking handlers', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-invalid-args-'));
+    let invoked = 0;
+    let calls = 0;
+    const provider = {
+      invoke: async (request: any) => {
+        calls += 1;
+        if (calls === 1) return { modelId: request.modelId, text: '', toolCalls: [{ id: 'bad-1', name: 'custom_action', arguments: '{' }] };
+        if (calls === 2) return { modelId: request.modelId, text: '', toolCalls: [{ id: 'bad-2', name: 'custom_action', arguments: 'null' }] };
+        return { modelId: request.modelId, text: 'Rejected invalid calls safely.' };
+      },
+    };
+    const result = await runAgentLoop({
+      provider, root, messages: [{ role: 'user', content: 'Run the custom action.' }],
+      tools: [{ name: 'custom_action', description: 'Test action', parameters: { type: 'object', properties: {} }, handler: () => { invoked += 1; return { ok: true }; }, readOnly: true }],
+      maxSteps: 4,
+    });
+    assert.equal(invoked, 0);
+    assert.equal(result.toolCalls.length, 2);
+    assert.ok(result.toolCalls.every((call: any) => call.result.code === 'INVALID_TOOL_ARGUMENTS'));
+  });
   it('refuses writes in plan mode', () => {
     process.env.VIRCA_PLAN_MODE = '1';
     assert.throws(() => safeWriteFile(dir, 'x.txt', 'hi'), /Plan mode/i);
