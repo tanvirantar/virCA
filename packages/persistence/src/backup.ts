@@ -21,7 +21,7 @@ function fail(message: string): never {
 function assertSnapshotValue(
   value: unknown,
   location: string,
-  seen = new WeakMap<object, number>(),
+  active = new WeakSet<object>(),
   depth = 0,
   budget = { nodes: 0 },
 ): void {
@@ -35,9 +35,8 @@ function assertSnapshotValue(
     throw new Error(`Non-finite number cannot be represented in a snapshot: ${location}`);
   }
   if (value === null || typeof value !== 'object') return;
-  const previousDepth = seen.get(value);
-  if (previousDepth !== undefined && previousDepth > depth) return;
-  seen.set(value, depth);
+  if (active.has(value)) throw new Error(`Circular reference cannot be represented in a snapshot: ${location}`);
+  active.add(value);
   if (Object.getOwnPropertySymbols(value).length > 0) {
     throw new Error(`Symbol-keyed properties cannot be represented in a snapshot: ${location}`);
   }
@@ -51,8 +50,9 @@ function assertSnapshotValue(
     for (let index = 0; index < value.length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
       if (!descriptor || !('value' in descriptor)) throw new Error(`Snapshot array contains an accessor at ${location}[${index}]`);
-      assertSnapshotValue(descriptor.value, `${location}[${index}]`, seen, depth + 1, budget);
+      assertSnapshotValue(descriptor.value, `${location}[${index}]`, active, depth + 1, budget);
     }
+    active.delete(value);
     return;
   }
   const prototype = Object.getPrototypeOf(value);
@@ -66,8 +66,9 @@ function assertSnapshotValue(
     if (key.length > MAX_NAME_LENGTH) throw new Error(`Snapshot property name exceeds the supported length at ${location}`);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !('value' in descriptor)) throw new Error(`Snapshot contains an accessor property at ${location}.${key}`);
-    assertSnapshotValue(descriptor.value, `${location}.${key}`, seen, depth + 1, budget);
+    assertSnapshotValue(descriptor.value, `${location}.${key}`, active, depth + 1, budget);
   }
+  active.delete(value);
 }
 
 function validateCollectionName(collection: string): void {
