@@ -3494,7 +3494,13 @@ async function attachImage(){
       setImageStatus('Image upload failed because the server could not be reached. Please try again.', true);
     } finally { finish(); }
   };
-  reader.readAsDataURL(f);
+  try {
+    reader.readAsDataURL(f);
+  } catch {
+    attachedImageId = null;
+    setImageStatus('The browser could not start reading this image. Please choose it again.', true);
+    finish();
+  }
 }
 async function send(){
   const p=document.getElementById('prompt').value.trim();
