@@ -1869,8 +1869,26 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             json(res, 400, { error: 'Request body must be a JSON object.' });
             return;
           }
+          if (body.prompt !== undefined && typeof body.prompt !== 'string') {
+            json(res, 400, { error: 'Prompt must be text.' });
+            return;
+          }
           prompt = String(body.prompt ?? '').trim();
-          if (body.mode) mode = String(body.mode);
+          if (prompt.length > 1_000_000) {
+            json(res, 413, { error: 'Prompt exceeds the 1,000,000 character limit.' });
+            return;
+          }
+          if (body.mode !== undefined) {
+            if (body.mode !== 'plan' && body.mode !== 'build') {
+              json(res, 400, { error: 'Mode must be either plan or build.' });
+              return;
+            }
+            mode = body.mode;
+          }
+          if (body.thinking !== undefined && (typeof body.thinking !== 'string' || body.thinking.length > 128)) {
+            json(res, 400, { error: 'Thinking option must be text of at most 128 characters.' });
+            return;
+          }
           if (Array.isArray(body.images)) reqImages = body.images.map((x: unknown) => String(x));
           else if (body.image) reqImages = [String(body.image)];
           if (reqImages.length > 4) {
