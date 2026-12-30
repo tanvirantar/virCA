@@ -1117,3 +1117,20 @@ describe('@virca/models-department', () => {
     assert.equal(current.status, 'running');
     assert.equal(current.executionLease?.workerId, 'replacement-worker');
   });
+
+  it('renews a running worker lease before a long task reaches expiry', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    let time = 100;
+    const durable = createTaskStore({ store: createMemoryStore(), now: () => time });
+    const plan = decomposeTask({ taskId: 'heartbeat-renewal', subtasks: [{ id: 'slow-worker' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
+      assert.ok(task.executionLease);
+      time = 900;
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      time = 1200; // beyond the original expiry, but within the renewed lease
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'heartbeat kept ownership', evidenceRefs: [] };
+    }, { workerId: 'heartbeat-worker', leaseTtlMs: 1000 });
+    assert.equal(result.reason, 'completed');
+    assert.equal(result.completed[0]!.status, 'completed');
+  });
