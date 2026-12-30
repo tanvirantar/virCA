@@ -49,9 +49,9 @@ function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignor
 
 export function normalizeOAuthConnections(value: unknown): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const output: Record<string, any> = {};
+  const output: Record<string, any> = Object.create(null);
   for (const [id, connection] of Object.entries(value as Record<string, unknown>).slice(0, 128)) {
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || !connection || typeof connection !== 'object' || Array.isArray(connection)) continue;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || ['__proto__', 'prototype', 'constructor'].includes(id) || !connection || typeof connection !== 'object' || Array.isArray(connection)) continue;
     const item = connection as any;
     if (typeof item.accessToken !== 'string' || !item.accessToken || item.accessToken.length > 8192) continue;
     if (item.refreshToken !== undefined && item.refreshToken !== null &&
@@ -74,13 +74,15 @@ export function publicOAuthResult(result: any): any {
   const safe: Record<string, unknown> = {};
   for (const key of ['status', 'connected', 'verificationUri', 'verificationUrl', 'userCode', 'user_code', 'expiresIn', 'interval', 'message', 'error', 'error_description']) {
     const value = result[key];
-    if (typeof value === 'string') safe[key] = value.slice(0, 2048);
+    if (typeof value === 'string') safe[key] = value.slice(0, 2048)
+      .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+      .replace(/(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})/g, '[REDACTED]');
     else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) safe[key] = value;
   }
   if (result.pending && typeof result.pending === 'object') {
     safe.pending = {
       deviceCode: !!result.pending.deviceCode,
-      ...(typeof result.pending.userCode === 'string' ? { userCode: result.pending.userCode.slice(0, 256) } : {}),
+      ...(typeof result.pending.userCode === 'string' ? { userCode: result.pending.userCode.slice(0, 64).replace(/[^a-zA-Z0-9-]/g, '') } : {}),
     };
   }
   return safe;
