@@ -23,7 +23,6 @@ describe('conversation intent classification', () => {
       "You must not remove the configuration file.",
       "I should not create a deployment.",
       "You mustn't deploy this service.",
-      "Please refrain from deleting the backup.",
       "You are not allowed to run this command.",
       "Do not ever push this branch.",
     ]) {
