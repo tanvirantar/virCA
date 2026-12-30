@@ -45,8 +45,8 @@ function validFolderName(name: string): boolean {
 
 function readSkillDirs(root: string): { dir: string; loc: 'project' | 'global' }[] {
   return [
-    { dir: path.join(os.homedir(), '.virca', 'skills'), loc: 'global' },
     { dir: path.join(root, '.virca', 'skills'), loc: 'project' },
+    { dir: path.join(os.homedir(), '.virca', 'skills'), loc: 'global' },
   ];
 }
 
@@ -102,8 +102,9 @@ export function discoverSkills(root: string): Skill[] {
       const skill: Skill = { name, description, location: src.loc, path: skillPath, dir: path.join(src.dir, folder) };
       // project overrides global
       const idx = result.findIndex((s) => s.name === name);
-      if (idx >= 0) result[idx] = skill;
-      else result.push(skill);
+      if (idx >= 0) {
+        if (src.loc === 'project') result[idx] = skill;
+      } else result.push(skill);
       seen.add(name);
     }
   }
