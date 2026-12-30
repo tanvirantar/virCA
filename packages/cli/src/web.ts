@@ -4797,15 +4797,20 @@ applyAdvanced();
 </body></html>`;
 
 export async function runWebServer(opts: WebOptions = {}): Promise<void> {
-  const { token, port, close } = await createWebServer(opts) as any;
-  const actualUrl = `http://127.0.0.1:${port}/?token=${token}`;
-  process.stdout.write(`virCA web UI: ${actualUrl}\n`);
-  try {
-    const { exec } = await import('node:child_process');
-    const cmd = process.platform === 'android' ? `termux-open-url "${actualUrl}"` : (process.platform === 'linux' ? `xdg-open "${actualUrl}"` : (process.platform === 'darwin' ? `open "${actualUrl}"` : ''));
-    if (cmd) exec(cmd, () => {});
-  } catch { /* ignore */ }
+  // createWebServer already prints the URL and opens the browser when supported.
+  const { close } = await createWebServer(opts);
   await new Promise<void>((resolve) => {
-    process.on('SIGINT', () => { close(); resolve(); process.exit(0); });
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      close();
+      resolve();
+      process.exit(0);
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
   });
 }
