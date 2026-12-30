@@ -507,6 +507,34 @@ describe('@virca/taskstore - store', () => {
     assert.equal(authorized.state, 'ready');
   });
 
+  it('rejects corrupt retry dependency and attempt metadata without changing task state', () => {
+    const dependencyStore = createMemoryStore();
+    const dependencyTasks = createTaskStore({ store: dependencyStore });
+    const dependencyTask = dependencyTasks.create({ assignmentId: 'bad-deps', department: 'engineering', capability: 'build', correlationId: 'retry-metadata' });
+    dependencyTasks.setState(dependencyTask.id, 'ready');
+    dependencyTasks.setState(dependencyTask.id, 'running');
+    dependencyTasks.setState(dependencyTask.id, 'failed');
+    const corruptDependencies = dependencyStore.get('tasks', dependencyTask.id) as any;
+    corruptDependencies.dependsOnTaskIds = 'not-an-array';
+    dependencyStore.put('tasks', dependencyTask.id, corruptDependencies);
+    assert.throws(() => dependencyTasks.authorizeRecoveryRetry(dependencyTask.id), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_DEPENDENCY_METADATA_INVALID');
+    assert.equal(dependencyTasks.get(dependencyTask.id)?.state, 'failed');
+
+    const attemptsStore = createMemoryStore();
+    const attemptsTasks = createTaskStore({ store: attemptsStore });
+    const attemptsTask = attemptsTasks.create({ assignmentId: 'bad-attempts', department: 'engineering', capability: 'build', correlationId: 'retry-metadata' });
+    attemptsTasks.setState(attemptsTask.id, 'ready');
+    attemptsTasks.setState(attemptsTask.id, 'running');
+    attemptsTasks.setState(attemptsTask.id, 'failed');
+    const corruptAttempts = attemptsStore.get('tasks', attemptsTask.id) as any;
+    corruptAttempts.attempts = Number.NaN;
+    attemptsStore.put('tasks', attemptsTask.id, corruptAttempts);
+    assert.throws(() => attemptsTasks.authorizeRecoveryRetry(attemptsTask.id), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_ATTEMPT_METADATA_INVALID');
+    assert.equal(attemptsTasks.get(attemptsTask.id)?.state, 'failed');
+  });
+
   it('requires explicit authorization before retrying a failed task', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 2000 });
