@@ -1293,4 +1293,23 @@ describe('@virca/models-department', () => {
   });
 
 
+  it('waits for every parallel runner to settle when one runner rejects unexpectedly', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'parallel-settlement', subtasks: [
+      { id: 'unexpected-error' }, { id: 'peer-worker' },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    let peerSettled = false;
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
+      if (task.metadata?.subtaskId === 'unexpected-error') throw new Error('unexpected runner rejection');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      peerSettled = true;
+      return { subtaskId: 'peer-worker', output: 'peer done', evidenceRefs: [] };
+    }, { concurrency: 2, leaseTtlMs: 5000 });
+    assert.equal(peerSettled, true);
+    assert.equal(result.reason, 'failed');
+    assert.equal(result.parent.status, 'failed');
+  });
+
 });
