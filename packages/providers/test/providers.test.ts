@@ -85,7 +85,7 @@ describe('@virca/providers - runtime', () => {
     const hanging = { id: 'fake', name: 'Hanging', capabilities: ['chat'], invoke: () => new Promise<never>(() => {}) };
     const rt = createProviderRuntime({ models, providers: [hanging as any], defaultTimeoutMs: 5000 });
     const controller = new AbortController();
-    const pending = rt.invoke({ modelId: 'm1', prompt: 'hi', correlationId: 'cancel-invoke' }, controller.signal as any);
+    const pending = rt.invoke({ modelId: 'm1', prompt: 'hi', correlationId: 'cancel-invoke' }, controller.signal);
     controller.abort();
     await assert.rejects(() => pending, (err: unknown) => err instanceof VirError && err.category === 'timeout');
   });
