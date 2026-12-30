@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { TextDecoder } from 'node:util';
 import { loadConfig, DEFAULT_CONFIG } from '@virca/config';
+
+const MAX_CONFIG_FILE_BYTES = 1_048_576;
 
 export function resolveDir(argv: string[]): string {
   let dir = process.cwd();
@@ -22,21 +25,71 @@ export function configPath(dir: string): string {
   return preferred;
 }
 
+function readBoundedConfigFile(filePath: string): string {
+  const before = fs.lstatSync(filePath);
+  if (!before.isFile() || before.isSymbolicLink() || before.size > MAX_CONFIG_FILE_BYTES) {
+    throw new Error('Config file must be a regular, non-symlink file no larger than 1 MiB');
+  }
+  const descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size !== before.size || opened.size > MAX_CONFIG_FILE_BYTES ||
+        (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) {
+      throw new Error('Config file changed or exceeded the 1 MiB limit');
+    }
+    const buffer = Buffer.alloc(MAX_CONFIG_FILE_BYTES + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const count = fs.readSync(descriptor, buffer, total, buffer.length - total, null);
+      if (count === 0) break;
+      total += count;
+    }
+    if (total > MAX_CONFIG_FILE_BYTES || total !== opened.size) {
+      throw new Error('Config file changed or exceeded the 1 MiB limit');
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, total));
+    } catch {
+      throw new Error('Config file must contain valid UTF-8 text');
+    }
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 export function readConfig(dir: string): any {
   const p = configPath(dir);
   if (!fs.existsSync(p)) return null;
-  const raw = fs.readFileSync(p, 'utf8');
-  const parsed = JSON.parse(raw);
+  const raw = readBoundedConfigFile(p);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Config file contains invalid JSON');
+  }
   return loadConfig({ file: parsed });
 }
 
 export function writeConfigIfAbsent(dir: string): { path: string; written: boolean } {
   const p = configPath(dir);
-  if (fs.existsSync(p)) {
-    return { path: p, written: false };
-  }
   fs.mkdirSync(dir, { recursive: true });
   const cfg = { ...DEFAULT_CONFIG, persistence: { driver: 'file', dir: '.virca' }, org: { enabledDepartments: [] } };
-  fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  const content = JSON.stringify(cfg, null, 2) + '\n';
+  let descriptor: number;
+  try {
+    descriptor = fs.openSync(p, 'wx', 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') return { path: p, written: false };
+    throw error;
+  }
+  try {
+    fs.writeFileSync(descriptor, content, 'utf8');
+    fs.fsyncSync(descriptor);
+  } catch (error) {
+    try { fs.unlinkSync(p); } catch {}
+    throw error;
+  } finally {
+    fs.closeSync(descriptor);
+  }
   return { path: p, written: true };
 }
