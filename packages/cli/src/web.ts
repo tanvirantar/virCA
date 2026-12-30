@@ -2634,7 +2634,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     closeStarted = true;
     try { fs.unlinkSync(regPath); } catch { /* Registry entry may already be absent. */ }
     if (server.listening) {
-      server.close(finishClose);
       // Long-lived streams (for example an interrupted browser EventSource)
       // must not keep a CLI shutdown pending forever. Give active work a
       // bounded grace period, then close remaining HTTP connections.
@@ -2643,6 +2642,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         closeAllConnections();
       }, 30_000);
       closeDrainTimeout.unref?.();
+      server.close(finishClose);
     } else finishClose();
   };
   shutdownServer = close;
