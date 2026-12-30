@@ -1262,4 +1262,35 @@ describe('@virca/models-department', () => {
     assert.equal(schedulerB.get(claim.id)?.status, 'running');
   });
 
+  it('fails the parent when a parallel wave contains a failed child', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'parallel-worker-failure', subtasks: [
+      { id: 'good-child' }, { id: 'bad-child' }, { id: 'blocked-child', dependsOn: ['bad-child'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
+      if (task.metadata?.subtaskId === 'bad-child') throw new Error('intentional worker failure');
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'ok', evidenceRefs: [] };
+    }, { concurrency: 2, leaseTtlMs: 5000 });
+    assert.equal(result.reason, 'failed');
+    assert.equal(result.parent.status, 'failed');
+    assert.equal(result.failed.length, 1);
+    assert.equal(durable.get(created.subtaskTaskIds['blocked-child']!)?.status, 'queued');
+  });
+
+  it('rejects invalid durable worker-pool concurrency limits', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'parallel-invalid-limit', subtasks: [{ id: 'one' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    await assert.rejects(
+      runDurableOrchestration(durable, created.parent.id, async () => ({
+        subtaskId: 'one', output: 'unused', evidenceRefs: [],
+      }), { concurrency: 65 }),
+      /concurrency must be a safe integer between 1 and 64/,
+    );
+  });
+
+
 });
