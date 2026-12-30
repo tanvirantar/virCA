@@ -35,6 +35,22 @@ describe('permission gate', () => {
     assert.equal(ans, 'deny');
   });
 
+  it('ignores invalid runtime answers and remains pending for a valid decision', async () => {
+    setPermissionNotifier((req) => {
+      assert.equal(resolvePendingPermission(req.id, 'sometimes' as any), false);
+      setTimeout(() => resolvePendingPermission(req.id, 'allow'), 5);
+    });
+    assert.equal(await requestPermission({ tool: 'write', path: 'valid.txt' }), 'allow');
+  });
+
+  it('does not let a throwing logger prevent a permission decision from resolving', async () => {
+    const { setPermissionLogger } = await import('../src/permission-gate.js');
+    setPermissionLogger(() => { throw new Error('logger unavailable'); });
+    setPermissionNotifier((req) => setTimeout(() => resolvePendingPermission(req.id, 'deny'), 5));
+    try {
+      assert.equal(await requestPermission({ tool: 'write', path: 'logged.txt' }), 'deny');
+    } finally { setPermissionLogger(null); }
+  });
   it('timeout denies', async () => {
     setPermissionNotifier(() => { /* never resolve */ });
     const ans = await requestPermission({ tool: 'write', path: 'a.txt' });
