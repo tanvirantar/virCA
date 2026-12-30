@@ -95,7 +95,7 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
     (correctionIndex >= 0 ? userRequests.slice(correctionIndex) : [])
       .flatMap((request) => splitConstraintClauses(request))
       .flatMap((clause) => clause.normalize('NFKC').toLowerCase().match(/[a-z0-9]+|[\\u0980-\\u09ff]+/g) ?? [])
-      .filter((token) => !new Set(['the', 'a', 'an', 'i', 'we', 'you', 'it', 'to', 'and', 'or', 'but', 'use', 'must', 'should', 'actually', 'correction', 'instead', 'rather', 'than', 'please', 'format']).has(token)),
+      .filter((token) => !new Set(['the', 'a', 'an', 'i', 'we', 'you', 'it', 'to', 'and', 'or', 'but', 'use', 'must', 'should', 'actually', 'correction', 'instead', 'rather', 'than', 'please']).has(token)),
   );
   // Preserve independent clauses from earlier constraints, while dropping a
   // clause whose subject/value is explicitly revisited by the correction.
