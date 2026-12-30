@@ -37,6 +37,27 @@ describe('repository instruction loading', () => {
     assert.match(result, /Core package-specific rules/);
   });
 
+  it('uses deterministic lexical ordering for nested scoped instruction discovery', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-instructions-order-'));
+    for (const folder of ['zeta', 'alpha']) {
+      const nested = path.join(root, 'packages', folder);
+      fs.mkdirSync(nested, { recursive: true });
+      fs.writeFileSync(path.join(nested, 'AGENTS.md'), folder + ' scoped rules');
+    }
+    const result = loadRepositoryInstructions(root);
+    assert.ok(result.indexOf('packages/alpha/AGENTS.md') < result.indexOf('packages/zeta/AGENTS.md') ||
+      result.indexOf('packages\\alpha\\AGENTS.md') < result.indexOf('packages\\zeta\\AGENTS.md'));
+  });
+
+  it('ignores invalid UTF-8 instruction files without corrupting other instructions', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-instructions-utf8-'));
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), Buffer.from([0x66, 0x80, 0x6f]));
+    fs.writeFileSync(path.join(root, 'CLAUDE.md'), 'valid fallback instruction');
+    const result = loadRepositoryInstructions(root);
+    assert.doesNotMatch(result, /f\uFFFD|invalid/i);
+    assert.match(result, /valid fallback instruction/);
+  });
+
   it('does not follow symlinked instruction files', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-instructions-symlink-'));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-instructions-outside-'));
