@@ -123,6 +123,29 @@ describe('@virca/taskstore - store', () => {
     }
   });
 
+  it('preserves recovery authorization when a resumed runtime refreshes its checkpoint', () => {
+    const ts = createTaskStore({ store: createMemoryStore(), clock: () => 1234 });
+    const task = ts.create({ assignmentId: 'assignment-1', department: 'engineering', capability: 'build', correlationId: 'cor-1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    ts.setResumeState(task.id, { goal: 'Implement the JSON export', plan: { id: 'plan-1' }, completedSteps: ['inspect'] });
+    ts.recoverOnStartup();
+    const authorized = ts.authorizeRecoveryRetry(task.id);
+    assert.equal((authorized.resumeState as any).recovery.decision, 'retry');
+    ts.setResumeState(task.id, {
+      goal: 'Implement the JSON export',
+      plan: { id: 'plan-1', status: 'active' },
+      completedSteps: ['inspect'],
+      filesChanged: ['src/export.ts'],
+      resumable: true,
+    });
+    const resumed = ts.get(task.id)!;
+    assert.equal((resumed.resumeState as any).recovery.decision, 'retry');
+    assert.equal((resumed.resumeState as any).recovery.authorizedAt, 1234);
+    assert.deepEqual((resumed.resumeState as any).completedSteps, ['inspect']);
+    assert.deepEqual((resumed.resumeState as any).filesChanged, ['src/export.ts']);
+  });
+
   it('requires explicit retry authorization for an interrupted task', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
