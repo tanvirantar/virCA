@@ -101,6 +101,7 @@ function runExec(command: string, cwd: string, timeoutMs: number, env?: NodeJS.P
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
+      maxBuffer: 2 * 1024 * 1024,
       env,
     });
     const out = String(stdout).slice(0, 4000);
@@ -126,7 +127,29 @@ export function isReadOnlyCommand(command: string): boolean {
   return READ_ONLY_COMMAND.test(command.trim());
 }
 
+const MAX_SHELL_TIMEOUT_MS = 600_000;
+const MAX_APPROVAL_TTL_MS = 86_400_000;
+const MAX_SHELL_COMMAND_LENGTH = 16_384;
+
 export function runShellCommand(options: RunShellCommandOptions): ShellCommandResult {
+  const command = options?.command;
+  if (typeof command !== 'string' || command.trim() === '' || command.length > MAX_SHELL_COMMAND_LENGTH) {
+    throw new VirError(`Command must be a non-empty string of at most ${MAX_SHELL_COMMAND_LENGTH} characters`, {
+      code: 'INVALID_COMMAND', category: 'validation', retryable: false,
+    });
+  }
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_SHELL_TIMEOUT_MS) {
+    throw new VirError(`timeoutMs must be an integer between 1 and ${MAX_SHELL_TIMEOUT_MS}`, {
+      code: 'INVALID_SHELL_TIMEOUT', category: 'validation', retryable: false,
+    });
+  }
+  const ttlMs = options.ttlMs ?? 300_000;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_APPROVAL_TTL_MS) {
+    throw new VirError(`ttlMs must be an integer between 1 and ${MAX_APPROVAL_TTL_MS}`, {
+      code: 'INVALID_APPROVAL_TTL', category: 'validation', retryable: false,
+    });
+  }
   const root = path.resolve(options.root ?? process.env.VIRCA_ROOT ?? options.cwd ?? process.cwd());
   const rules = loadPermissionRules(root);
   const decision = checkPermission(rules, { tool: 'bash', command: options.command });
@@ -139,14 +162,6 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
       category: 'authorization',
       retryable: false,
       details: { command: options.command },
-    });
-  }
-  const command = options.command;
-  if (typeof command !== 'string' || command.trim() === '') {
-    throw new VirError('Command must be a non-empty string', {
-      code: 'INVALID_COMMAND',
-      category: 'validation',
-      retryable: false,
     });
   }
   let resolvedRoot: string;
@@ -174,8 +189,7 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
   const risk = decision.effect === 'ask'
     ? { risky: true, reasons: [...classifiedRisk.reasons, 'permission approval required'] }
     : classifiedRisk;
-  const timeoutMs = options.timeoutMs ?? 120000;
-
+  
   if (!risk.risky) {
     const exec = runExec(command, cwd, timeoutMs, options.env);
     return {
@@ -192,8 +206,6 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
   const approvals = options.approvals;
   const requestedBy = options.requestedBy ?? { kind: 'system', id: 'shell', capabilities: [] };
   const requiredApproverKind = options.requiredApproverKind ?? 'user';
-  const ttlMs = options.ttlMs ?? 300000;
-
   if (!approvals) {
     throw new VirError(`Approval required for risky command: ${command}`, {
       code: 'APPROVAL_REQUIRED',
@@ -204,8 +216,9 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
   }
 
   let approval: any;
-  const existing = Array.isArray(approvals.list?.())
-    ? approvals.list().find((a: any) => a.action === 'shell.exec' && a.resource === command && a.requestedBy?.id === requestedBy?.id)
+  const approvalList = typeof approvals.list === 'function' ? approvals.list() : [];
+  const existing = Array.isArray(approvalList)
+    ? approvalList.find((a: any) => a.action === 'shell.exec' && a.resource === command && a.requestedBy?.id === requestedBy?.id)
     : undefined;
   if (existing) {
     approval = existing;
@@ -240,10 +253,19 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
   }
 
   if (status === 'approved') {
+    if (typeof approvals.consume !== 'function') {
+      throw new VirError('Approval cannot be safely consumed; command execution is blocked', {
+        code: 'APPROVAL_CONSUMPTION_UNAVAILABLE', category: 'authorization', retryable: false,
+        details: { command, approvalId: approval.id },
+      });
+    }
     try {
       approvals.consume(approval.id);
-    } catch {
-      // already consumed or expired; continue if approved
+    } catch (error) {
+      throw new VirError('Approval could not be consumed; command execution is blocked', {
+        code: 'APPROVAL_CONSUMPTION_FAILED', category: 'authorization', retryable: false,
+        cause: error, details: { command, approvalId: approval.id },
+      });
     }
   }
 
