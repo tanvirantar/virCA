@@ -1,3 +1,4 @@
+import { isToolFailureResult } from './reasoning-review.js';
 import { hasAffirmativeMatch } from './negation.js';
 
 export type ReasoningStrategy =
@@ -152,20 +153,6 @@ export interface AdaptiveReasoningInput {
   newEvidence?: boolean;
 }
 
-function isFailedOutcome(value: unknown): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const outcome = value as Record<string, unknown>;
-  const status = typeof outcome.status === 'string' ? outcome.status.trim().toLowerCase() : '';
-  return Boolean(
-    outcome.error ||
-    outcome.ok === false ||
-    outcome.success === false ||
-    outcome.denied === true ||
-    outcome.cancelled === true ||
-    outcome.failed === true ||
-    ['error', 'failed', 'failure', 'cancelled', 'canceled', 'denied', 'timeout', 'timed_out'].includes(status)
-  );
-}
 
 export function adaptReasoningStrategy(input: AdaptiveReasoningInput): ReasoningStrategySelection {
   const current = input.current;
