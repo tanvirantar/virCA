@@ -100,6 +100,47 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('confines file previews to the real project directory, including sibling-prefix paths and symlinks', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-file-root-'));
+    const sibling = dir + '-outside.txt';
+    const external = path.join(os.tmpdir(), `virca-file-external-${process.pid}.txt`);
+    fs.writeFileSync(sibling, 'sibling secret');
+    fs.writeFileSync(external, 'external secret');
+    fs.symlinkSync(external, path.join(dir, 'outside-link.txt'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const base = `http://127.0.0.1:${web.port}/api/file?token=${web.token}&path=`;
+      const prefixEscape = await fetch(base + encodeURIComponent('../' + path.basename(sibling)));
+      assert.equal(prefixEscape.status, 400);
+      const symlinkEscape = await fetch(base + encodeURIComponent('outside-link.txt'));
+      assert.equal(symlinkEscape.status, 400);
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(sibling, { force: true });
+      fs.rmSync(external, { force: true });
+    }
+  });
+
+  it('bounds file preview reads and rejects non-regular files', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-file-size-'));
+    fs.writeFileSync(path.join(dir, 'large.txt'), 'x'.repeat(2 * 1024 * 1024 + 1));
+    fs.writeFileSync(path.join(dir, 'small.txt'), 'hello');
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const base = `http://127.0.0.1:${web.port}/api/file?token=${web.token}&path=`;
+      const large = await fetch(base + 'large.txt');
+      assert.equal(large.status, 413);
+      assert.match((await large.json() as any).error, /2 MiB preview limit/i);
+      const small = await fetch(base + 'small.txt');
+      assert.equal(small.status, 200);
+      assert.equal((await small.json() as any).content, 'hello');
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects invalid tool limits without writing configuration', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-invalid-'));
     const web = await createWebServer({ port: 0, dir });
