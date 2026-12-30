@@ -98,8 +98,12 @@ export function trackConversationState(messages: ContextMessage[]): Conversation
   }
 
   const decisionPattern = /(?:^|[.!?\n])\s*(?:decision|we(?:'ll| will) use|i(?:'ll| will) use|we chose|i chose|we selected|i selected|the selected approach is|we are going with)\b/i;
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue;
+  const latestCorrectionMessageIndex = messages.reduce((latest, message, index) =>
+    message.role === 'user' && message.metadata?.contextualReference !== true &&
+    correctionPattern.test(messageText(message).trim()) ? index : latest, -1);
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]!;
+    if (index <= latestCorrectionMessageIndex || message.role !== 'assistant') continue;
     const content = messageText(message).trim();
     if (content && decisionPattern.test(content) && !decisions.includes(content)) decisions.push(content.slice(0, 500));
   }
