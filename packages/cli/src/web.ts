@@ -2613,11 +2613,15 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   let closeStarted = false;
   let closeFinished = false;
   let closeError: Error | undefined;
+  let closeDrainTimeout: ReturnType<typeof setTimeout> | undefined;
   const closeCallbacks: Array<(error?: Error) => void> = [];
+  const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
   const finishClose = (error?: Error) => {
     if (closeFinished) return;
     closeFinished = true;
     closeError = error;
+    if (closeDrainTimeout) clearTimeout(closeDrainTimeout);
+    closeDrainTimeout = undefined;
     for (const callback of closeCallbacks.splice(0)) callback(error);
   };
   const close = (callback?: (error?: Error) => void) => {
@@ -2629,11 +2633,19 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     if (closeStarted) return;
     closeStarted = true;
     try { fs.unlinkSync(regPath); } catch { /* Registry entry may already be absent. */ }
-    if (server.listening) server.close(finishClose);
-    else finishClose();
+    if (server.listening) {
+      server.close(finishClose);
+      // Long-lived streams (for example an interrupted browser EventSource)
+      // must not keep a CLI shutdown pending forever. Give active work a
+      // bounded grace period, then close remaining HTTP connections.
+      closeDrainTimeout = setTimeout(() => {
+        closeDrainTimeout = undefined;
+        closeAllConnections();
+      }, 30_000);
+      closeDrainTimeout.unref?.();
+    } else finishClose();
   };
   shutdownServer = close;
-  const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
   return { server, token, port, close, closeAllConnections, runtime };
 }
 
