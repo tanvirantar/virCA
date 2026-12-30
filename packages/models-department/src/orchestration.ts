@@ -2410,7 +2410,8 @@ export async function runDurableOrchestration(
       }
       if (workerController.signal.aborted) {
         const latest = store.get(task.id);
-        if (latest?.status === 'running') interrupted.push(store.transition(task.id, {
+        // A lease-losing worker must never interrupt a newer owner's active task.
+        if (!leaseLost && latest?.status === 'running') interrupted.push(store.transition(task.id, {
           status: 'interrupted', expectedRevision: latest.revision,
           reason: 'orchestration cancelled after worker returned; result was not accepted',
         }));
