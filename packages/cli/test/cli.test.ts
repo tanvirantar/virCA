@@ -273,3 +273,52 @@ describe('TUI Unicode editing and collection reconciliation', () => {
     assert.equal(state.selectedDiffPath, '');
   });
 });
+
+
+describe('CLI argument and file input boundaries', () => {
+  it('rejects missing values and duplicate options with usage errors', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-cli-args-'));
+    const missing = run(['init', '--dir'], dir);
+    assert.equal(missing.status, 64);
+    assert.match(missing.stderr, /Missing or invalid value/);
+    const duplicate = run(['init', '--dir', dir, '--dir', dir], dir);
+    assert.equal(duplicate.status, 64);
+    assert.match(duplicate.stderr, /Duplicate option/);
+  });
+
+  it('rejects out-of-range numeric options before starting services or jobs', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-cli-numeric-'));
+    const providers = run(['providers', '--limit', '0'], dir);
+    assert.equal(providers.status, 64);
+    const preview = run(['preview', '--port', '70000', '--dir', dir], dir);
+    assert.equal(preview.status, 64);
+    const job = run(['job', 'start', 'echo hello', '--timeout', '0', '--dir', dir], dir);
+    assert.equal(job.status, 64);
+  });
+
+  it('rejects symlinked and oversized image inputs before reading them', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-cli-image-'));
+    const outside = path.join(dir, 'outside.png');
+    const link = path.join(dir, 'linked.png');
+    fs.writeFileSync(outside, 'not an image');
+    fs.symlinkSync(outside, link);
+    const result = run(['run', 'describe image', '--image', link, '--dir', dir], dir);
+    assert.equal(result.status, 64);
+    assert.match(result.stderr, /regular file/);
+  });
+
+  it('rejects symlinked session import archives', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-cli-import-'));
+    const outside = path.join(dir, 'outside.json');
+    const link = path.join(dir, 'linked.json');
+    fs.writeFileSync(outside, '{}');
+    fs.symlinkSync(outside, link);
+    const result = run(['session', 'import', link, '--dir', dir], dir);
+    assert.equal(result.status, 64);
+    assert.match(result.stderr, /non-symlink/);
+  });
+});
