@@ -388,6 +388,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     recoverOnStartup() {
       const recovered: string[] = [];
+      const contended: string[] = [];
       const all = store.list(collection).map((r) => clone(r as TaskRecord));
       for (const listed of all) {
         let rec = listed;
@@ -430,16 +431,18 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
             if (latest.state !== 'running') break;
             rec = latest;
             if (attempt === 2) {
-              throw new VirError('Task changed repeatedly during startup recovery; retry recovery after workers settle', {
-                code: 'TASK_RECOVERY_CONTENTION',
-                category: 'conflict',
-                retryable: true,
-                details: { taskId: rec.id, attempts: attempt + 1 },
-                cause: error,
-              });
+              contended.push(rec.id);
             }
           }
         }
+      }
+      if (contended.length) {
+        throw new VirError('Some tasks changed repeatedly during startup recovery; retry recovery after workers settle', {
+          code: 'TASK_RECOVERY_CONTENTION',
+          category: 'conflict',
+          retryable: true,
+          details: { taskIds: contended, recoveredTaskIds: recovered, attemptsPerTask: 3 },
+        });
       }
       return recovered;
     },
