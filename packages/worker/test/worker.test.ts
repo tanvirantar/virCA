@@ -311,3 +311,24 @@ describe('@virca/worker - runBounded', () => {
     assert.equal(result.status, 'success');
     assert.equal(renewals, 1);
   });
+
+  it('rejects a completed worker output if final lease confirmation fails', async () => {
+    let renewals = 0;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => 'must-not-be-accepted' }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'handoff-lease-loss',
+      lease: {
+        intervalMs: 1000,
+        renew: () => {
+          renewals++;
+          if (renewals >= 2) throw new Error('ownership changed at handoff');
+        },
+      },
+    });
+    assert.equal(renewals, 2);
+    assert.equal(result.status, 'failure');
+    assert.equal(result.output, undefined);
+    assert.equal(result.error?.code, 'TASK_LEASE_LOST');
+  });
