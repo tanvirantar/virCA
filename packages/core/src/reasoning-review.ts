@@ -1,3 +1,5 @@
+import { hasAffirmativeMatch } from './negation.js';
+
 export interface ReasoningReviewInput {
   draft: string;
   toolResults?: readonly { name?: string; arguments?: unknown; result?: unknown }[];
@@ -22,27 +24,10 @@ function normalizeComparableText(value: string): string {
   return value.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ' ').trim();
 }
 
-/**
- * Match affirmative claims without treating nearby explicit negation as proof.
- * This remains intentionally conservative: ambiguous phrasing is reviewed as a
- * claim rather than silently accepted as a denial.
- */
+/** Use the same multilingual negation semantics as intent and strategy routing. */
 function hasAffirmativeClaim(text: string, pattern: RegExp): boolean {
-  const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g';
-  const matcher = new RegExp(pattern.source, flags);
-  for (const match of text.matchAll(matcher)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    const prefix = text.slice(Math.max(0, start - 36), start).toLocaleLowerCase();
-    const suffix = text.slice(end, Math.min(text.length, end + 24)).toLocaleLowerCase();
-    const negatedBefore = /(?:\b(?:not(?:\s+(?:all|every|yet|fully))?|never|no|didn['’]?t|hasn['’]?t|haven['’]?t|cannot|can['’]?t|unable to|shouldn['’]?t|wouldn['’]?t)\b(?:\s+(?:claim|say|report|state|confirm|assert))?|(?:না|হয়নি|হয়নি|পারিনি|সম্ভব হয়নি|সম্ভব হয়নি)|\b(?:hoyni|parini|na)\s*)\s*[,;:—-]*\s*$/iu.test(prefix);
-    const negatedAfter = /^\s*[?!.:,;—-]*\s*(?:(?:no|not really|not actually|did not|didn't|does not|doesn't|has not|hasn't|have not|haven't|was not|wasn't|were not|weren't)\b|(?:না|হয়নি|হয়নি|পারিনি|hoyni|parini|na))(?:\s|[।.!?,;:]|$)/iu.test(suffix);
-    if (negatedBefore || negatedAfter) continue;
-    return true;
-  }
-  return false;
+  return hasAffirmativeMatch(text, pattern);
 }
-
 export function isToolFailureResult(result: unknown): boolean {
   if (typeof result === 'string') {
     // Some adapters return plain-text failures instead of structured objects.
