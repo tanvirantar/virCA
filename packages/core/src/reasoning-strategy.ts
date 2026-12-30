@@ -180,7 +180,7 @@ export function adaptReasoningStrategy(input: AdaptiveReasoningInput): Reasoning
   } else if (correction && latestUserMessage) {
     next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
     reason = 'The user corrected or redirected the task; re-evaluate the strategy against the latest instruction.';
-  } else if (latestUserMessage && DEBUG.test(latestUserMessage)) {
+  } else if (latestUserMessage && hasAffirmativeMatch(latestUserMessage, DEBUG)) {
     next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
     reason = 'New failure evidence requires hypothesis-driven diagnosis.';
   } else if (latestUserMessage && COMPARE.test(latestUserMessage)) {
@@ -189,7 +189,7 @@ export function adaptReasoningStrategy(input: AdaptiveReasoningInput): Reasoning
   } else if (latestUserMessage && RETRIEVE.test(latestUserMessage)) {
     next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
     reason = 'The latest instruction requires fresh information or verification.';
-  } else if (latestUserMessage && ACTION.test(latestUserMessage) && MULTI_STEP.test(latestUserMessage)) {
+  } else if (latestUserMessage && hasAffirmativeMatch(latestUserMessage, ACTION) && MULTI_STEP.test(latestUserMessage)) {
     next = selectReasoningStrategy({ prompt: latestUserMessage, hasTools: true });
     reason = 'The task now requires coordinated multi-step execution.';
   } else if (input.newEvidence && current.strategy === 'retrieve_and_verify') {
