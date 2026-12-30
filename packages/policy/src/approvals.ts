@@ -106,7 +106,7 @@ const MAX_APPROVAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
     request(input) {
       if (!input || typeof input !== 'object' || typeof input.action !== 'string' || !input.action.trim() || input.action.length > 256 ||
           typeof input.resource !== 'string' || !input.resource.trim() || input.resource.length > 2048 ||
-          !['user', 'ceo', 'coo', 'department_head', 'unit_leader', 'team_leader', 'system'].includes(input.requiredApproverKind)) fail('Approval request fields are invalid');
+          !['user', 'ceo', 'coo', 'department', 'worker'].includes(input.requiredApproverKind)) fail('Approval request fields are invalid');
       const requestedBy = validateActor(input.requestedBy);
       const ttlMs = input.ttlMs;
       if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > MAX_APPROVAL_TTL_MS) fail('ttlMs must be an integer between 1 ms and 30 days');
