@@ -523,13 +523,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   } catch { /* no file */ }
 
   const server = http.createServer(async (req, res) => {
-    // Bound how long incomplete HTTP requests may hold server resources.
-  // The body-size limit remains the primary payload guard; these transport
-  // deadlines also cover clients that trickle headers or request bytes slowly.
-  server.headersTimeout = 60_000;
-  server.requestTimeout = 120_000;
-  server.keepAliveTimeout = 5_000;
-
     // Apply browser-facing protections before any route can return a response.
     // The UI is self-contained and uses inline scripts/styles, so the policy
     // permits those while disallowing plugins, framing, and external origins.
@@ -2559,6 +2552,13 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       json(res, status, { error: e?.message ?? String(e) });
     }
   });
+
+  // Configure transport deadlines before the socket begins accepting requests.
+  // Setting these inside the request callback is too late to protect the first
+  // request's header/body receipt window.
+  server.headersTimeout = 60_000;
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 5_000;
 
   await new Promise<void>((resolve, reject) => {
     server.on('error', (err: any) => {
