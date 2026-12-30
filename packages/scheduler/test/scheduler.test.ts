@@ -391,3 +391,26 @@ describe('@virca/scheduler - graph input bounds', () => {
     assert.throws(() => graph.addNode({ id: 'overflow' }), (error: any) => error.code === 'GRAPH_LIMIT_EXCEEDED');
   });
 });
+
+describe('@virca/scheduler - lifecycle and configuration boundaries', () => {
+  it('rejects invalid concurrency and retry policy at construction', () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'one' });
+    assert.throws(() => createScheduler({ graph, runner: async () => undefined, concurrency: 0 }), (error: any) => error.code === 'INVALID_CONCURRENCY');
+    assert.throws(() => createScheduler({ graph, runner: async () => undefined, concurrency: 1.5 }), (error: any) => error.code === 'INVALID_CONCURRENCY');
+    assert.throws(() => createScheduler({ graph, runner: async () => undefined, concurrency: 65 }), (error: any) => error.code === 'INVALID_CONCURRENCY');
+    assert.throws(() => createScheduler({ graph, runner: async () => undefined, concurrency: 1, retryPolicy: { retryable: () => true, maxAttempts: 0 } }), (error: any) => error.code === 'INVALID_RETRY_POLICY');
+  });
+
+  it('keeps terminal scheduler state stable when lifecycle controls are called late', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'one' });
+    const scheduler = createScheduler({ graph, runner: async () => undefined, concurrency: 1 });
+    const completed = await scheduler.run();
+    scheduler.pause();
+    scheduler.resume();
+    scheduler.cancel();
+    assert.equal(scheduler.snapshot().state, 'completed');
+    assert.equal(completed.state, 'completed');
+  });
+});
