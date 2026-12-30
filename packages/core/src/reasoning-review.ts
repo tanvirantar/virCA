@@ -1,6 +1,6 @@
 export interface ReasoningReviewInput {
   draft: string;
-  toolResults?: readonly { name?: string; result?: unknown }[];
+  toolResults?: readonly { name?: string; arguments?: unknown; result?: unknown }[];
 }
 
 export interface ReasoningReview {
@@ -70,13 +70,27 @@ export function isToolFailureResult(result: unknown): boolean {
 export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningReview {
   const draft = String(input.draft ?? '').trim();
   const failedToolNames: string[] = [];
-  for (const call of input.toolResults ?? []) {
+  const calls = input.toolResults ?? [];
+  const stableArguments = (value: unknown): string => {
+    if (Array.isArray(value)) return '[' + value.map(stableArguments).join(',') + ']';
+    if (isRecord(value)) return '{' + Object.keys(value).sort().map((key) =>
+      JSON.stringify(key) + ':' + stableArguments(value[key])).join(',') + '}';
+    try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+  };
+  for (let index = 0; index < calls.length; index++) {
+    const call = calls[index];
     const result = call?.result;
-    if (result === undefined || result === null) continue;
-    if (isToolFailureResult(result)) {
-      const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
-      if (!failedToolNames.includes(name)) failedToolNames.push(name);
-    }
+    if (result === undefined || result === null || !isToolFailureResult(result)) continue;
+    const name = typeof call.name === 'string' && call.name.trim() ? call.name.trim() : 'unknown tool';
+    // A later successful retry of the exact same tool operation resolves the
+    // earlier failure. A different operation using the same tool never does.
+    const recovered = call.arguments !== undefined && calls.slice(index + 1).some((later) =>
+      later?.name === call.name &&
+      later.arguments !== undefined &&
+      stableArguments(later.arguments) === stableArguments(call.arguments) &&
+      later.result !== undefined && later.result !== null &&
+      !isToolFailureResult(later.result));
+    if (!recovered && !failedToolNames.includes(name)) failedToolNames.push(name);
   }
   const issues: string[] = [];
   if (!draft) issues.push('The final response is empty.');
