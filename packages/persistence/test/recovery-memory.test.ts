@@ -63,3 +63,13 @@ describe('persistent recovery memory', () => {
     assert.equal(entry.failures, 2);
   });
 });
+
+describe('recovery memory record validation', () => {
+  it('rejects invalid categories and invalid clock values before persistence', () => {
+    const store = createMemoryStore();
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => Number.NaN });
+    assert.throws(() => memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'invalid' as any, args: {} }), /category/i);
+    assert.throws(() => memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'timeout', args: {} }), /clock/i);
+    assert.equal(store.ids('agent_recovery_memory').length, 0);
+  });
+});
