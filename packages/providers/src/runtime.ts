@@ -148,14 +148,29 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
         const controller = new AbortController();
         const abortFromCaller = () => controller.abort();
         signal?.addEventListener('abort', abortFromCaller, { once: true });
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
         let emitted = false;
-        const guardedChunk = (chunk: string) => { emitted = true; onChunk(chunk); };
+        let acceptingChunks = true;
+        const guardedChunk = (chunk: string) => {
+          if (!acceptingChunks) return;
+          emitted = true;
+          onChunk(chunk);
+        };
+        let rejectOnAbort!: (reason: unknown) => void;
+        const aborted = new Promise<never>((_, reject) => { rejectOnAbort = reject; });
+        const abortFromController = () => {
+          rejectOnAbort(normalizeProviderError(new Error(timedOut ? 'request timeout' : 'request aborted')));
+        };
+        controller.signal.addEventListener('abort', abortFromController, { once: true });
         try {
           if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
           let res: ProviderResponse;
           if (typeof target.provider.stream === 'function') {
-            res = await target.provider.stream({ ...request, modelId }, guardedChunk, controller.signal);
+            res = await Promise.race([
+              target.provider.stream({ ...request, modelId }, guardedChunk, controller.signal),
+              aborted,
+            ]);
           } else {
             res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
             guardedChunk(res.text);
@@ -176,9 +191,11 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
             details: { providerId: target.model.providerId, fallbackIndex: index, code: ne.code },
           });
           // Never switch models after emitting output: doing so would corrupt the stream.
-          if (emitted || !ne.retryable || index === ids.length - 1) throw ne;
+          if (signal?.aborted || emitted || !ne.retryable || index === ids.length - 1) throw ne;
         } finally {
+          acceptingChunks = false;
           clearTimeout(timer);
+          controller.signal.removeEventListener('abort', abortFromController);
           signal?.removeEventListener('abort', abortFromCaller);
         }
       }
