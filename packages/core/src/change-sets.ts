@@ -115,16 +115,18 @@ function validateChangeSetFiles(root: string, files: unknown): asserts files is 
   const seen = new Set<string>();
   let total = 0;
   for (const entry of files) {
-    if (!entry || typeof entry !== 'object' || typeof entry.path !== 'string' || !entry.path.trim() ||
-        (entry.before !== null && typeof entry.before !== 'string') || (entry.after !== null && typeof entry.after !== 'string')) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Change set file entry is invalid');
+    const file = entry as Record<string, unknown>;
+    if (typeof file.path !== 'string' || !file.path.trim() || file.path.length > 4096 ||
+        (file.before !== null && typeof file.before !== 'string') || (file.after !== null && typeof file.after !== 'string')) {
       throw new Error('Change set file entry is invalid');
     }
-    resolveConfinedPath(root, entry.path);
-    if (seen.has(entry.path)) throw new Error('Change set contains duplicate file paths');
-    seen.add(entry.path);
-    for (const content of [entry.before, entry.after]) {
+    resolveConfinedPath(root, file.path);
+    if (seen.has(file.path)) throw new Error('Change set contains duplicate file paths');
+    seen.add(file.path);
+    for (const content of [file.before, file.after]) {
       if (content !== null) {
-        const bytes = Buffer.byteLength(content, 'utf8');
+        const bytes = Buffer.byteLength(content as string, 'utf8');
         if (bytes > MAX_CHANGESET_FILE_BYTES) throw new Error('Change set file content exceeds its size limit');
         total += bytes;
         if (total > MAX_CHANGESET_TOTAL_BYTES) throw new Error('Change set content exceeds its total size limit');
