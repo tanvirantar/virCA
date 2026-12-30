@@ -1235,6 +1235,7 @@ export async function runDurableOrchestration(
     parent = store.get(parentTaskId)!;
     const state = inspectDurableOrchestration(store, parentTaskId);
     const externallyRunning = state.running.length > 0;
+    if (reason === 'completed' && (state.failed.length || state.cancelled.length || state.interrupted.length)) reason = 'failed';
     if (reason === 'cancelled' && parent.status === 'running' && !externallyRunning) {
       parent = store.transition(parentTaskId, { status: 'interrupted', expectedRevision: parent.revision, reason: 'parallel orchestration cancelled; review interrupted work before resuming' });
     } else if (reason === 'failed' && parent.status === 'running' && !externallyRunning) {
