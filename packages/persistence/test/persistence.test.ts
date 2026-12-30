@@ -741,6 +741,29 @@ describe('@virca/persistence - Migrations', () => {
 });
 
 describe('@virca/persistence - Backup', () => {
+  it('rejects duplicate or malformed collection and record identities from custom stores', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-duplicate-identity-'));
+    try {
+      const cases = [
+        { collections: () => ['items', 'items'], ids: () => ['one'], get: () => ({ value: 1 }) },
+        { collections: () => ['items'], ids: () => ['one', 'one'], get: () => ({ value: 1 }) },
+        { collections: () => ['items'], ids: () => ['  '], get: () => ({ value: 1 }) },
+        { collections: () => [42], ids: () => ['one'], get: () => ({ value: 1 }) },
+      ];
+      for (let index = 0; index < cases.length; index++) {
+        assert.throws(
+          () => exportSnapshot({
+            store: cases[index] as unknown as Parameters<typeof exportSnapshot>[0]['store'],
+            path: join(dir, 'invalid-' + index + '.json'),
+          }),
+          (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('export then import restores everything', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-'));
     const path = join(dir, 'snap.json');
