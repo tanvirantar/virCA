@@ -36,6 +36,7 @@ import {
   completeDurableSubtask,
   validateHandoff,
   runDurableOrchestration,
+  resumeDurableOrchestration,
   createAgentLoopDurableWorker,
   createAgentLoopDurableCandidateWorker,
   createAgentLoopDurableVerifier,
