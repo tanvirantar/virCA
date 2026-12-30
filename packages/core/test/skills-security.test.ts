@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { discoverSkills, readSkillFile } from '../src/skills.js';
+import { buildSkillsContext, discoverSkills, readSkillFile } from '../src/skills.js';
 
 describe('skill file boundaries', () => {
   it('ignores a symlinked SKILL.md instead of reading outside the skill directory', () => {
@@ -57,15 +57,23 @@ describe('skill file boundaries', () => {
 
 
 describe('skill resource bounds', () => {
-  it('caps skill context size and ignores oversized metadata', () => {
+  it('caps discovery and aggregate prompt context and skips oversized metadata', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-bounds-'));
     const skillsRoot = path.join(root, '.virca', 'skills');
     fs.mkdirSync(skillsRoot, { recursive: true });
     for (let i = 0; i < 220; i++) {
-      const dir = path.join(skillsRoot, 'skill-' + String(i).padStart(3, '0'));
+      const name = 'skill-' + String(i).padStart(3, '0');
+      const dir = path.join(skillsRoot, name);
       fs.mkdirSync(dir);
-      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: skill-' + String(i).padStart(3, '0') + '\\ndescription: ' + 'd'.repeat(600) + '\\n---\\nbody');
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: ' + name + '\\ndescription: ' + 'd'.repeat(80) + '\\n---\\nbody');
     }
-    assert.equal(discoverSkills(root).length, 0);
+    const discovered = discoverSkills(root);
+    assert.equal(discovered.length, 200);
+    assert.ok(buildSkillsContext(root).length <= 12_000);
+
+    const invalidDir = path.join(skillsRoot, 'oversized-description');
+    fs.mkdirSync(invalidDir);
+    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\\nname: oversized-description\\ndescription: ' + 'x'.repeat(600) + '\\n---\\nbody');
+    assert.equal(discoverSkills(root).some((skill) => skill.name === 'oversized-description'), false);
   });
 });
