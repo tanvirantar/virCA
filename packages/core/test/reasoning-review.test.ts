@@ -222,6 +222,30 @@ describe('reasoning quality controller', () => {
       assert.equal(report.acceptable, true, JSON.stringify(result));
     }
   });
+  it('does not let an earlier successful test run mask a later failed run', () => {
+    const report = reviewReasoningQuality({
+      draft: 'All tests passed.',
+      toolResults: [
+        { name: 'run_tests', result: { ok: true } },
+        { name: 'run_tests', result: { status: 'failed' } },
+      ],
+    });
+    assert.equal(report.acceptable, false);
+    assert.equal(report.dimensions.completionClaims, false);
+  });
+
+  it('uses the latest matching test result when a later retry succeeds', () => {
+    const report = reviewReasoningQuality({
+      draft: 'All tests passed.',
+      toolResults: [
+        { name: 'run_tests', result: { status: 'failed' } },
+        { name: 'run_tests', result: { ok: true } },
+      ],
+    });
+    assert.equal(report.acceptable, true);
+    assert.equal(report.dimensions.completionClaims, true);
+  });
+
   it('does not accept explicit failure statuses as successful test evidence', () => {
     for (const result of [{ success: false }, { status: 'failed' }, { status: 'timeout' }]) {
       const report = reviewReasoningQuality({
