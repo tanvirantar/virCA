@@ -49,6 +49,8 @@ export interface TransitionTaskInput {
   reason?: string;
   result?: unknown;
   error?: { code?: string; message: string; retryable?: boolean };
+  workerId?: string;
+  leaseToken?: string;
 }
 
 export interface TaskStore {
@@ -236,6 +238,12 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       }
       if (input.status === 'queued' && current.status === 'failed' && input.reason !== 'retry explicitly authorized after failure review') {
         fail('TASK_RETRY_NOT_ALLOWED', 'Failed tasks must be requeued through explicit retry authorization', 'conflict');
+      }
+      if (current.status === 'running' && current.executionLease && input.status !== 'interrupted') {
+        const lease = current.executionLease;
+        if (lease.expiresAt <= now() || input.workerId !== lease.workerId || input.leaseToken !== lease.token) {
+          fail('TASK_LEASE_LOST', 'A valid worker lease is required to finish this task', 'conflict');
+        }
       }
       if (input.status === 'running' && current.attempts >= current.maxAttempts) {
         fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
