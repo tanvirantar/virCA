@@ -199,6 +199,24 @@ describe('context manager', () => {
     assert.equal(state.corrections.length, 1);
   });
 
+  it('recognizes replacement phrasing as an explicit correction in English, Bangla, and Banglish', () => {
+    const cases = [
+      { old: 'The export must use CSV format.', next: 'Use JSON rather than CSV; preserve all columns.' },
+      { old: 'The export must use CSV format.', next: 'CSV-এর বদলে JSON ব্যবহার করো; সব কলাম রাখতে হবে।' },
+      { old: 'The export must use CSV format.', next: 'CSV er bodole JSON use koro; shob column rakhbe.' },
+    ];
+    for (const sample of cases) {
+      const state = trackConversationState([
+        { role: 'user', content: sample.old },
+        { role: 'user', content: sample.next },
+      ]);
+      assert.equal(state.activeGoal, sample.next);
+      assert.equal(state.constraints.length, 1);
+      assert.match(state.constraints[0]!, /JSON/);
+      assert.doesNotMatch(state.constraints.join(' '), /CSV format/);
+    }
+  });
+
   it('drops stale constraints from before an explicit correction', () => {
     const state = trackConversationState([
       { role: 'user', content: 'The export must use CSV format and must preserve all columns.' },
