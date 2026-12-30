@@ -35,6 +35,10 @@ export interface CreateSchedulerOptions {
   audit?: { record: (input: any) => any };
   clock?: () => number;
   signal?: AbortSignal;
+  /** Restore a prior snapshot; interrupted nodes are re-queued with stable idempotency keys. */
+  resumeFrom?: SchedulerSnapshot;
+  /** Persist an immutable snapshot synchronously after state transitions. */
+  onSnapshot?: (snapshot: SchedulerSnapshot) => void;
 }
 
 interface InternalNode {
@@ -86,6 +90,29 @@ export function createScheduler(options: CreateSchedulerOptions): {
     });
   }
 
+  if (options.resumeFrom) {
+    const savedById = new Map<string, SchedulerNodeState>();
+    for (const item of options.resumeFrom.nodes) {
+      if (!item.id || savedById.has(item.id) || !nodes.has(item.id) || !Number.isInteger(item.attempts) || item.attempts < 0) {
+        throw new VirError('Scheduler recovery snapshot does not match the execution graph', { code: 'INVALID_RECOVERY_SNAPSHOT', category: 'validation', retryable: false });
+      }
+      savedById.set(item.id, item);
+    }
+    if (savedById.size !== nodes.size) {
+      throw new VirError('Scheduler recovery snapshot is missing graph nodes', { code: 'INVALID_RECOVERY_SNAPSHOT', category: 'validation', retryable: false });
+    }
+    for (const [id, node] of nodes) {
+      const prior = savedById.get(id)!;
+      node.attempts = prior.attempts;
+      node.error = prior.error;
+      // Running/ready/blocked work is recomputed from dependencies after restart.
+      // The same idempotency key lets external runners deduplicate uncertain effects.
+      node.state = prior.state === 'running' || prior.state === 'ready' || prior.state === 'blocked'
+        ? 'pending'
+        : prior.state;
+    }
+  }
+
   let overallState: SchedulerSnapshot['state'] = 'idle';
   let paused = false;
   let cancelled = false;
@@ -127,11 +154,23 @@ export function createScheduler(options: CreateSchedulerOptions): {
     return Object.freeze(snap) as SchedulerSnapshot;
   }
 
+  function publishSnapshot(): void {
+    try {
+      options.onSnapshot?.(snapshot());
+    } catch (err) {
+      throw new VirError('Unable to persist scheduler recovery snapshot', {
+        code: 'SCHEDULER_CHECKPOINT_FAILED', category: 'execution', retryable: true, cause: err,
+      });
+    }
+  }
+
   function setState(nodeId: string, next: SchedulerNodeStateValue, error?: string): void {
     const n = nodes.get(nodeId)!;
     n.state = next;
     if (error !== undefined) n.error = error;
+    else if (next === 'completed') delete n.error;
     auditEvent(`node.${next}`, nodeId, { state: next, error });
+    publishSnapshot();
   }
 
   function refreshReady(): void {
@@ -223,6 +262,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
 
   async function run(): Promise<SchedulerSnapshot> {
     overallState = 'running';
+    publishSnapshot();
     auditEvent('scheduler.started');
     // initial ready
     refreshReady();
@@ -290,6 +330,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
       overallState = 'completed';
     }
     auditEvent('scheduler.finished', undefined, { state: overallState });
+    publishSnapshot();
     options.signal?.removeEventListener('abort', onParentAbort);
     return snapshot();
   }
