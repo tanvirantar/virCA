@@ -1183,7 +1183,8 @@ describe('@virca/models-department', () => {
     assert.equal(durable.get(childId)?.status, 'queued');
   });
 
-  it('adapts a durable task lease to the worker engine heartbeat contract', () => {
+  it('adapts a durable task lease to the worker engine heartbeat contract', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
     let time = 1000;
     const durable = createTaskStore({ store: createMemoryStore(), now: () => time });
     const parent = durable.create({ id: 'adapter-parent', title: 'Parent' });
