@@ -148,7 +148,7 @@ export function loadRepositoryInstructions(root: string): string {
   function discover(directory: string, depth: number): void {
     if (depth > 6 || candidates.size >= 40) return;
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(directory, { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name)); } catch { return; }
     for (const entry of entries) {
       if (candidates.size >= 40) break;
       if (!entry.isDirectory() || entry.isSymbolicLink() || skipped.has(entry.name)) continue;
@@ -177,9 +177,21 @@ export function loadRepositoryInstructions(root: string): string {
     if (remaining <= 0) break;
     try {
       const fullPath = resolveConfinedPath(rootPath, relativePath);
-      const stat = fs.lstatSync(fullPath);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 8_000) continue;
-      const content = fs.readFileSync(fullPath, 'utf8').trim();
+      const fd = fs.openSync(fullPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      let content = '';
+      try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > 8_000) continue;
+        const bytes = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+          if (count <= 0) break;
+          offset += count;
+        }
+        if (offset !== stat.size) continue;
+        content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
+      } finally { fs.closeSync(fd); }
       if (!content) continue;
       const section = `Repository instruction file: ${relativePath}\n${content.slice(0, remaining)}`;
       sections.push(section);
