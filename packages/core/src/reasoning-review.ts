@@ -35,7 +35,7 @@ function hasAffirmativeClaim(text: string, pattern: RegExp): boolean {
     const end = start + match[0].length;
     const prefix = text.slice(Math.max(0, start - 36), start).toLocaleLowerCase();
     const suffix = text.slice(end, Math.min(text.length, end + 24)).toLocaleLowerCase();
-    const negatedBefore = /(?:\b(?:not(?:\s+(?:all|every|yet|fully))?|never|no|didn['’]?t|hasn['’]?t|haven['’]?t|cannot|can['’]?t|unable to)\b|(?:না|হয়নি|হয়নি|পারিনি|সম্ভব হয়নি|সম্ভব হয়নি)|\b(?:hoyni|parini|na)\s*)\s*[,;:—-]*\s*$/iu.test(prefix);
+    const negatedBefore = /(?:\b(?:not(?:\s+(?:all|every|yet|fully))?|never|no|didn['’]?t|hasn['’]?t|haven['’]?t|cannot|can['’]?t|unable to|shouldn['’]?t|wouldn['’]?t)\b(?:\s+(?:claim|say|report|state|confirm|assert))?|(?:না|হয়নি|হয়নি|পারিনি|সম্ভব হয়নি|সম্ভব হয়নি)|\b(?:hoyni|parini|na)\s*)\s*[,;:—-]*\s*$/iu.test(prefix);
     const negatedAfter = /^\s*[?!.:,;—-]*\s*(?:(?:no|not really|not actually|did not|didn't|does not|doesn't|has not|hasn't|have not|haven't|was not|wasn't|were not|weren't)\b|(?:না|হয়নি|হয়নি|পারিনি|hoyni|parini|na))(?:\s|[।.!?,;:]|$)/iu.test(suffix);
     if (negatedBefore || negatedAfter) continue;
     return true;
