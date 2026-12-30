@@ -402,7 +402,29 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
           }],
         }, task.revision);
       }
-      return save({ ...task, executionLease: undefined }, task.revision);
+      const released = save({ ...task, executionLease: undefined }, task.revision);
+      // The ancestor can stop after the pre-release check but before this
+      // child's CAS write. Re-read the full chain after releasing ownership
+      // and reconcile the child if that interleaving occurred.
+      try {
+        assertRunningAncestors(released);
+      } catch (error) {
+        if (!(error instanceof VirError) || error.code !== 'TASK_PARENT_NOT_RUNNING') throw error;
+        const latest = read(id);
+        if (latest.status !== 'running' || latest.executionLease) return latest;
+        const timestamp = now();
+        return save({
+          ...latest,
+          status: 'interrupted',
+          executionLease: undefined,
+          finishedAt: timestamp,
+          events: [...latest.events, {
+            id: randomUUID(), from: 'running', to: 'interrupted', at: timestamp,
+            reason: 'ancestor orchestration stopped during worker lease release; task requires reviewed recovery',
+          }],
+        }, latest.revision);
+      }
+      return released;
     },
     reapExpiredExecutionLeases() {
       const expired: TaskRecord[] = [];
