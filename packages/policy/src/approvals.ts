@@ -56,6 +56,8 @@ export function createApprovalStore(options: CreateApprovalStoreOptions = {}): A
   const audit = options.audit;
   const backing = options.store;
   const COLLECTION = 'approvals';
+const MAX_APPROVALS = 10_000;
+const MAX_APPROVAL_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const store = new Map<string, Approval>();
   if (backing) {
     for (const raw of backing.list(COLLECTION)) {
@@ -102,10 +104,15 @@ export function createApprovalStore(options: CreateApprovalStoreOptions = {}): A
 
   return {
     request(input) {
+      if (!input || typeof input !== 'object' || typeof input.action !== 'string' || !input.action.trim() || input.action.length > 256 ||
+          typeof input.resource !== 'string' || !input.resource.trim() || input.resource.length > 2048 ||
+          !['user', 'ceo', 'coo', 'department_head', 'unit_leader', 'team_leader', 'system'].includes(input.requiredApproverKind)) fail('Approval request fields are invalid');
       const requestedBy = validateActor(input.requestedBy);
       const ttlMs = input.ttlMs;
-      if (typeof ttlMs !== 'number' || ttlMs <= 0) fail('ttlMs must be positive');
+      if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > MAX_APPROVAL_TTL_MS) fail('ttlMs must be an integer between 1 ms and 30 days');
+      if (store.size >= MAX_APPROVALS) fail('Approval store has reached its supported capacity');
       const createdAt = now();
+      if (!Number.isFinite(createdAt) || createdAt < 0 || !Number.isFinite(createdAt + ttlMs)) fail('Approval clock returned an invalid timestamp');
       const ap: Approval = {
         id: generateId('asn'),
         action: input.action,
@@ -170,6 +177,8 @@ export function createApprovalStore(options: CreateApprovalStoreOptions = {}): A
       return freezeApproval(cloneApproval(ap));
     },
     list(filter) {
+      if (filter?.status !== undefined && !['pending', 'approved', 'denied', 'expired', 'consumed'].includes(filter.status)) fail('Invalid approval status filter');
+      if (store.size > MAX_APPROVALS) fail('Approval store exceeds its supported capacity');
       const out: Approval[] = [];
       for (const ap of store.values()) {
         refreshStatus(ap);
