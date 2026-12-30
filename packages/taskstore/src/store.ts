@@ -102,8 +102,9 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   }
 
   function cloneStoredTask(raw: unknown, taskId: string): TaskRecord {
+    let record: TaskRecord;
     try {
-      return clone(raw as TaskRecord);
+      record = clone(raw as TaskRecord);
     } catch (cause) {
       throw new VirError('Stored task record cannot be safely read because its data is not cloneable', {
         code: 'TASK_RECORD_NOT_CLONEABLE',
@@ -113,6 +114,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         cause,
       });
     }
+    if (record.revision !== undefined &&
+        (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
+      throw new VirError('Stored task revision metadata is invalid', {
+        code: 'TASK_REVISION_METADATA_INVALID',
+        category: 'storage',
+        retryable: false,
+        details: { taskId },
+      });
+    }
+    return record;
   }
 
   function load(id: string): TaskRecord {
