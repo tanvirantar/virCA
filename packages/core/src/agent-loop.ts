@@ -1,7 +1,7 @@
 import { generateId } from './id.js';
 import { manageContext, trackLongHorizonState, formatLongHorizonState } from './context.js';
 import { reviewReasoningQuality, isToolFailureResult, isExplicitlySuccessfulToolResult } from './reasoning-review.js';
-import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
+import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger, recoveryArgumentFingerprint } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { selectReasoningStrategy, formatReasoningStrategy, adaptReasoningStrategy } from './reasoning-strategy.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
@@ -785,7 +785,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       if (options.onToolResult) options.onToolResult(name, result);
 
       // repeated failure detection
-      const sig = name + '::' + JSON.stringify(args);
+      const argumentFingerprint = recoveryArgumentFingerprint(args);\n      const sig = name + '::' + (argumentFingerprint ?? 'uncomparable:' + toolCalls.length);
       if (isToolFailureResult(result)) {
         const revisedStrategy = adaptReasoningStrategy({ current: activeReasoningStrategy, latestToolOutcome: { toolName: name, result } });
         if (revisedStrategy !== activeReasoningStrategy) {
