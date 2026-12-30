@@ -383,8 +383,26 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const lease = task.executionLease;
       if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= now()) fail('TASK_LEASE_LOST', 'Worker does not own an active execution lease', 'conflict');
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
-      const next = { ...task, executionLease: undefined };
-      return save(next, task.revision);
+      try {
+        assertRunningAncestors(task);
+      } catch (error) {
+        // If an ancestor stopped while this worker was shutting down, releasing
+        // ownership must also make the child recoverable instead of leaving an
+        // unleased task stuck in running until another process restart.
+        if (!(error instanceof VirError) || error.code !== 'TASK_PARENT_NOT_RUNNING') throw error;
+        const timestamp = now();
+        return save({
+          ...task,
+          status: 'interrupted',
+          executionLease: undefined,
+          finishedAt: timestamp,
+          events: [...task.events, {
+            id: randomUUID(), from: 'running', to: 'interrupted', at: timestamp,
+            reason: 'ancestor orchestration stopped before worker lease release; task requires reviewed recovery',
+          }],
+        }, task.revision);
+      }
+      return save({ ...task, executionLease: undefined }, task.revision);
     },
     reapExpiredExecutionLeases() {
       const expired: TaskRecord[] = [];
