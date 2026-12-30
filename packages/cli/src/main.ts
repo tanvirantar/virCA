@@ -224,10 +224,15 @@ async function cmdRun(argv: string[]) {
       : `session_${randomUUID()}`;
     emit({ type: 'session_start', sessionId, ts: Date.now() });
     let cancelController: AbortController | null = null;
+    let rpcPromptActive = false;
     rl.on('line', async (line: string) => {
+      if (line.length > 1_048_576) {
+        emit({ type: 'error', message: 'RPC input line exceeds the 1 MiB limit', ts: Date.now() });
+        return;
+      }
       let msg: any = null;
       try { msg = JSON.parse(line); } catch { msg = { type: 'prompt', text: line.trim() }; }
-      if (!msg || typeof msg !== 'object') return;
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
       if (msg.type === 'permission_response') {
         const resolved = receivePermissionResponse(msg);
         emit({ type: 'permission_response_result', id: msg.id, resolved, ts: Date.now() });
@@ -240,6 +245,17 @@ async function cmdRun(argv: string[]) {
       }
       if (msg.type !== 'prompt') return;
       const prompt = String(msg.text ?? msg.prompt ?? '');
+      if (!prompt.trim() || prompt.length > 32_768) {
+        emit({ type: 'error', message: 'Prompt must contain 1–32,768 characters', ts: Date.now() });
+        emit({ type: 'done', status: 'invalid_prompt', ts: Date.now() });
+        return;
+      }
+      if (rpcPromptActive) {
+        emit({ type: 'error', message: 'A prompt is already running; wait for its done event or cancel it first', ts: Date.now() });
+        emit({ type: 'done', status: 'busy', ts: Date.now() });
+        return;
+      }
+      rpcPromptActive = true;
       emit({ type: 'message_start', role: 'user', text: prompt, ts: Date.now() });
       cancelController = new AbortController();
       let ar: any;
@@ -266,11 +282,15 @@ async function cmdRun(argv: string[]) {
       } catch (e: any) {
         emit({ type: 'error', message: e?.message ?? String(e), ts: Date.now() });
         emit({ type: 'done', ts: Date.now() });
+        rpcPromptActive = false;
+        cancelController = null;
         return;
       }
       emit({ type: 'message_start', role: 'assistant', ts: Date.now() });
       emit({ type: 'message_end', role: 'assistant', text: ar.finalText, ts: Date.now() });
       emit({ type: 'done', status: ar.reason, ts: Date.now() });
+      rpcPromptActive = false;
+      cancelController = null;
     });
     rl.on('close', () => process.exit(0));
     return;
