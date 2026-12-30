@@ -118,7 +118,7 @@ describe('context manager', () => {
     const result = compactHistory(messages, { keepLast: 2 });
     const summary = result.find((message) => String(message.content).includes('Earlier conversation summary'));
     assert.ok(summary);
-    assert.doesNotMatch(String(summary!.content), /secret credentials|packages\\/secrets\\/token\\.ts|blocked until/);
+    assert.doesNotMatch(String(summary!.content), /secret credentials|packages|blocked until/);
     assert.match(String(summary!.content), /Review the current project/);
   });
 
