@@ -86,9 +86,10 @@ function validateNonNegativeInt(value: unknown, ctx: string): number {
 
 function validateStringArray(value: unknown, ctx: string): string[] {
   if (!Array.isArray(value)) fail(`${ctx} must be an array of strings`);
+  if (value.length > MAX_CONFIG_EXCLUSIONS) fail(`${ctx} exceeds the supported item limit`);
   const out: string[] = [];
   for (const item of value) {
-    if (typeof item !== 'string') fail(`${ctx} must contain only strings`);
+    if (typeof item !== 'string' || item.length > 512) fail(`${ctx} must contain strings up to 512 characters`);
     out.push(item);
   }
   return out;
