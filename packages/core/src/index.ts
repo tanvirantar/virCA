@@ -23,6 +23,7 @@ export * from './assets.js';
 export * from './jobs.js';
 export * from './context.js';
 export * from './intent.js';
+export * from './negation.js';
 export * from './planning.js';
 export * from './resume.js';
 export * from './git.js';
