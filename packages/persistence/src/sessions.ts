@@ -68,7 +68,7 @@ function validateSession(value: unknown): SessionRecord {
   if (typeof v.id !== 'string' || !v.id.trim()) fail('INVALID_SESSION', 'Session id is required');
   if (!['active', 'interrupted', 'completed'].includes(String(v.status))) fail('INVALID_SESSION', 'Session status is invalid');
   if (!Array.isArray(v.messages)) fail('INVALID_SESSION', 'Session messages must be an array');
-  if (!Number.isInteger(v.revision) || Number(v.revision) < 1) fail('INVALID_SESSION', 'Session revision is invalid');
+  if (!Number.isSafeInteger(v.revision) || Number(v.revision) < 1) fail('INVALID_SESSION', 'Session revision is invalid');
   if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt) ||
       typeof v.updatedAt !== 'number' || !Number.isFinite(v.updatedAt) || v.updatedAt < v.createdAt) {
     fail('INVALID_SESSION', 'Session timestamps are invalid');
@@ -112,8 +112,14 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
     if (!current || current.revision !== expectedRevision) {
       fail('SESSION_CONFLICT', 'Session changed since it was read; reload before updating', 'conflict');
     }
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+        expectedRevision >= Number.MAX_SAFE_INTEGER) {
+      fail('SESSION_REVISION_EXHAUSTED', 'Session revision cannot be safely incremented', 'conflict');
+    }
     const next = validateSession({ ...session, revision: expectedRevision + 1, updatedAt: now() });
-    store.put(COLLECTION, next.id, next, { replace: true });
+    if (!store.compareAndSwap(COLLECTION, next.id, expectedRevision, next)) {
+      fail('SESSION_CONFLICT', 'Session changed during update; reload before retrying', 'conflict');
+    }
     return structuredClone(next);
   }
 
