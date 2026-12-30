@@ -259,8 +259,8 @@ async function cmdRun(argv: string[]) {
       emit({ type: 'message_start', role: 'user', text: prompt, ts: Date.now() });
       cancelController = new AbortController();
       let ar: any;
-      const agentConfig = readConfig(dir)?.agent;
       try {
+        const agentConfig = readConfig(dir)?.agent;
         ar = await coreMod.runAgentLoop({
           provider: providerInstance,
           root: dir,
