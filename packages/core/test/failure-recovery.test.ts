@@ -11,6 +11,15 @@ describe('failure recovery advice', () => {
     assert.equal(classifyFailure('HTTP 429 rate limit'), 'rate_limit');
   });
 
+  it('classifies hostile failure objects safely and records a bounded fallback summary', () => {
+    const hostile = new Proxy({}, { get() { throw new Error('hostile getter'); }, ownKeys() { throw new Error('hostile keys'); } });
+    assert.equal(classifyFailure(hostile), 'unknown');
+    const ledger = createRecoveryLedger();
+    const entry = recordRecoveryFailure(ledger, 'tool', {}, hostile);
+    assert.equal(entry.category, 'unknown');
+    assert.equal(entry.lastFailure, 'unknown');
+  });
+
   it('never marks a failed operation safe for automatic retry', () => {
     for (const error of ['permission denied', 'timeout', 'network connection failed', 'unknown error']) {
       const advice = adviseFailureRecovery(error);
