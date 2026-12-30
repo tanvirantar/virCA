@@ -489,28 +489,31 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const rec = load(id);
       // Runtime checkpoints update plan/progress fields incrementally. Preserve
       // recovery authorization and audit metadata unless explicitly replaced.
+      // Snapshot the complete caller payload once. Both the merged resume state
+      // and denormalized recovery fields must be detached from caller-owned objects.
+      const snapshot = clone(state);
       const previous = rec.resumeState && typeof rec.resumeState === 'object' && !Array.isArray(rec.resumeState)
         ? clone(rec.resumeState as Record<string, unknown>)
         : {};
-      const patch = state && typeof state === 'object' && !Array.isArray(state)
-        ? Object.fromEntries(Object.entries(clone(state) as Record<string, unknown>).filter(([, value]) => value !== undefined))
-        : state;
+      const patch = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+        ? Object.fromEntries(Object.entries(snapshot as Record<string, unknown>).filter(([, value]) => value !== undefined))
+        : snapshot;
       const next = patch && typeof patch === 'object' && !Array.isArray(patch)
         ? { ...previous, ...(patch as Record<string, unknown>) }
         : patch;
       rec.resumeState = next;
-      rec.completedSteps = (state as any)?.completedSteps ?? rec.completedSteps;
-      rec.filesChanged = (state as any)?.filesChanged ?? rec.filesChanged;
-      rec.pendingApprovals = (state as any)?.pendingApprovals ?? rec.pendingApprovals;
-      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(state, 'lastError')) {
-        rec.lastError = (state as any).lastError ?? undefined;
+      rec.completedSteps = (snapshot as any)?.completedSteps ?? rec.completedSteps;
+      rec.filesChanged = (snapshot as any)?.filesChanged ?? rec.filesChanged;
+      rec.pendingApprovals = (snapshot as any)?.pendingApprovals ?? rec.pendingApprovals;
+      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(snapshot as object, 'lastError')) {
+        rec.lastError = (snapshot as any).lastError ?? undefined;
       }
-      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(state, 'verificationStatus')) {
-        rec.verificationStatus = (state as any).verificationStatus;
+      if (state && typeof state === 'object' && Object.prototype.hasOwnProperty.call(snapshot as object, 'verificationStatus')) {
+        rec.verificationStatus = (snapshot as any).verificationStatus;
       }
-      rec.snapshotId = (state as any)?.snapshotId ?? rec.snapshotId;
-      rec.goal = (state as any)?.goal ?? rec.goal;
-      rec.resumable = (state as any)?.resumable ?? true;
+      rec.snapshotId = (snapshot as any)?.snapshotId ?? rec.snapshotId;
+      rec.goal = (snapshot as any)?.goal ?? rec.goal;
+      rec.resumable = (snapshot as any)?.resumable ?? true;
       rec.updatedAt = clock();
       persist(rec);
       return clone(rec);
