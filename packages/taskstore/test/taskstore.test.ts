@@ -183,6 +183,45 @@ describe('@virca/taskstore - store', () => {
     }), isTypedStorageError);
   });
 
+  it('uses typed clone errors for corrupt retry and startup recovery records', () => {
+    const backing = createMemoryStore();
+    backing.put('tasks', 'bad-retry-dependency', {
+      id: 'bad-retry-dependency',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'completed',
+      correlationId: 'bad-retry-dependency',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 1,
+      progress: [],
+      invalidRuntimeValue: () => undefined,
+    });
+    backing.put('tasks', 'retry-parent', {
+      id: 'retry-parent',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'failed',
+      correlationId: 'retry-parent',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 1,
+      dependsOnTaskIds: ['bad-retry-dependency'],
+      progress: [],
+    });
+    const tasks = createTaskStore({ store: backing });
+    const isTypedStorageError = (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_RECORD_NOT_CLONEABLE' &&
+      error.category === 'storage';
+
+    assert.throws(() => tasks.authorizeRecoveryRetry('retry-parent'), isTypedStorageError);
+    assert.equal((backing.get('tasks', 'retry-parent') as any).state, 'failed');
+    assert.throws(() => tasks.recoverOnStartup(), isTypedStorageError);
+  });
+
   it('created task is queued', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
