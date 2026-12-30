@@ -114,6 +114,9 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     const collections = store.collections();
     if (!Array.isArray(collections) || collections.length > MAX_COLLECTIONS) throw new Error('Snapshot contains too many or invalid collections');
     const seenCollections = new Set<string>();
+    // Match import's aggregate node budget so export never creates a backup
+    // that the same implementation would reject when restoring it.
+    const snapshotBudget = { nodes: 1 };
     let totalRecords = 0;
     for (const collection of collections) {
       if (typeof collection !== 'string' || seenCollections.has(collection)) {
@@ -139,7 +142,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
         // Refuse the export rather than producing a backup that loses a record.
-        assertSnapshotValue(value, `${collection}/${id}`);
+        assertSnapshotValue(value, `${collection}/${id}`, new WeakSet<object>(), 2, snapshotBudget);
         records[id] = value;
       }
       snapshot[collection] = records;
