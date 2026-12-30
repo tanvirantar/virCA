@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createWebServer, normalizeLegacyWebSession, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
+import { readBoundedJsonFile } from '../src/session.js';
 
 describe('@virca/cli - agent settings API', () => {
   it('reads the default tool budget and persists custom and unlimited selections', async () => {
@@ -263,6 +264,25 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+
+  it('reads bounded legacy settings and rejects malformed or symlinked state', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-web-settings-safe-'));
+    const settingsDir = path.join(root, '.virca');
+    fs.mkdirSync(settingsDir);
+    const settings = path.join(settingsDir, 'settings.json');
+    try {
+      fs.writeFileSync(settings, JSON.stringify({ autoCommit: true }));
+      const valid = readBoundedJsonFile(settings, 64 * 1024);
+      assert.equal((valid as any)?.autoCommit, true);
+      fs.writeFileSync(settings, '{broken');
+      assert.equal(readBoundedJsonFile(settings, 64 * 1024), null);
+      const outside = path.join(root, 'outside.json');
+      fs.writeFileSync(outside, JSON.stringify({ autoCommit: true }));
+      fs.unlinkSync(settings);
+      fs.symlinkSync(outside, settings);
+      assert.equal(readBoundedJsonFile(settings, 64 * 1024), null);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 
   it('validates legacy session snapshots before loading or migration', () => {
     const valid = normalizeLegacyWebSession({
