@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { createWebServer, normalizeLegacyWebSession, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
 import { readBoundedJsonFile } from '../src/session.js';
 
@@ -71,6 +72,29 @@ describe('@virca/cli - agent settings API', () => {
       }
     } finally {
       web.close();
+    }
+  });
+
+  it('cleans the server registry when the Web UI shutdown endpoint is used', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-web-shutdown-'));
+    const web = await createWebServer({ port: 0, dir });
+    const registryPath = path.join(os.homedir(), '.virCA', 'servers', crypto.createHash('sha1').update(dir).digest('hex') + '.json');
+    try {
+      assert.equal(fs.existsSync(registryPath), true);
+      const response = await fetch(`http://127.0.0.1:${web.port}/api/shutdown?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'X-Virca-Token': web.token },
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(fs.existsSync(registryPath), false);
+      // Programmatic close remains safe after the UI has already shut down.
+      web.close();
+      web.close();
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
