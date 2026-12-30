@@ -792,6 +792,20 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('writes backup files with owner-only permissions', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-private-mode-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('items', 'private', { secret: 'user data' });
+      exportSnapshot({ store: source, path: snapshotPath });
+      const mode = (require('node:fs') as typeof import('node:fs')).statSync(snapshotPath).mode & 0o777;
+      if (process.platform !== 'win32') assert.equal(mode, 0o600);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects snapshot files larger than the configured safety ceiling before import', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-size-limit-'));
     const snapshotPath = join(dir, 'oversized.json');
