@@ -29,6 +29,7 @@ import {
   createDurableOrchestration,
   readyDurableSubtasks,
   completeDurableOrchestration,
+  reconcileDurableOrchestration,
   startDurableOrchestration,
   inspectDurableOrchestration,
   authorizeDurableSubtaskRetry,
@@ -1181,6 +1182,55 @@ describe('@virca/models-department', () => {
     durable.transition(secondId, { status: 'completed', result: { ok: true } });
     assert.equal(inspectDurableOrchestration(durable, created.parent.id).canComplete, true);
     assert.equal(completeDurableOrchestration(durable, created.parent.id, { ok: true }).status, 'completed');
+  });
+
+  it('waits for externally owned workers, then reconciles the parent after their durable handoff', async () => {
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'external-worker-reconcile', subtasks: [{ id: 'external' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const childId = created.subtaskTaskIds.external!;
+    const child = durable.startWithExecutionLease(childId, 'external-owner', 5000);
+    const waiting = reconcileDurableOrchestration(durable, created.parent.id);
+    assert.equal(waiting.finalized, false);
+    assert.equal(waiting.reason, 'waiting_for_workers');
+    assert.equal(waiting.parent.status, 'running');
+
+    completeDurableSubtask(durable, created.parent.id, childId, {
+      subtaskId: 'external', output: { ok: true }, evidenceRefs: [],
+    }, { workerId: 'external-owner', leaseToken: child.executionLease!.token });
+    const reconciled = reconcileDurableOrchestration(durable, created.parent.id);
+    assert.equal(reconciled.finalized, true);
+    assert.equal(reconciled.reason, 'completed');
+    assert.equal(reconciled.parent.status, 'completed');
+  });
+
+  it('finalizes a stopped parent only after all failed workers have settled', async () => {
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'failed-worker-reconcile', subtasks: [{ id: 'failed' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const childId = created.subtaskTaskIds.failed!;
+    const child = durable.transition(childId, { status: 'running' });
+    durable.transition(childId, {
+      status: 'failed', expectedRevision: child.revision,
+      error: { message: 'worker failed' },
+    });
+    const reconciled = reconcileDurableOrchestration(durable, created.parent.id);
+    assert.equal(reconciled.finalized, true);
+    assert.equal(reconciled.reason, 'failed');
+    assert.equal(reconciled.parent.status, 'failed');
+  });
+
+  it('does not finalize a parent while queued work still needs dispatch or review', async () => {
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({ taskId: 'pending-worker-reconcile', subtasks: [{ id: 'pending' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    startDurableOrchestration(durable, created.parent.id);
+    const reconciled = reconcileDurableOrchestration(durable, created.parent.id);
+    assert.equal(reconciled.finalized, false);
+    assert.equal(reconciled.reason, 'pending_review');
+    assert.equal(reconciled.parent.status, 'running');
   });
 
   it('keeps the parent stopped if a reviewed child retry races with parent recovery', async () => {
