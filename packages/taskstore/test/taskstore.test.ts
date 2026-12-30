@@ -180,6 +180,56 @@ describe('@virca/taskstore - store', () => {
     }
   });
 
+
+  it('retries startup recovery against a newer running revision without losing progress', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing, clock: () => 1000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+
+    let raced = false;
+    const racingStore = {
+      ...backing,
+      compareAndSwap(collection: string, id: string, expectedRevision: number | null, value: unknown) {
+        if (!raced && collection === 'tasks' && id === task.id && expectedRevision !== null) {
+          raced = true;
+          const current = backing.get(collection, id) as any;
+          const concurrent = { ...current, revision: current.revision + 1, progress: [...current.progress, { at: 1500, message: 'worker checkpoint' }] };
+          backing.compareAndSwap(collection, id, current.revision, concurrent);
+          return false;
+        }
+        return backing.compareAndSwap(collection, id, expectedRevision, value);
+      },
+    };
+    const recovering = createTaskStore({ store: racingStore, clock: () => 2000 });
+    assert.deepEqual(recovering.recoverOnStartup(), [task.id]);
+    const recovered = ts.get(task.id)!;
+    assert.equal(recovered.state, 'blocked');
+    assert.equal(recovered.revision, 5);
+    assert.deepEqual(recovered.progress.map((entry) => entry.message), [
+      'worker checkpoint',
+      'recovered on startup; task is blocked pending explicit resume',
+    ]);
+  });
+
+  it('does not interrupt a task that became terminal after startup snapshot', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing, clock: () => 1000 });
+    const task = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'cap', correlationId: 'c1' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    const snapshot = backing.list('tasks')[0] as any;
+    ts.setState(task.id, 'completed');
+    const racingStore = {
+      ...backing,
+      list: () => [snapshot],
+    };
+    const recovering = createTaskStore({ store: racingStore, clock: () => 2000 });
+    assert.deepEqual(recovering.recoverOnStartup(), []);
+    assert.equal(ts.get(task.id)?.state, 'completed');
+  });
+
   it('preserves recovery authorization when a resumed runtime refreshes its checkpoint', () => {
     const ts = createTaskStore({ store: createMemoryStore(), clock: () => 1234 });
     const task = ts.create({ assignmentId: 'assignment-1', department: 'engineering', capability: 'build', correlationId: 'cor-1' });
