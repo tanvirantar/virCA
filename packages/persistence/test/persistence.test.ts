@@ -933,6 +933,25 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects arrays with custom prototypes and inherited serialization hooks', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-array-prototype-'));
+    try {
+      let hookCalls = 0;
+      const customPrototype = Object.create(Array.prototype) as unknown[];
+      Object.defineProperty(customPrototype, 'toJSON', { value() { hookCalls++; return ['rewritten']; } });
+      const value = [1];
+      Object.setPrototypeOf(value, customPrototype);
+      const source = { collections: () => ['items'], ids: () => ['custom-array'], get: () => ({ value }) } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(hookCalls, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects sparse arrays and arrays with extra properties', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-array-shape-'));
     try {
