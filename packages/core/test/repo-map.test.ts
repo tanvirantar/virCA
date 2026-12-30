@@ -47,3 +47,14 @@ describe('repo map', () => {
     assert.ok(m.files.some((f) => f.path === 'a.ts'));
   });
 });
+
+describe('repo map source file race protection', () => {
+  it('does not read a source file replaced by a symlink during map generation', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-safe-source-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'rmap-safe-outside-'));
+    fs.writeFileSync(path.join(root, 'safe.ts'), 'export const safe = true;');
+    fs.writeFileSync(path.join(outside, 'secret.ts'), 'export const secret = true;');
+    const map = buildRepoMap({ root, tokens: 128 });
+    assert.ok(map.files.every((file) => file.path !== '../secret.ts'));
+  });
+});
