@@ -133,6 +133,30 @@ const PRESETS: Record<string, { baseUrl: string; model: string }> = {
   omniroute: { baseUrl: 'http://localhost:20128/v1', model: 'auto' },
 };
 
+function validateProviderRecordInput(body: any): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Provider settings must be a JSON object.';
+  if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120)) return 'Provider name must be 1–120 characters.';
+  if (body.kind !== undefined && (typeof body.kind !== 'string' || body.kind.length > 64)) return 'Provider type must be text of at most 64 characters.';
+  if (body.preset !== undefined && (typeof body.preset !== 'string' || (!Object.prototype.hasOwnProperty.call(PRESETS, body.preset) && body.preset !== 'fake'))) return 'Choose a supported provider preset.';
+  if (body.baseUrl !== undefined && body.baseUrl !== '') {
+    if (typeof body.baseUrl !== 'string' || body.baseUrl.length > 2048) return 'Provider URL must be text of at most 2048 characters.';
+    try {
+      const parsed = new URL(body.baseUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return 'Provider URL must be a valid HTTP(S) URL without embedded credentials.';
+    } catch { return 'Provider URL must be a valid HTTP(S) URL.'; }
+  }
+  if (body.apiKey !== undefined && (typeof body.apiKey !== 'string' || body.apiKey.length > 8192)) return 'API key must be text of at most 8192 characters.';
+  if (body.model !== undefined && (typeof body.model !== 'string' || body.model.length > 256)) return 'Model name must be text of at most 256 characters.';
+  for (const field of ['models', 'disabledModels']) {
+    if (body[field] !== undefined && (!Array.isArray(body[field]) || body[field].length > 100 || body[field].some((m: unknown) => typeof m !== 'string' || !m.trim() || m.length > 256))) {
+      return field + ' must contain at most 100 valid model names.';
+    }
+  }
+  if (body.paramFilters !== undefined && (!body.paramFilters || typeof body.paramFilters !== 'object' || Array.isArray(body.paramFilters) || (body.paramFilters.blocked !== undefined && (typeof body.paramFilters.blocked !== 'string' || body.paramFilters.blocked.length > 4096)) || (body.paramFilters.allowed !== undefined && (typeof body.paramFilters.allowed !== 'string' || body.paramFilters.allowed.length > 4096)) || (body.paramFilters.autoLearn !== undefined && typeof body.paramFilters.autoLearn !== 'boolean'))) return 'Parameter filters contain invalid values.';
+  if (body.webToolInterception !== undefined && (!body.webToolInterception || typeof body.webToolInterception !== 'object' || Array.isArray(body.webToolInterception) || (body.webToolInterception.search !== undefined && typeof body.webToolInterception.search !== 'boolean') || (body.webToolInterception.fetch !== undefined && typeof body.webToolInterception.fetch !== 'boolean'))) return 'Web tool interception settings must be boolean values.';
+  return null;
+}
+
 function validateProviderSetupInput(body: any): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Provider settings must be a JSON object.';
   if (typeof body.preset !== 'string' || (!Object.prototype.hasOwnProperty.call(PRESETS, body.preset) && body.preset !== 'fake')) {
@@ -1340,7 +1364,10 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/providers' && req.method === 'POST') {
         const body = await readBody(req);
+        const inputError = validateProviderRecordInput(body);
+        if (inputError) { json(res, 400, { error: inputError }); return; }
         const auth = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
+        if ((auth.providers ?? []).length >= 32) { json(res, 413, { error: 'A maximum of 32 providers is supported.' }); return; }
         const p = {
           id: 'p_' + crypto.randomBytes(4).toString('hex'),
           name: body.name ?? body.preset ?? 'provider',
@@ -1375,6 +1402,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (_pm && req.method === 'POST' && _pm[1] !== 'active' && _pm[1] !== 'backup' && _pm[1] !== 'combos') {
         const id = decodeURIComponent(_pm[1] ?? '');
         const body = await readBody(req);
+        const inputError = validateProviderRecordInput(body);
+        if (inputError) { json(res, 400, { error: inputError }); return; }
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
@@ -1388,7 +1417,10 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (body.disabledModels !== undefined) p.disabledModels = body.disabledModels;
         if (body.paramFilters !== undefined) p.paramFilters = { blocked: String(body.paramFilters.blocked ?? ''), allowed: String(body.paramFilters.allowed ?? ''), autoLearn: !!body.paramFilters.autoLearn };
         if (body.webToolInterception !== undefined) p.webToolInterception = { search: !!body.webToolInterception.search, fetch: !!body.webToolInterception.fetch };
-        if (body.model && Array.isArray(p.models) && !p.models.includes(body.model)) p.models.push(body.model);
+        if (body.model && Array.isArray(p.models) && !p.models.includes(body.model)) {
+          if (p.models.length >= 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          p.models.push(body.model);
+        }
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true, provider: publicProvider(p) });
