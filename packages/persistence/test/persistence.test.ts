@@ -495,9 +495,9 @@ describe('@virca/persistence - Tasks', () => {
     store.transition(root.id, { status: 'running' });
     assert.throws(() => store.transition(root.id, { status: 'completed', result: { ok: true } }),
       (err: unknown) => err instanceof VirError && err.code === 'TASK_CHILDREN_ACTIVE');
+    store.transition(research.id, { status: 'running' });
     store.transition(nested.id, { status: 'running' });
     store.transition(nested.id, { status: 'completed', result: { inspected: true } });
-    store.transition(research.id, { status: 'running' });
     store.transition(research.id, { status: 'completed', result: { findings: 1 } });
     store.transition(implementation.id, { status: 'cancelled', reason: 'not needed' });
     assert.throws(() => store.transition(root.id, { status: 'completed', result: { coordinated: true } }),
