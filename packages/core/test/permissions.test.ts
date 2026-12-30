@@ -44,3 +44,16 @@ describe('permission input bounds', () => {
     assert.equal(checkPermission([{ effect: 'allow', tool: 'read' } as any], { tool: 'read', command: 'x'.repeat(16_385) }).effect, 'ask');
   });
 });
+
+describe('permission configuration loading', () => {
+  it('uses approval-required fallback for oversized or malformed policy files', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { loadPermissionRules } = await import('../src/permissions.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-permission-config-'));
+    fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.virca', 'permissions.json'), JSON.stringify({ rules: Array.from({ length: 257 }, () => ({ effect: 'allow', tool: '*' })) }));
+    assert.equal(checkPermission(loadPermissionRules(root), { tool: 'write' }).effect, 'ask');
+  });
+});
