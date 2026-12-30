@@ -117,6 +117,22 @@ describe('@virca/taskstore - store', () => {
     assert.equal(updated.progress[0]!.message, 'msg');
   });
 
+  it('bounds progress message size and per-task history growth', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing });
+    const task = ts.create({ assignmentId: 'bounded-progress', department: 'engineering', capability: 'build', correlationId: 'progress' });
+    ts.setState(task.id, 'ready');
+    ts.setState(task.id, 'running');
+    assert.throws(() => ts.recordProgress(task.id, 'x'.repeat(8_193)), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_PROGRESS_MESSAGE_INVALID');
+    const record = backing.get('tasks', task.id) as any;
+    record.progress = Array.from({ length: 10_000 }, (_, index) => ({ at: index, message: 'event' }));
+    backing.put('tasks', task.id, record);
+    assert.throws(() => ts.recordProgress(task.id, 'one more event'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_PROGRESS_LIMIT_REACHED');
+    assert.equal((backing.get('tasks', task.id) as any).progress.length, 10_000);
+  });
+
   it('result only while running', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
