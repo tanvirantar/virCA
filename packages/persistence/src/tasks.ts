@@ -282,13 +282,16 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     recoverOnStartup() {
-      const interrupted: TaskRecord[] = [];
-      const running = options.store.list(COLLECTION).map(validateTask).filter((task) => task.status === 'running');
+      // A second process may start while another worker still owns a live lease.
+      // Only expired leases and legacy unleased running tasks are recoverable here.
+      const interrupted: TaskRecord[] = [...this.reapExpiredExecutionLeases()];
+      const running = options.store.list(COLLECTION).map(validateTask)
+        .filter((task) => task.status === 'running' && !task.executionLease);
       for (const task of running) {
         interrupted.push(this.transition(task.id, {
           status: 'interrupted',
           expectedRevision: task.revision,
-          reason: 'process restarted while task was running; outcome requires reconciliation',
+          reason: 'process restarted while an unleased task was running; outcome requires reconciliation',
         }));
       }
       return interrupted;
