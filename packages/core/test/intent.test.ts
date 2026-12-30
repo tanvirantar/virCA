@@ -63,6 +63,15 @@ describe('conversation intent classification', () => {
     }
   });
 
+  it('keeps a direct why or how follow-up informational instead of converting it to an action', () => {
+    for (const prompt of ['why?', 'how?', 'কেন?', 'কিভাবে?']) {
+      const result = classifyConversationIntent(prompt, [
+        { role: 'user', content: 'Implement persistent session recovery.' },
+      ]);
+      assert.equal(result.intent, 'information', prompt);
+    }
+  });
+
   it('does not skip a substantive information question while resolving a follow-up chain', () => {
     const result = classifyConversationIntent('do', [
       { role: 'user', content: 'Implement persistent session recovery.' },
