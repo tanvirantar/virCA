@@ -2283,12 +2283,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         json(res, 200, { range, requests: filtered.length, totalIn, totalOut, byProvider, byModel });
         return;
       }
-      if (pathname === '/api/file' && req.method === 'GET') {
-        const rel = String(url.searchParams.get('path') ?? '');
-        if (!rel || rel.includes('..')) { json(res, 400, { error: 'bad path' }); return; }
-        try { const content = fs.readFileSync(path.join(dir, rel), 'utf8'); res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(content); } catch (e: any) { json(res, 404, { error: e?.message ?? 'not found' }); }
-        return;
-      }
       // OAuth provider routes (driven by OAUTH_FLOW_REGISTRY)
       if (pathname === '/api/oauth/providers' && req.method === 'GET') {
         try { const { OAUTH_PROVIDERS } = await import('@virca/oauth'); json(res, 200, { providers: OAUTH_PROVIDERS }); } catch (e: any) { json(res, 200, { providers: [], error: e?.message }); }
@@ -3679,7 +3673,15 @@ async function loadFilesTree(){
   if(el){ el.innerHTML=(r.files||[]).map(f=>'<div style="cursor:pointer;" class="fileitem">'+esc(f)+'</div>').join('')||'<div class="empty">No files</div>'; Array.from(el.querySelectorAll('.fileitem')).forEach((d,idx)=>{ d.onclick=()=>loadFileContent((r.files||[])[idx]); }); }
 }
 async function loadFileContent(pth){
-  try{ const r=await fetch('/api/file?path='+encodeURIComponent(pth)+'&token='+TOKEN,{headers:{'X-Virca-Token':TOKEN}}); const t=await r.text(); document.getElementById('fileContent').textContent=t; }catch(e){ document.getElementById('fileContent').textContent=String(e); }
+  const target=document.getElementById('fileContent');
+  if(!target) return;
+  target.textContent='Loading '+pth+'…';
+  try{
+    const response=await fetch('/api/file?path='+encodeURIComponent(pth)+'&token='+TOKEN,{headers:{'X-Virca-Token':TOKEN}});
+    const payload=await response.json();
+    if(!response.ok) throw new Error(payload.error||('HTTP '+response.status));
+    target.textContent=String(payload.content??'');
+  }catch(e){ target.textContent='Unable to preview '+pth+': '+String(e?.message||e); }
 }
 async function editProvider(id){
   const r=await api('/api/providers/'+id+'?token='+TOKEN);
