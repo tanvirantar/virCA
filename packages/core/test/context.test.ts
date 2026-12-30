@@ -123,6 +123,15 @@ describe('context manager', () => {
     assert.match(summary, /later user correction exists in the retained conversation/);
   });
 
+  it('preserves non-conflicting clauses from before a later correction', () => {
+    const state = trackConversationState([
+      { role: 'user', content: 'The export must use CSV format and preserve every column.' },
+      { role: 'user', content: 'Correction: use JSON format instead.' },
+    ] as any);
+    assert.ok(state.constraints.some((constraint) => /preserve every column/i.test(constraint)));
+    assert.ok(state.constraints.some((constraint) => /JSON format/i.test(constraint)));
+    assert.ok(!state.constraints.some((constraint) => /CSV format/i.test(constraint)));
+  });
   it('keeps corrected constraints authoritative through second-stage budget reduction', () => {
     const messages: any[] = [
       { role: 'user', content: 'The export must use CSV format and preserve every column.' },
