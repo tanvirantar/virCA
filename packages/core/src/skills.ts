@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+const MAX_DISCOVERED_SKILLS = 200;
+const MAX_SKILLS_CONTEXT_CHARS = 12_000;
+const MAX_SKILL_FILE_BYTES = 128_000;
+
 export interface Skill {
   name: string;
   description: string;
@@ -66,6 +70,7 @@ export function discoverSkills(root: string): Skill[] {
         .sort((left, right) => left.localeCompare(right));
     } catch { entries = []; }
     for (const folder of entries) {
+      if (result.length >= MAX_DISCOVERED_SKILLS) break;
       if (!validFolderName(folder)) {
         console.warn(`[virCA] skill folder "${folder}" has an invalid name; skipping`);
         continue;
@@ -86,7 +91,7 @@ export function discoverSkills(root: string): Skill[] {
       const { meta } = parseFrontmatter(raw);
       const name = meta.name || folder;
       const description = meta.description;
-      if (!name || !description) {
+      if (!name || !description || name.length > 128 || description.length > 512) {
         console.warn(`[virCA] skill "${folder}" is missing name or description; skipping`);
         continue;
       }
@@ -151,10 +156,13 @@ export function readSkillFile(root: string, name: string, filePath: string): str
   try {
     const realRoot = fs.realpathSync(skillRoot);
     const realFile = fs.realpathSync(full);
-    if (!realFile.startsWith(realRoot + path.sep) || !fs.statSync(realFile).isFile()) return null;
-    const stat = fs.statSync(realFile);
-    if (stat.size > 128_000) return null;
-    return fs.readFileSync(realFile, 'utf8');
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    const descriptor = fs.openSync(realFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = fs.fstatSync(descriptor);
+      if (!stat.isFile() || stat.size > MAX_SKILL_FILE_BYTES) return null;
+      return fs.readFileSync(descriptor, 'utf8');
+    } finally { fs.closeSync(descriptor); }
   } catch { return null; }
 }
 
