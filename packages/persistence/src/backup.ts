@@ -99,6 +99,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
   const { store, path: filePath } = options;
   const dir = path.dirname(filePath);
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  let fd: number | undefined;
   try {
     // Keep collection reads and serialization inside the same error boundary as
     // disk writes so callers always receive one actionable export error.
@@ -132,9 +133,21 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > MAX_SNAPSHOT_BYTES) throw new Error('Snapshot exceeds the maximum supported size');
     if (serialized === undefined) throw new Error('Snapshot serialization produced no data');
     fsSync.mkdirSync(dir, { recursive: true });
-    fsSync.writeFileSync(temporary, serialized, { encoding: 'utf8', flag: 'wx' });
+    fd = fsSync.openSync(temporary, 'wx', 0o600);
+    fsSync.writeFileSync(fd, serialized, { encoding: 'utf8' });
+    fsSync.fsyncSync(fd);
+    fsSync.closeSync(fd);
+    fd = undefined;
     fsSync.renameSync(temporary, filePath);
+    // Directory sync makes the rename durable on platforms that support it.
+    try {
+      const dirFd = fsSync.openSync(dir, 'r');
+      try { fsSync.fsyncSync(dirFd); } finally { fsSync.closeSync(dirFd); }
+    } catch { /* best-effort directory durability */ }
   } catch (error) {
+    if (fd !== undefined) {
+      try { fsSync.closeSync(fd); } catch { /* best-effort descriptor cleanup */ }
+    }
     try { fsSync.unlinkSync(temporary); } catch { /* best-effort temporary-file cleanup */ }
     throw new VirError('Snapshot export failed', {
       code: 'SNAPSHOT_EXPORT_FAILED',
