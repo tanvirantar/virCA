@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { readConfig } from './io.js';
 
@@ -110,7 +110,7 @@ export function writeAtomicBufferFile(filePath: string, data: Buffer, maxBytes =
   try { existing = fs.lstatSync(filePath); }
   catch (error) { if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error; }
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error('Refusing to replace an unsafe file');
-  const temporary = path.join(directory, `.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
+  const temporary = path.join(directory, `.tmp-${process.pid}-${randomBytes(8).toString('hex')}`);
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
