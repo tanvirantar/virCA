@@ -10,6 +10,15 @@ import { readBoundedJsonFile } from '../src/session.js';
 const webSource = fs.readFileSync(new URL('../src/web.ts', import.meta.url), 'utf8');
 
 describe('@virca/cli - agent settings API', () => {
+  it('validates provider and model before changing combo activation state', () => {
+    assert.match(webSource, /Provider ID is invalid\./);
+    assert.match(webSource, /Model name must be 1–256 characters\./);
+    assert.match(webSource, /const selectedId = body\.providerId \?\? auth\.activeProviderId/);
+    assert.match(webSource, /if \(body\.providerId !== undefined && !p\)/);
+    assert.match(webSource, /if \(models\.length > 100\)/);
+    assert.match(webSource, /auth\.activeComboId = null/);
+  });
+
   it('rejects invalid Web UI ports before starting runtime resources', async () => {
     for (const port of [-1, 65_536, 1.5, Number.NaN]) {
       await assert.rejects(
