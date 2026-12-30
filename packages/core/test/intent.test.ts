@@ -174,7 +174,7 @@ describe('conversation intent classification', () => {
     assert.equal(hasAffirmativeMatch('file ta delete koro na!', /delete/iu), false);
     assert.equal(hasAffirmativeMatch('ফাইলটা চালাও না।', /চালাও/iu), false);
     assert.equal(hasAffirmativeMatch("Don't delete the old report; create a new one.", /create/iu), true);
-    assert.equal(hasAffirmativeMatch('file ta delete koro', /delete/iu), true);
+    assert.equal(hasAffirmativeMatch('file ta delete koro', callerPattern), true);
     assert.equal(callerPattern.lastIndex, 3);
   });
 
