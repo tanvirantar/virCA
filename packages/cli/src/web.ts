@@ -121,12 +121,72 @@ const PRESETS: Record<string, { baseUrl: string; model: string }> = {
   omniroute: { baseUrl: 'http://localhost:20128/v1', model: 'auto' },
 };
 
+const MAX_REQUEST_BODY_BYTES = 24 * 1024 * 1024;
+
+class RequestBodyError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'RequestBodyError';
+  }
+}
+
 function readBody(req: http.IncomingMessage): Promise<any> {
-  return new Promise((resolve) => {
-    let data = '';
-    req.on('data', (c) => { data += c; });
+  return new Promise((resolve, reject) => {
+    const declaredLength = req.headers['content-length'];
+    if (declaredLength !== undefined) {
+      const length = Number(declaredLength);
+      if (!Number.isSafeInteger(length) || length < 0) {
+        reject(new RequestBodyError('Invalid request Content-Length', 400));
+        req.resume();
+        return;
+      }
+      if (length > MAX_REQUEST_BODY_BYTES) {
+        reject(new RequestBodyError('Request body exceeds the 24 MiB limit', 413));
+        req.resume();
+        return;
+      }
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    req.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += bytes.length;
+      if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+        settled = true;
+        chunks.length = 0;
+        reject(new RequestBodyError('Request body exceeds the 24 MiB limit', 413));
+        // Drain without retaining more data so the client can receive the
+        // structured 413 response instead of an avoidable connection reset.
+        req.resume();
+        return;
+      }
+      chunks.push(bytes);
+    });
     req.on('end', () => {
-      try { resolve(JSON.parse(data || '{}')); } catch { resolve({}); }
+      if (settled) return;
+      settled = true;
+      if (totalBytes === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks, totalBytes).toString('utf8')));
+      } catch {
+        reject(new RequestBodyError('Request body must contain valid JSON', 400));
+      }
+    });
+    req.on('aborted', () => {
+      if (settled) return;
+      settled = true;
+      reject(new RequestBodyError('Request body was interrupted', 400));
+    });
+    req.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
     });
   });
 }
@@ -2313,7 +2373,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       json(res, 404, { error: 'not found' });
     } catch (e: any) {
-      json(res, 500, { error: e?.message ?? String(e) });
+      const status = e instanceof RequestBodyError ? e.status : 500;
+      json(res, status, { error: e?.message ?? String(e) });
     }
   });
 
