@@ -1,6 +1,6 @@
 import { generateId } from './id.js';
 import { manageContext, trackLongHorizonState, formatLongHorizonState } from './context.js';
-import { reviewReasoningQuality, isToolFailureResult } from './reasoning-review.js';
+import { reviewReasoningQuality, isToolFailureResult, isExplicitlySuccessfulToolResult } from './reasoning-review.js';
 import { adviseFailureRecovery, adaptRecoveryStrategies, classifyFailure, selectRecoveryStrategies, createRecoveryLedger, recordRecoveryFailure, recordRecoverySuccess, summarizeRecoveryLedger } from './failure-recovery.js';
 import { classifyConversationIntent, formatConversationIntentHint } from './intent.js';
 import { selectReasoningStrategy, formatReasoningStrategy, adaptReasoningStrategy } from './reasoning-strategy.js';
@@ -609,7 +609,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     if (calls.length === 0) {
       // Push back if the model is being lazy or has not completed a file task.
       const fileTask = /pdf|file|create|make|write|generate/i.test(String(options.prompt ?? ''));
-      const hadSuccessWrite = toolCalls.some((tc: any) => (tc.name === 'write_file' || tc.name === 'create_pdf' || tc.name === 'multi_edit' || tc.name === 'edit_file' || tc.name === 'file_control') && tc.result !== undefined && tc.result !== null && !isToolFailureResult(tc.result));
+      const hadSuccessWrite = toolCalls.some((tc: any) => (tc.name === 'write_file' || tc.name === 'create_pdf' || tc.name === 'multi_edit' || tc.name === 'edit_file' || tc.name === 'file_control') && tc.result !== undefined && tc.result !== null && typeof tc.result === 'object' && isExplicitlySuccessfulToolResult(tc.result));
       const hadToolFailure = toolCalls.some((tc: any) => isToolFailureResult(tc.result));
       const lazy = /npm install|pip install|install (the|a) |run (the|this|a) script|I have analyzed|how would you like|please provide a specific/i.test(text);
       if (pushbackCount < 2 && (lazy || (fileTask && !hadSuccessWrite && text.trim().length > 0) || (hadToolFailure && text.trim().length > 0))) {
