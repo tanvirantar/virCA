@@ -256,6 +256,26 @@ describe('@virca/worker - runBounded', () => {
     assert.equal(maxConcurrent, 2);
     assert.deepEqual(results, [10, 20, 30, 40, 50]);
   });
+  it('rejects a result when cancellation races with output inspection', async () => {
+    const controller = new AbortController();
+    const stale = new Proxy({ value: 'must-not-publish' }, {
+      has(target, property) {
+        if (property === 'status') controller.abort();
+        return Reflect.has(target, property);
+      },
+    });
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => stale }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'cancel-handoff-race',
+      signal: controller.signal,
+    });
+    assert.equal(result.status, 'cancelled');
+    assert.equal(result.output, undefined);
+    assert.equal(result.error?.code, 'CANCELLED');
+  });
+
 });
 
   it('renews a durable lease during worker execution', async () => {
