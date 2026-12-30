@@ -119,8 +119,30 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
   const pendingWork: string[] = [];
   const seen = new Set<string>();
   const trackedState = trackConversationState(stateMessages);
+  const fullUserRequests = stateMessages
+    .filter((message) => message.role === 'user' && message.metadata?.contextualReference !== true)
+    .map((message) => messageText(message).trim()).filter(Boolean);
+  const latestCorrection = fullUserRequests.reduce<string | undefined>(
+    (latest, request) => EXPLICIT_CORRECTION.test(request) ? request : latest,
+    undefined,
+  );
+  // If the latest correction is outside the summarized slice, none of the
+  // older slice's pending items or evidence can be treated as current.
+  let currentGoalStart = latestCorrection ? Number.POSITIVE_INFINITY : -1;
+  if (latestCorrection) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      if (message.role === 'user' && message.metadata?.contextualReference !== true &&
+          messageText(message).trim() === latestCorrection) {
+        currentGoalStart = index;
+        break;
+      }
+    }
+  }
 
-  for (const message of messages) {
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+    const message = messages[messageIndex]!;
+    const belongsToCurrentGoal = messageIndex >= currentGoalStart;
     // Reference payloads are excluded from transcript summaries so untrusted
     // repository or recalled text cannot become goals, blockers, artifacts,
     // pending work, errors, or tool evidence after context compaction.
@@ -140,7 +162,7 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
     } else if (message.role === 'assistant' && !message.tool_calls?.length) {
       const line = content.slice(0, 400);
       if (line && !seen.has('a:' + line)) { assistantNotes.push(line); seen.add('a:' + line); }
-    } else if (message.role === 'tool') {
+    } else if (belongsToCurrentGoal && message.role === 'tool') {
       const callId = message.tool_call_id ? String(message.tool_call_id) : '';
       const line = (callId ? 'tool result ' + callId + ': ' : 'tool result: ') + content.slice(0, 240);
       if (!seen.has('t:' + line)) { toolEvidence.push(line); seen.add('t:' + line); }
