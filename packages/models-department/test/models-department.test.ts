@@ -1329,6 +1329,20 @@ describe('@virca/models-department', () => {
     assert.equal(result.parent.status, 'failed');
   });
 
+  it('interrupts a leased child when its ancestor stops before lease release', async () => {
+    let time = 1000;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time++ });
+    const root = store.create({ id: 'lease-stop-root', title: 'Root' });
+    const child = store.create({ id: 'lease-stop-child', title: 'Child', parentTaskId: root.id });
+    store.transition(root.id, { status: 'running' });
+    const leased = store.startWithExecutionLease(child.id, 'child-worker', 5000);
+    store.transition(root.id, { status: 'interrupted' });
+    const released = store.releaseExecutionLease(child.id, 'child-worker', leased.executionLease!.token);
+    assert.equal(released.status, 'interrupted');
+    assert.equal(released.executionLease, undefined);
+    assert.match(released.events.at(-1)?.reason ?? '', /ancestor orchestration stopped/);
+  });
+
   it('recovers nested unleased tasks deepest-first during startup', async () => {
     let now = 1000;
     const store = createTaskStore({ store: createMemoryStore(), now: () => now++ });
