@@ -292,8 +292,8 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     auditEvent('department.start', { taskId: task.id, departmentId, capability });
 
     if (isResume) {
-      if (task.state === 'completed' || task.verificationStatus === 'passed') {
-        return Object.freeze({ taskId: task.id, departmentReport: null, status: 'completed' as const, verification: { status: task.verificationStatus ?? 'passed', failedChecks: [] } }) as any;
+      if (task.state === 'completed' && task.verificationStatus === 'passed') {
+        return Object.freeze({ taskId: task.id, departmentReport: null, status: 'completed' as const, verification: { status: 'passed', failedChecks: [] } }) as any;
       }
       const pendingApprovals = Array.isArray(task.pendingApprovals) ? task.pendingApprovals : [];
       const recovery = task.resumeState && typeof task.resumeState === 'object'
@@ -332,7 +332,10 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
 
     // state transitions
     if (isResume) {
-      if (task.state === 'failed' || task.state === 'blocked' || task.state === 'cancelled') { try { tasks.reopen(task.id); } catch {} }
+      if (task.state === 'failed' || task.state === 'blocked' || task.state === 'cancelled' ||
+          (task.state === 'completed' && task.resumable === true && task.verificationStatus !== 'passed')) {
+        try { task = tasks.reopen(task.id); } catch {}
+      }
       if (task.state === 'ready' || task.state === 'blocked') { try { tasks.setState(task.id, 'ready'); } catch {} }
       try { tasks.setState(task.id, 'running'); } catch {}
     } else {
@@ -405,7 +408,8 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
     let workerResult: { status: string; output?: unknown; error?: unknown; metrics?: { workerId: string; durationMs: number; tokensUsed?: number } };
     const __completedSteps = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
     const __skipWorker = isResume && __completedSteps.has('change') && task.result !== undefined;
-    const __skipVerify = isResume && __completedSteps.has('verify');
+    const __skipVerify = isResume && __completedSteps.has('verify') &&
+      task.verificationStatus === 'passed' && task.verification !== undefined;
     try {
     // model selection
     let selectedModelId: string | undefined;
@@ -845,7 +849,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
       const completed = new Set(Array.isArray(task.completedSteps) ? task.completedSteps : []);
       completed.add('inspect');
       if (!failed) completed.add('change');
-      if (verification.status !== 'failed') completed.add('verify');
+      if (verification.status === 'passed') completed.add('verify');
       completed.add('report');
       tasks.setResumeState(task.id, {
         goal: plan?.goal ?? task.goal,
@@ -854,7 +858,7 @@ export function createDepartmentRuntime(options: DepartmentRuntimeOptions) {
         filesChanged: Array.isArray(task.filesChanged) ? task.filesChanged : [],
         pendingApprovals: Array.isArray(task.pendingApprovals) ? task.pendingApprovals : [],
         verificationStatus: verification.status,
-        lastError: failed ? ( (normalizedErr as any)?.message ?? "failed") : undefined,
+        lastError: failed ? ((normalizedErr as any)?.message ?? "failed") : null,
         snapshotId: task.snapshotId ?? task.snapshotPath,
         resumable: failed || verification.status !== 'passed',
       });
