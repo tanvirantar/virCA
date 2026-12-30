@@ -1838,10 +1838,26 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           return;
         }
         // allow setting by provider+model
-        const auth = loadAuth();
-        if (body?.providerId) auth.activeProviderId = body.providerId;
-        const p = (auth?.providers ?? []).find((x: any) => x.id === (body?.providerId ?? auth.activeProviderId));
-        if (p && body?.model) p.model = body.model;
+        if (body.providerId !== undefined && (typeof body.providerId !== 'string' || !body.providerId.trim() || body.providerId.length > 128)) {
+          json(res, 400, { error: 'Provider ID is invalid.' }); return;
+        }
+        if (body.model !== undefined && (typeof body.model !== 'string' || !body.model.trim() || body.model.length > 256)) {
+          json(res, 400, { error: 'Model name must be 1–256 characters.' }); return;
+        }
+        const current = loadAuth();
+        const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })) };
+        const selectedId = body.providerId ?? auth.activeProviderId;
+        const p = (auth.providers ?? []).find((x: any) => x.id === selectedId);
+        if (body.providerId !== undefined && !p) { json(res, 404, { error: 'Provider not found.' }); return; }
+        if (body.model !== undefined && !p) { json(res, 404, { error: 'Provider not found.' }); return; }
+        if (body.model !== undefined) {
+          const models = Array.isArray(p.models) ? [...p.models] : [];
+          if (!models.includes(body.model)) models.push(body.model);
+          if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          p.models = models;
+          p.model = body.model;
+        }
+        if (body.providerId !== undefined) auth.activeProviderId = selectedId;
         auth.activeComboId = null;
         saveAuth(auth);
         runtime = await buildRuntime();
