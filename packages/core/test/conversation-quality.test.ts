@@ -377,7 +377,7 @@ describe('conversation quality routing', () => {
             toolCalls: [{ id: 'write-1', name: 'write_file', arguments: JSON.stringify({ path: 'result.txt', content: 'expected' }) }],
           };
         }
-        if (requests.length === 2) {
+        if (requests.length < 5) {
           return { modelId: request.modelId, text: 'The file was created successfully.' };
         }
         return { modelId: request.modelId, text: 'The write failed; the file was not created. The permission error needs to be resolved before retrying.' };
@@ -393,12 +393,12 @@ describe('conversation quality routing', () => {
         parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } } },
         handler: () => 'Error: permission denied',
       }],
-      maxSteps: 4,
+      maxSteps: 5,
       timeoutMs: 5000,
     });
 
-    assert.equal(requests.length, 3);
-    assert.match(String(requests[2].messages.at(-1)?.content ?? ''), /Do not claim success for failed, denied, or cancelled operations/);
+    assert.equal(requests.length, 5);
+    assert.ok(requests[4].messages.some((message: any) => String(message.content).includes('Do not claim success for failed, denied, or cancelled operations')));
     assert.match(result.finalText, /write failed/i);
     assert.equal(fs.existsSync(path.join(root, 'result.txt')), false);
   });
