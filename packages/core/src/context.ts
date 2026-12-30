@@ -154,7 +154,7 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
       const line = content.slice(0, 320);
       if (!pendingWork.includes(line)) pendingWork.push(line);
     }
-    const paths = belongsToCurrentGoal ? (content.match(/(?:^|[\s\`"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? []) : [];
+    const paths = belongsToCurrentGoal ? (content.match(/(?:^|[\s`\"'])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/g) ?? []) : [];
     for (const candidate of paths) files.add(candidate.trim());
     if (message.role === 'user' && message.metadata?.contextualReference !== true) {
       const line = content.slice(0, 700);
