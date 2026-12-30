@@ -136,13 +136,13 @@ describe('skill file lookup ergonomics and path validation', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-path-validation-'));
     const dir = path.join(root, '.virca', 'skills', 'path-skill');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: path-skill\\ndescription: path validation\\n---\\nbody');
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: path-skill\ndescription: path validation\n---\nbody');
     fs.writeFileSync(path.join(dir, 'guide.md'), 'safe guide');
     try {
       assert.equal(readSkillFile(root, 'path-skill', '../outside.txt'), null);
-      assert.equal(readSkillFile(root, 'path-skill', '..\\\\outside.txt'), null);
+      assert.equal(readSkillFile(root, 'path-skill', '..\\outside.txt'), null);
       assert.equal(readSkillFile(root, 'path-skill', '/etc/passwd'), null);
-      assert.equal(readSkillFile(root, 'path-skill', 'C:\\\\Windows\\\\win.ini'), null);
+      assert.equal(readSkillFile(root, 'path-skill', 'C:\\Windows\\win.ini'), null);
       assert.equal(readSkillFile(root, 'path-skill', 'nested/../../outside.txt'), null);
       assert.equal(readSkillFile(root, 'path-skill', 'bad\\0path'), null);
       assert.equal(readSkillFile(root, 'path-skill', ''), null);
@@ -159,7 +159,7 @@ describe('skill file lookup ergonomics and path validation', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-listing-'));
     const dir = path.join(root, '.virca', 'skills', 'listing-skill');
     fs.mkdirSync(path.join(dir, 'nested-directory'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\\nname: listing-skill\\ndescription: listing\\n---\\nbody');
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: listing-skill\ndescription: listing\n---\nbody');
     fs.writeFileSync(path.join(dir, 'z-guide.md'), 'z');
     fs.writeFileSync(path.join(dir, 'a-guide.md'), 'a');
     try {
