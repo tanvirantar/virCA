@@ -77,7 +77,7 @@ export function classifyConversationIntent(
     if (previousSubstantive) {
       const previousText = String(previousSubstantive.content);
       const inherited = patterns
-        .filter((item) => item.intent === 'delegated_action' && item.pattern.test(previousText))
+        .filter((item) => item.intent === 'delegated_action' && hasAffirmativeActionSignal(previousText, item.pattern))
         .map((item) => item.signal);
       if (inherited.length) {
         scores.set('delegated_action', Math.max(scores.get('delegated_action') ?? 0, 2));
