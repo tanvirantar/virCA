@@ -71,9 +71,9 @@ describe('skill resource bounds', () => {
     assert.equal(discovered.length, 200);
     assert.ok(buildSkillsContext(root).length <= 12_000);
 
-    const invalidDir = path.join(skillsRoot, 'oversized-description');
+    const invalidDir = path.join(skillsRoot, 'aaa-oversized-description');
     fs.mkdirSync(invalidDir);
-    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\\nname: oversized-description\\ndescription: ' + 'x'.repeat(600) + '\\n---\\nbody');
-    assert.equal(discoverSkills(root).some((skill) => skill.name === 'oversized-description'), false);
+    fs.writeFileSync(path.join(invalidDir, 'SKILL.md'), '---\\nname: aaa-oversized-description\\ndescription: ' + 'x'.repeat(600) + '\\n---\\nbody');
+    assert.equal(discoverSkills(root).some((skill) => skill.name === 'aaa-oversized-description'), false);
   });
 });
