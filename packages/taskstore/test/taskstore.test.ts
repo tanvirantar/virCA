@@ -49,8 +49,9 @@ describe('@virca/taskstore - store', () => {
 
     const staleWriter = {
       ...backing,
-      compareAndSwap(collection: string, id: string, expectedRevision: number | null, value: unknown) {
-        return backing.compareAndSwap(collection, id, expectedRevision, value);
+      compareAndSwap() {
+        // Simulate another process winning the CAS after this writer read its record.
+        return false;
       },
     };
     const staleStore = createTaskStore({ store: staleWriter, clock: () => 2000 });
