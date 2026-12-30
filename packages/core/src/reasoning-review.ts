@@ -71,25 +71,40 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   const draft = String(input.draft ?? '').trim();
   const failedToolNames: string[] = [];
   const calls = input.toolResults ?? [];
-  const stableArguments = (value: unknown, seen = new WeakSet<object>(), depth = 0): string => {
-    if (depth > 32) return '"[DepthLimit]"';
+  const stableArguments = (value: unknown, seen = new WeakSet<object>(), depth = 0): string | undefined => {
+    // Operation recovery must fail closed when identity cannot be represented
+    // completely. Truncating containers or replacing cycles/depth with shared
+    // sentinels could make distinct side effects compare equal.
+    if (depth > 32) return undefined;
     if (Array.isArray(value)) {
-      if (seen.has(value)) return '"[Circular]"';
+      if (seen.has(value) || value.length > 1_000) return undefined;
       seen.add(value);
-      const serialized = '[' + value.slice(0, 1_000).map((item) => stableArguments(item, seen, depth + 1)).join(',') + ']';
+      const items: string[] = [];
+      for (const item of value) {
+        const serialized = stableArguments(item, seen, depth + 1);
+        if (serialized === undefined) { seen.delete(value); return undefined; }
+        items.push(serialized);
+      }
       seen.delete(value);
-      return serialized;
+      return '[' + items.join(',') + ']';
     }
     if (isRecord(value)) {
-      if (seen.has(value)) return '"[Circular]"';
+      if (seen.has(value)) return undefined;
+      const keys = Object.keys(value).sort();
+      if (keys.length > 1_000) return undefined;
       seen.add(value);
-      const keys = Object.keys(value).sort().slice(0, 1_000);
-      const serialized = '{' + keys.map((key) =>
-        JSON.stringify(key) + ':' + stableArguments(value[key], seen, depth + 1)).join(',') + '}';
+      const entries: string[] = [];
+      for (const key of keys) {
+        const serialized = stableArguments(value[key], seen, depth + 1);
+        if (serialized === undefined) { seen.delete(value); return undefined; }
+        entries.push(JSON.stringify(key) + ':' + serialized);
+      }
       seen.delete(value);
-      return serialized;
+      return '{' + entries.join(',') + '}';
     }
-    try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+    if (value === undefined) return '"[Undefined]"';
+    if (typeof value === 'number' && !Number.isFinite(value)) return JSON.stringify(String(value));
+    try { return JSON.stringify(value); } catch { return undefined; }
   };
   for (let index = 0; index < calls.length; index++) {
     const call = calls[index];
@@ -101,6 +116,7 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
     const recovered = call.arguments !== undefined && calls.slice(index + 1).some((later) =>
       later?.name === call.name &&
       later.arguments !== undefined &&
+      stableArguments(later.arguments) !== undefined &&
       stableArguments(later.arguments) === stableArguments(call.arguments) &&
       isRecord(later.result) &&
       isExplicitlySuccessfulToolResult(later.result));
