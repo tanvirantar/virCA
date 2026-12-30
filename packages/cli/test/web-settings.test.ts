@@ -456,6 +456,15 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /function normalizeComboSteps/);
       assert.match(webSource, /Combo enabled state must be a boolean/);
       assert.match(webSource, /A maximum of 64 combos is supported/);
+      assert.match(webSource, /Provider returned an invalid model catalog/);
+      assert.match(webSource, /Fetched model catalog exceeds the 100-model provider limit/);
+      assert.match(webSource, /json\(res, 502, \{ ok: false, error: e\?\.message/);
+      assert.match(webSource, /c\.providerId !== id && !\(Array\.isArray\(c\.steps\)/);
+      assert.match(webSource, /Provider activation must be a JSON object/);
+      assert.match(webSource, /Combo provider is missing; repair or remove this combo before activation/);
+      assert.match(webSource, /Backup provider ID is invalid/);
+      assert.match(webSource, /Backup provider not found/);
+
       assert.match(webSource, /const updated = \{ \.\.\.p \}/);
       assert.match(webSource, /const updatedModels = Array\.isArray\(updated\.models\)/);
       assert.match(webSource, /if \(body\.steps !== undefined\)/);
