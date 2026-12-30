@@ -179,6 +179,41 @@ describe('@virca/taskstore - store', () => {
     assert.equal(reopened.state, 'ready');
   });
 
+  it('blocks dependent tasks until all prerequisite tasks complete', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    const prerequisite = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1' });
+    const dependent = ts.create({ assignmentId: 'a2', department: 'd1', capability: 'test', correlationId: 'c2', dependsOnTaskIds: [prerequisite.id] });
+    ts.setState(dependent.id, 'ready');
+    assert.throws(() => ts.setState(dependent.id, 'running'), (err: unknown) =>
+      err instanceof VirError && err.code === 'TASK_DEPENDENCIES_NOT_MET');
+    ts.setState(prerequisite.id, 'ready');
+    ts.setState(prerequisite.id, 'running');
+    ts.setState(prerequisite.id, 'completed');
+    assert.equal(ts.setState(dependent.id, 'running').state, 'running');
+  });
+
+  it('prevents a parent from completing while child tasks remain unfinished', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    const parent = ts.create({ assignmentId: 'a1', department: 'd1', capability: 'release', correlationId: 'c1' });
+    const child = ts.create({ assignmentId: 'a2', department: 'd1', capability: 'build', correlationId: 'c2', parentTaskId: parent.id });
+    ts.setState(parent.id, 'ready');
+    ts.setState(parent.id, 'running');
+    assert.throws(() => ts.setState(parent.id, 'completed'), (err: unknown) =>
+      err instanceof VirError && err.code === 'TASK_CHILDREN_NOT_COMPLETE');
+    ts.setState(child.id, 'ready');
+    ts.setState(child.id, 'running');
+    ts.setState(child.id, 'completed');
+    assert.equal(ts.setState(parent.id, 'completed').state, 'completed');
+  });
+
+  it('rejects missing task dependencies when creating a task', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    assert.throws(() => ts.create({
+      assignmentId: 'a1', department: 'd1', capability: 'build', correlationId: 'c1',
+      dependsOnTaskIds: ['missing-task'],
+    }), (err: unknown) => err instanceof VirError && err.code === 'TASK_DEPENDENCY_NOT_FOUND');
+  });
+
   it('requires explicit retry authorization for an interrupted task', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
