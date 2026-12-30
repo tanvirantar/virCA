@@ -3468,10 +3468,17 @@ async function attachImage(){
     inp.value = '';
     return;
   }
+  let reader;
+  try { reader = new FileReader(); }
+  catch {
+    attachedImageId = null;
+    setImageStatus('The browser could not prepare the image reader. Please choose the image again.', true);
+    inp.value = '';
+    return;
+  }
   inp.disabled = true;
   imageUploadInProgress = true;
   setImageStatus('Uploading image…', false);
-  const reader = new FileReader();
   const finish = () => { imageUploadInProgress = false; inp.disabled = false; inp.value = ''; };
   reader.onerror = () => { attachedImageId = null; setImageStatus('Could not read this image file. Please choose it again.', true); finish(); };
   reader.onabort = () => { attachedImageId = null; setImageStatus('Image reading was cancelled. Please try again.', true); finish(); };
