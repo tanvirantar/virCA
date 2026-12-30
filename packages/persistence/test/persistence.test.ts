@@ -500,8 +500,12 @@ describe('@virca/persistence - Tasks', () => {
     store.transition(research.id, { status: 'running' });
     store.transition(research.id, { status: 'completed', result: { findings: 1 } });
     store.transition(implementation.id, { status: 'cancelled', reason: 'not needed' });
-    const completed = store.transition(root.id, { status: 'completed', result: { coordinated: true } });
-    assert.equal(completed.status, 'completed');
+    assert.throws(() => store.transition(root.id, { status: 'completed', result: { coordinated: true } }),
+      (err: unknown) => err instanceof VirError && err.code === 'TASK_CHILDREN_INCOMPLETE');
+    const failedParent = store.transition(root.id, {
+      status: 'failed', error: { message: 'a child task was cancelled' },
+    });
+    assert.equal(failedParent.status, 'failed');
     assert.throws(() => store.create({ title: 'Late child', parentTaskId: root.id }),
       (err: unknown) => err instanceof VirError && err.code === 'TASK_PARENT_TERMINAL');
   });
