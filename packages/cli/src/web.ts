@@ -447,7 +447,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       ts: message.metadata?.legacyTimestamp || message.createdAt,
       ...(message.metadata?.tool_calls ? { toolCalls: message.metadata.tool_calls } : {}),
     })));
-    try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id: session.id })); }
+    try { writeAtomicJsonFile(lastSessionFile, { id: session.id }, 1024); }
     catch { /* durable store remains the source of truth */ }
   }
   await restoreDurableWebSessionAtStartup();
@@ -2257,7 +2257,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           messages.length = 0;
           sessionTokens = { input: 0, output: 0 };
           sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
-          try { fs.writeFileSync(lastSessionFile, JSON.stringify({ id })); } catch {}
+          try { writeAtomicJsonFile(lastSessionFile, { id }, 1024); } catch {}
           json(res, 200, { ok: true, id });
         } catch (error: any) { json(res, 500, { error: error?.message || 'session create failed' }); }
         return;
