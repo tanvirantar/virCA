@@ -3449,6 +3449,7 @@ function updateQueueHint(){
   else { el.style.display='none'; el.textContent=''; }
 }
 let attachedImageId = null;
+let imageUploadInProgress = false;
 function setImageStatus(message, isError){
   const pv = document.getElementById('imgPreview');
   if(!pv) return;
@@ -3468,9 +3469,10 @@ async function attachImage(){
     return;
   }
   inp.disabled = true;
+  imageUploadInProgress = true;
   setImageStatus('Uploading image…', false);
   const reader = new FileReader();
-  const finish = () => { inp.disabled = false; inp.value = ''; };
+  const finish = () => { imageUploadInProgress = false; inp.disabled = false; inp.value = ''; };
   reader.onerror = () => { attachedImageId = null; setImageStatus('Could not read this image file. Please choose it again.', true); finish(); };
   reader.onabort = () => { attachedImageId = null; setImageStatus('Image reading was cancelled. Please try again.', true); finish(); };
   reader.onload = async (e) => {
@@ -3503,6 +3505,7 @@ async function attachImage(){
   }
 }
 async function send(){
+  if(imageUploadInProgress){ setImageStatus('Please wait for the image upload to finish before sending this message.', true); return; }
   const p=document.getElementById('prompt').value.trim();
   if(!p) return;
   document.getElementById('prompt').value='';
