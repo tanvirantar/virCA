@@ -1070,3 +1070,28 @@ describe('@virca/models-department', () => {
     assert.equal(durable.get(dependent.id)?.status, 'failed');
   });
 
+  it('runs durable subtasks under an exclusive renewable worker lease', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const backing = createMemoryStore();
+    const durable = createTaskStore({ store: backing });
+    const competing = createTaskStore({ store: backing });
+    const plan = decomposeTask({ taskId: 'leased-orchestration', subtasks: [{ id: 'exclusive' }] });
+    const created = createDurableOrchestration({ plan, store: durable });
+    let observedWorker = '';
+    let observedToken = '';
+    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task, signal }) => {
+      assert.equal(signal.aborted, false);
+      assert.equal(task.status, 'running');
+      assert.ok(task.executionLease);
+      observedWorker = task.executionLease!.workerId;
+      observedToken = task.executionLease!.token;
+      assert.throws(() => competing.claimExecutionLease(task.id, 'competing-worker', 1000),
+        (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_HELD');
+      return { subtaskId: String(task.metadata?.subtaskId), output: 'lease-fenced result', evidenceRefs: [] };
+    }, { workerId: 'integration-worker', leaseTtlMs: 3000 });
+    assert.equal(observedWorker, 'integration-worker');
+    assert.ok(observedToken);
+    assert.equal(result.reason, 'completed');
+    assert.equal(result.completed[0]!.status, 'completed');
+    assert.equal(result.completed[0]!.executionLease, undefined);
+  });
