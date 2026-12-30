@@ -1055,7 +1055,6 @@ describe('@virca/models-department', () => {
   });
 
 
-});\n
   it('resumes an interrupted orchestration only with an explicit child retry allow-list', async () => {
     const { createTaskStore } = await import('@virca/persistence');
     const durable = createTaskStore({ store: createMemoryStore() });
@@ -1262,3 +1261,5 @@ describe('@virca/models-department', () => {
     assert.equal(schedulerB.get(claim.id)?.executionLease?.workerId, 'owner-a');
     assert.equal(schedulerB.get(claim.id)?.status, 'running');
   });
+
+});
