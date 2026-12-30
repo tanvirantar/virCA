@@ -72,6 +72,47 @@ describe('@virca/persistence - atomic record CAS', () => {
   });
 });
 
+describe('@virca/persistence - atomic record deletion', () => {
+  it('compareAndDelete removes only the matching revision in memory and file stores', () => {
+    const memory = createMemoryStore();
+    memory.put('records', 'one', { revision: 1, value: 'keep-until-delete' });
+    memory.put('records', 'two', { revision: 1, value: 'other' });
+    assert.equal(memory.compareAndDelete('records', 'one', 2), false);
+    assert.equal(memory.compareAndDelete('records', 'one', 1), true);
+    assert.equal(memory.get('records', 'one'), undefined);
+    assert.deepEqual(memory.get('records', 'two'), { revision: 1, value: 'other' });
+
+    const dir = mkdtempSync(join(tmpdir(), 'virca-cas-delete-'));
+    try {
+      const first = createFileStore({ dir });
+      const second = createFileStore({ dir });
+      first.put('records', 'one', { revision: 1, value: 'one' });
+      first.put('records', 'two', { revision: 1, value: 'two' });
+      assert.equal(second.compareAndDelete('records', 'one', 2), false);
+      assert.equal(second.compareAndDelete('records', 'one', 1), true);
+      assert.equal(first.get('records', 'one'), undefined);
+      assert.deepEqual(first.get('records', 'two'), { revision: 1, value: 'two' });
+      assert.equal(first.compareAndDelete('records', 'two', 1), true);
+      assert.deepEqual(first.collections(), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed when a file-store collection is locked during compareAndDelete', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-cas-delete-lock-'));
+    try {
+      const store = createFileStore({ dir });
+      store.put('records', 'one', { revision: 1 });
+      writeFileSync(join(dir, 'records.json.lock'), 'owned-by-another-writer', { flag: 'wx' });
+      assert.equal(store.compareAndDelete('records', 'one', 1), false);
+      assert.deepEqual(store.get('records', 'one'), { revision: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('@virca/persistence - RecordStore', () => {
   it('CRUD and list', () => {
     const store = createMemoryStore();
