@@ -85,6 +85,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   const collection = 'tasks';
   const maxProgressEntries = 10_000;
   const maxProgressMessageLength = 8_192;
+  const maxProgressTotalCharacters = 1_048_576;
 
   function clone<T>(v: T): T {
     return structuredClone(v);
@@ -366,10 +367,24 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxLength: maxProgressMessageLength },
         });
       }
+      if (!Array.isArray(rec.progress) || rec.progress.some((entry) =>
+        !entry || typeof entry !== 'object' || typeof entry.message !== 'string')) {
+        throw new VirError('Stored task progress history is malformed and must be repaired before appending', {
+          code: 'TASK_PROGRESS_HISTORY_INVALID', category: 'storage', retryable: false,
+          details: { taskId: id },
+        });
+      }
       if (rec.progress.length >= maxProgressEntries) {
         throw new VirError('Task progress history reached its storage limit', {
           code: 'TASK_PROGRESS_LIMIT_REACHED', category: 'validation', retryable: false,
           details: { maxEntries: maxProgressEntries },
+        });
+      }
+      const existingCharacters = rec.progress.reduce((total, entry) => total + entry.message.length, 0);
+      if (existingCharacters + message.length > maxProgressTotalCharacters) {
+        throw new VirError('Task progress history reached its total text-size limit', {
+          code: 'TASK_PROGRESS_SIZE_LIMIT_REACHED', category: 'validation', retryable: false,
+          details: { maxCharacters: maxProgressTotalCharacters, currentCharacters: existingCharacters },
         });
       }
       rec.progress.push({ at: clock(), message });
