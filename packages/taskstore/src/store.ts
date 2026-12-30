@@ -10,6 +10,8 @@ export interface TaskProgressEntry {
 export interface TaskRecord {
   id: string;
   assignmentId: string;
+  parentTaskId?: string;
+  dependsOnTaskIds?: string[];
   department: string;
   capability: string;
   state: TaskState;
@@ -47,6 +49,8 @@ export interface TaskRecord {
 
 export interface CreateTaskInput {
   assignmentId: string;
+  parentTaskId?: string;
+  dependsOnTaskIds?: string[];
   department: string;
   capability: string;
   correlationId: string;
@@ -97,9 +101,24 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   return {
     create(input) {
       const now = clock();
+      const parentTaskId = input.parentTaskId;
+      const dependsOnTaskIds = [...new Set(input.dependsOnTaskIds ?? [])];
+      if (parentTaskId && parentTaskId === undefined) {
+        throw new VirError('A task cannot be its own parent', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
+      }
+      if (dependsOnTaskIds.includes(parentTaskId ?? '')) {
+        throw new VirError('A task cannot depend on its parent task', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
+      }
+      for (const dependencyId of [...dependsOnTaskIds, ...(parentTaskId ? [parentTaskId] : [])]) {
+        if (!store.get(collection, dependencyId)) {
+          throw new VirError(`Task dependency not found: ${dependencyId}`, { code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false });
+        }
+      }
       const rec: TaskRecord = {
         id: generateId('task'),
         assignmentId: input.assignmentId,
+        ...(parentTaskId ? { parentTaskId } : {}),
+        ...(dependsOnTaskIds.length ? { dependsOnTaskIds } : {}),
         department: input.department,
         capability: input.capability,
         state: 'queued',
@@ -128,6 +147,20 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setState(id, next) {
       const rec = load(id);
+      if (next === 'running') {
+        const pending = (rec.dependsOnTaskIds ?? []).filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
+        if (pending.length) {
+          throw new VirError(`Task dependencies are not complete: ${pending.join(', ')}`, { code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false });
+        }
+      }
+      if (next === 'completed') {
+        const pendingChildren = store.list(collection)
+          .map((item) => item as TaskRecord)
+          .filter((child) => child.parentTaskId === id && child.state !== 'completed');
+        if (pendingChildren.length) {
+          throw new VirError(`Cannot complete parent task while child tasks remain unfinished: ${pendingChildren.map((child) => child.id).join(', ')}`, { code: 'TASK_CHILDREN_NOT_COMPLETE', category: 'validation', retryable: false });
+        }
+      }
       assertTransition(rec.state, next);
       rec.state = next;
       rec.updatedAt = clock();
@@ -270,6 +303,12 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         : undefined;
       const interrupted = rec.state === 'blocked' && recovery?.status === 'interrupted';
       const failed = rec.state === 'failed';
+      const pendingDependencies = (rec.dependsOnTaskIds ?? []).filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
+      if (pendingDependencies.length) {
+        throw new VirError(`Task retry is blocked by incomplete dependencies: ${pendingDependencies.join(', ')}`, {
+          code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false,
+        });
+      }
       if (!interrupted && !failed) {
         throw new VirError('Task has no failed or interrupted work pending retry authorization', {
           code: 'RECOVERY_NOT_PENDING', category: 'validation', retryable: false,
