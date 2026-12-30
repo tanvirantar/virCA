@@ -599,8 +599,11 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { taskId: id, maxDependencies: 256 },
         });
       }
-      const pendingDependencies = dependencyIds.filter((dependencyId) =>
-        store.get(collection, dependencyId)?.state !== 'completed');
+      const pendingDependencies = dependencyIds.filter((dependencyId) => {
+        const rawDependency = store.get(collection, dependencyId);
+        if (rawDependency === undefined) return true;
+        return cloneStoredTask(rawDependency, dependencyId).state !== 'completed';
+      });
       if (pendingDependencies.length) {
         throw new VirError(`Task retry is blocked by incomplete dependencies: ${pendingDependencies.join(', ')}`, {
           code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false,
@@ -624,7 +627,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     recoverOnStartup() {
       const recovered: string[] = [];
       const contended: string[] = [];
-      const all = store.list(collection).map((r) => clone(r as TaskRecord));
+      const all = store.list(collection).map((r) => {
+        let taskId = '<unknown>';
+        try {
+          const candidate = (r as { id?: unknown } | null)?.id;
+          if (typeof candidate === 'string' && candidate.length > 0) taskId = candidate;
+        } catch {
+          // Keep the fallback ID; cloneStoredTask emits the typed storage error.
+        }
+        return cloneStoredTask(r, taskId);
+      });
       for (const listed of all) {
         let rec = listed;
         // A concurrent worker may have checkpointed the task after the startup
