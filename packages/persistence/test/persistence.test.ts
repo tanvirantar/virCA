@@ -741,6 +741,26 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('wraps snapshot collection read failures as SNAPSHOT_EXPORT_FAILED', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-export-read-'));
+    try {
+      const store = createMemoryStore();
+      store.put('items', 'record', { value: 1 });
+      const get = store.get.bind(store);
+      store.get = (collection, id) => {
+        if (collection === 'items' && id === 'record') throw new Error('simulated read failure');
+        return get(collection, id);
+      };
+      assert.throws(
+        () => exportSnapshot({ store, path: join(dir, 'snapshot.json') }),
+        (err: unknown) => err instanceof VirError && err.code === 'SNAPSHOT_EXPORT_FAILED' && err.category === 'storage',
+      );
+      assert.deepEqual(store.get('items', 'record'), { value: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('validates every snapshot collection before applying any record', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-validation-'));
     const snapshotPath = join(dir, 'invalid-late-collection.json');
