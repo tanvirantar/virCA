@@ -243,6 +243,9 @@ async function fetchProviderModels(p: any): Promise<string[]> {
 export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:()=>void;closeAllConnections:()=>void;runtime:any}> {
   const token = crypto.randomBytes(16).toString('hex');
   const dir = path.resolve(opts.dir ?? process.cwd());
+  if (opts.port !== undefined && (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65_535)) {
+    throw new RangeError('Web UI port must be an integer between 0 and 65535');
+  }
   let port = opts.port ?? 3210;
 
   const { createVerifier } = await import('@virca/evidence');
@@ -2569,8 +2572,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   server.keepAliveTimeout = 5_000;
 
   await new Promise<void>((resolve, reject) => {
+    let fallbackAttempts = 0;
     server.on('error', (err: any) => {
-      if (err.code === 'EADDRINUSE') {
+      // Avoid an unbounded port scan or overflowing the TCP port range when
+      // the preferred local port and nearby alternatives are already in use.
+      if (err.code === 'EADDRINUSE' && fallbackAttempts < 20 && port < 65_535) {
+        fallbackAttempts++;
         port++;
         server.listen(port, '127.0.0.1', () => resolve());
       } else reject(err);
