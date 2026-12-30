@@ -54,7 +54,8 @@ describe('persistent recovery memory', () => {
     }
     assert.equal(memory.recall({ projectId: 'project-a' }).length, 0);
   });
-\n  it('uses deterministic fingerprints for equivalent argument objects', () => {
+
+  it('uses deterministic fingerprints for equivalent argument objects', () => {
     const store = createMemoryStore();
     const memory = createPersistentRecoveryMemoryStore({ store, now: () => 1 });
     memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'validation', args: { a: 1, b: 2 } });
