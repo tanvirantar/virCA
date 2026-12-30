@@ -1814,16 +1814,27 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (thinkingParam) reqThinking = thinkingParam;
         const imageId = url.searchParams.get('imageId');
         if (imageId) {
+          if (!/^img_[0-9]+_[a-f0-9]{16}$/.test(imageId)) {
+            json(res, 400, { error: 'The attached image reference is invalid. Please attach the image again.' });
+            return;
+          }
           try {
-            if (/^img_[0-9]+_[a-f0-9]{16}$/.test(imageId)) {
-              const imageDir = path.join(dir, '.virCA', 'images');
-              const names = ['png', 'jpg', 'webp', 'gif'].map(ext => path.join(imageDir, imageId + '.' + ext));
-              for (const candidate of names) {
-                const buf = readBoundedBufferFile(candidate, 8 * 1_048_576);
-                if (buf) { reqImages = [buf.toString('base64')]; break; }
-              }
+            const imageDir = path.join(dir, '.virCA', 'images');
+            const names = ['png', 'jpg', 'webp', 'gif'].map(ext => path.join(imageDir, imageId + '.' + ext));
+            let imageBytes: Buffer | undefined;
+            for (const candidate of names) {
+              const buf = readBoundedBufferFile(candidate, 8 * 1_048_576);
+              if (buf) { imageBytes = buf; break; }
             }
-          } catch {}
+            if (!imageBytes) {
+              json(res, 404, { error: 'The attached image is no longer available. Please attach it again and resend your message.' });
+              return;
+            }
+            reqImages = [imageBytes.toString('base64')];
+          } catch {
+            json(res, 400, { error: 'The attached image could not be read safely. Please attach it again.' });
+            return;
+          }
         }
         if (req.method === 'POST') { const body = await readBody(req); prompt = String(body.prompt ?? '').trim(); if (body.mode) mode = String(body.mode); if (Array.isArray(body.images)) reqImages = body.images.map((x: any) => String(x)); else if (body.image) reqImages = [String(body.image)]; if (body.thinking) reqThinking = String(body.thinking); }
         if (mode === 'plan') process.env.VIRCA_PLAN_MODE = '1';
