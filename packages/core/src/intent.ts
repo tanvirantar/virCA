@@ -25,7 +25,7 @@ const patterns: Array<{ intent: ConversationIntent; pattern: RegExp; signal: str
 
 function isShortFollowUp(value: string): boolean {
   const normalized = value.normalize('NFKC').toLocaleLowerCase().trim()
-    .replace(/[.!?,;:،。！？]+$/gu, '')
+    .replace(/[.!?,;:،।！？।]+$/gu, '')
     .replace(/\s+/g, ' ');
   return /^(?:continue|go on|next|do|yes|ok|okay|why|how|that one|the same|এগিয়ে যাও|চালিয়ে যাও|পরেরটা|কেন|কিভাবে|হ্যাঁ|ঠিক আছে|হুম|egiye jao|chaliye jao|porer ta|hya|ha|thik ache|thik ase)$/iu.test(normalized);
 }
@@ -46,7 +46,8 @@ export function classifyConversationIntent(
   }
 
   const shortFollowUp = isShortFollowUp(current);
-  if (shortFollowUp) {
+  const informationalFollowUp = /^(?:why|how|কেন|কিভাবে)$/iu.test(current.normalize('NFKC').toLocaleLowerCase().trim().replace(/[.!?,;:،。！？।]+$/gu, ''));
+  if (shortFollowUp && !informationalFollowUp) {
     // Use the same normalizer for current and historical turns so punctuation
     // and multilingual acknowledgements cannot break a follow-up chain.
     const previousSubstantive = [...history].reverse().find((message) =>
