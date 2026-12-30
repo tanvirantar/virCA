@@ -3378,7 +3378,7 @@ async function deny(id){ await api('/api/deny/'+id+'?token='+TOKEN,{method:'POST
 async function rollbackTask(id){ const r=await api('/api/rollback/'+id+'?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); addMsg('system',JSON.stringify(r.result||r)); refreshState(); }
 async function verifyTask(id){ const r=await api('/api/verify/'+id+'?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); addMsg('system',JSON.stringify(r.result||r)); }
 async function resumeTask(id){ const r=await api('/api/tasks/'+id+'/resume?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); addMsg('system',JSON.stringify(r.result||r)); refreshState(); }
-async function processOne(p){
+async function processOne(p, imageIdForRun){
   if(!p) return;
   lastUserPrompt=p;
   const eh=document.getElementById('emptyHint'); if(eh) eh.remove();
@@ -3418,7 +3418,7 @@ async function processOne(p){
   const thinkingVal=(document.getElementById('thinkingSel')?.value)||'';
   let esUrl = '/api/run?token='+TOKEN+'&prompt='+encodeURIComponent(p)+'&mode='+encodeURIComponent(modeVal);
   if(thinkingVal) esUrl += '&thinking='+encodeURIComponent(thinkingVal);
-  if(attachedImageId){ esUrl += '&imageId='+encodeURIComponent(attachedImageId); attachedImageId = null; const pv = document.getElementById('imgPreview'); if(pv){ pv.style.display='none'; pv.textContent=''; } }
+  if(imageIdForRun){ esUrl += '&imageId='+encodeURIComponent(imageIdForRun); }
   es=new EventSource(esUrl);
   let streamMsg=null;
   let streamText='';
@@ -3508,14 +3508,17 @@ async function send(){
   document.getElementById('prompt').value='';
   const eh=document.getElementById('emptyHint'); if(eh) eh.remove();
   addMsg('user',p,Date.now());
-  __msgQueue.push(p);
+  const imageIdForMessage = attachedImageId;
+  attachedImageId = null;
+  if(imageIdForMessage) setImageStatus('', false);
+  __msgQueue.push({ prompt: p, imageId: imageIdForMessage });
   updateQueueHint();
   if(!__queueBusy){
     __queueBusy=true;
     while(__msgQueue.length){
       const next=__msgQueue.shift();
       updateQueueHint();
-      await processOne(next);
+      await processOne(next.prompt, next.imageId);
     }
     __queueBusy=false;
     updateQueueHint();
