@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
-import { loadNormalizedAuthFile, writeNormalizedAuthFile } from './session.js';
+import { loadNormalizedAuthFile, readBoundedJsonFile, writeAtomicJsonFile, writeNormalizedAuthFile } from './session.js';
 
 const VERSION = '0.3.6';
 
@@ -954,56 +954,105 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         }
         // memory endpoints
         if (pathname === '/api/memory' && req.method === 'GET') {
-          let mem: any = {};
-          try { mem = JSON.parse(fs.readFileSync(path.join(dir, '.virCA', 'memory.json'), 'utf8')); } catch {}
-          json(res, 200, { entries: Object.entries(mem).map(([k, v]) => ({ key: k, value: v })) });
+          const stored = readBoundedJsonFile(path.join(dir, '.virCA', 'memory.json'));
+          const mem = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, unknown> : {};
+          json(res, 200, { entries: Object.entries(mem).slice(0, 5000).map(([key, value]) => ({ key, value })) });
           return;
         }
         if (pathname === '/api/memory' && req.method === 'POST') {
           const body = await readBody(req);
+          const key = typeof body.key === 'string' ? body.key.trim() : '';
+          const encoded = JSON.stringify(body.value);
+          if (!key || key.length > 128 || ['__proto__', 'prototype', 'constructor'].includes(key) ||
+              encoded === undefined || encoded.length > 16_384) {
+            json(res, 400, { error: 'Memory key or value is invalid or exceeds its size limit' });
+            return;
+          }
           const memPath = path.join(dir, '.virCA', 'memory.json');
-          fs.mkdirSync(path.dirname(memPath), { recursive: true });
-          let mem: any = {};
-          try { mem = JSON.parse(fs.readFileSync(memPath, 'utf8')); } catch {}
-          if (body.key) { mem[String(body.key)] = body.value; fs.writeFileSync(memPath, JSON.stringify(mem, null, 2)); }
+          const stored = readBoundedJsonFile(memPath);
+          if (stored !== null && (!stored || typeof stored !== 'object' || Array.isArray(stored))) {
+            json(res, 400, { error: 'Stored memory file is invalid; refusing to overwrite it' });
+            return;
+          }
+          const mem = stored && typeof stored === 'object' ? { ...(stored as Record<string, unknown>) } : {};
+          if (!Object.prototype.hasOwnProperty.call(mem, key) && Object.keys(mem).length >= 5000) {
+            json(res, 413, { error: 'Memory entry limit reached (5000)' });
+            return;
+          }
+          mem[key] = body.value;
+          writeAtomicJsonFile(memPath, mem);
           json(res, 200, { ok: true });
           return;
         }
         if (pathname === '/api/memory' && req.method === 'DELETE') {
           const body = await readBody(req);
+          const key = typeof body.key === 'string' ? body.key.trim() : '';
+          if (!key || key.length > 128 || ['__proto__', 'prototype', 'constructor'].includes(key)) {
+            json(res, 400, { error: 'Memory key is invalid' });
+            return;
+          }
           const memPath = path.join(dir, '.virCA', 'memory.json');
-          let mem: any = {};
-          try { mem = JSON.parse(fs.readFileSync(memPath, 'utf8')); } catch {}
-          if (body.key) { delete mem[String(body.key)]; fs.writeFileSync(memPath, JSON.stringify(mem, null, 2)); }
+          const stored = readBoundedJsonFile(memPath);
+          if (stored !== null && (!stored || typeof stored !== 'object' || Array.isArray(stored))) {
+            json(res, 400, { error: 'Stored memory file is invalid; refusing to overwrite it' });
+            return;
+          }
+          const mem = stored && typeof stored === 'object' ? { ...(stored as Record<string, unknown>) } : {};
+          delete mem[key];
+          writeAtomicJsonFile(memPath, mem);
           json(res, 200, { ok: true });
           return;
         }
         // guardrails endpoints
         if (pathname === '/api/guardrails' && req.method === 'GET') {
-          let gr: any[] = [];
-          try { gr = JSON.parse(fs.readFileSync(path.join(dir, '.virCA', 'guardrails.json'), 'utf8')); } catch {}
-          json(res, 200, { rules: Array.isArray(gr) ? gr : [] });
+          const stored = readBoundedJsonFile(path.join(dir, '.virCA', 'guardrails.json'));
+          const rules = Array.isArray(stored) ? stored.slice(0, 500) : [];
+          json(res, 200, { rules });
           return;
         }
         if (pathname === '/api/guardrails' && req.method === 'POST') {
           const body = await readBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const pattern = typeof body.pattern === 'string' ? body.pattern.trim() : '';
+          if (!name || name.length > 128 || !pattern || pattern.length > 2048) {
+            json(res, 400, { error: 'Guardrail name or pattern is invalid or exceeds its size limit' });
+            return;
+          }
           const grPath = path.join(dir, '.virCA', 'guardrails.json');
-          fs.mkdirSync(path.dirname(grPath), { recursive: true });
-          let gr: any[] = [];
-          try { gr = JSON.parse(fs.readFileSync(grPath, 'utf8')); } catch {}
-          if (Array.isArray(gr) === false) gr = [];
-          gr.push({ name: String(body.name ?? ''), pattern: String(body.pattern ?? ''), enabled: true });
-          fs.writeFileSync(grPath, JSON.stringify(gr, null, 2));
+          const stored = readBoundedJsonFile(grPath);
+          if (stored !== null && !Array.isArray(stored)) {
+            json(res, 400, { error: 'Stored guardrails file is invalid; refusing to overwrite it' });
+            return;
+          }
+          const rules = Array.isArray(stored) ? [...stored] : [];
+          if (rules.length >= 500) {
+            json(res, 413, { error: 'Guardrail rule limit reached (500)' });
+            return;
+          }
+          if (rules.some((rule: any) => rule && rule.name === name)) {
+            json(res, 409, { error: 'A guardrail with this name already exists' });
+            return;
+          }
+          rules.push({ name, pattern, enabled: true });
+          writeAtomicJsonFile(grPath, rules);
           json(res, 200, { ok: true });
           return;
         }
         if (pathname === '/api/guardrails' && req.method === 'DELETE') {
           const body = await readBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          if (!name || name.length > 128) {
+            json(res, 400, { error: 'Guardrail name is invalid' });
+            return;
+          }
           const grPath = path.join(dir, '.virCA', 'guardrails.json');
-          let gr: any[] = [];
-          try { gr = JSON.parse(fs.readFileSync(grPath, 'utf8')); } catch {}
-          gr = (Array.isArray(gr) ? gr : []).filter((r: any) => r.name !== body.name);
-          fs.writeFileSync(grPath, JSON.stringify(gr, null, 2));
+          const stored = readBoundedJsonFile(grPath);
+          if (stored !== null && !Array.isArray(stored)) {
+            json(res, 400, { error: 'Stored guardrails file is invalid; refusing to overwrite it' });
+            return;
+          }
+          const rules = (Array.isArray(stored) ? stored : []).filter((rule: any) => rule?.name !== name);
+          writeAtomicJsonFile(grPath, rules);
           json(res, 200, { ok: true });
           return;
         }
