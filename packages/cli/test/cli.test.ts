@@ -242,3 +242,34 @@ describe('TUI server registry validation', () => {
     assert.equal(validateServerRegistry(null), false);
   });
 });
+
+
+describe('TUI Unicode editing and collection reconciliation', () => {
+  it('moves and deletes across Unicode code points without corrupting surrogate pairs', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'input', ch: 'A😀B' });
+    assert.equal(state.input, 'A😀B');
+    state = reduce(state, { type: 'cursorLeft' });
+    assert.equal(state.cursor, 3);
+    state = reduce(state, { type: 'backspace' });
+    assert.equal(state.input, 'AB');
+    assert.equal(state.cursor, 1);
+    state = reduce(state, { type: 'cursorRight' });
+    assert.equal(state.cursor, 2);
+  });
+
+  it('bounds task and approval snapshots and clears stale selected diffs', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'setTasks', tasks: Array.from({ length: 250 }, (_, i) => ({ id: i })) });
+    state = reduce(state, { type: 'setApprovals', approvals: Array.from({ length: 250 }, (_, i) => ({ id: i })) });
+    assert.equal(state.tasks.length, 200);
+    assert.equal(state.approvals.length, 200);
+    state = reduce(state, { type: 'setDiffs', diffs: [{ path: 'a.ts' }] });
+    state = reduce(state, { type: 'selectDiff', path: 'a.ts' });
+    state = reduce(state, { type: 'setDiffs', diffs: [] });
+    assert.equal(state.selectedDiff, null);
+    assert.equal(state.selectedDiffPath, '');
+  });
+});
