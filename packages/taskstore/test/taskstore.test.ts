@@ -143,6 +143,46 @@ describe('@virca/taskstore - store', () => {
     assert.equal((backing.get('tasks', 'uncloneable-task') as any).state, 'queued');
   });
 
+  it('uses typed clone errors for corrupt parent and dependency graph records', () => {
+    const backing = createMemoryStore();
+    const invalid = (id: string) => ({
+      id,
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'running',
+      correlationId: id,
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 1,
+      progress: [],
+      invalidRuntimeValue: () => undefined,
+    });
+    backing.put('tasks', 'bad-parent', invalid('bad-parent'));
+    backing.put('tasks', 'bad-dependency', invalid('bad-dependency'));
+    const tasks = createTaskStore({ store: backing });
+    const isTypedStorageError = (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_RECORD_NOT_CLONEABLE' &&
+      error.category === 'storage';
+
+    assert.throws(() => tasks.create({
+      assignmentId: 'child-parent',
+      parentTaskId: 'bad-parent',
+      department: 'engineering',
+      capability: 'build',
+      correlationId: 'child-parent',
+    }), isTypedStorageError);
+
+    assert.throws(() => tasks.create({
+      assignmentId: 'child-dependency',
+      dependsOnTaskIds: ['bad-dependency'],
+      department: 'engineering',
+      capability: 'build',
+      correlationId: 'child-dependency',
+    }), isTypedStorageError);
+  });
+
   it('created task is queued', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
