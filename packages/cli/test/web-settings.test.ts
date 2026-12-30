@@ -421,6 +421,9 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /The attached image could not be read safely/);
       assert.match(webSource, /no longer matches its image format/);
       assert.match(webSource, /validSignature/);
+      assert.match(webSource, /process\.once\('SIGINT', stop\)/);
+      assert.match(webSource, /process\.once\('SIGTERM', stop\)/);
+      assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
       assert.match(webSource, /fallbackAttempts < 20/);
       assert.match(webSource, /Web UI port must be an integer between 0 and 65535/);
