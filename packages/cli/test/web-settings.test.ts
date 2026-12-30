@@ -45,6 +45,9 @@ describe('@virca/cli - agent settings API', () => {
     try {
       const ui = await fetch(`http://127.0.0.1:${web.port}/?token=${web.token}`);
       const api = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`);
+      assert.equal(web.server.headersTimeout, 60_000);
+      assert.equal(web.server.requestTimeout, 120_000);
+      assert.equal(web.server.keepAliveTimeout, 5_000);
       for (const response of [ui, api]) {
         assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
         assert.equal(response.headers.get('x-frame-options'), 'DENY');
