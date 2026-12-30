@@ -1301,12 +1301,29 @@ describe('@virca/models-department', () => {
     ] });
     const created = createDurableOrchestration({ plan, store: durable });
     let peerSettled = false;
-    const result = await runDurableOrchestration(durable, created.parent.id, async ({ task }) => {
-      if (task.metadata?.subtaskId === 'unexpected-error') throw new Error('unexpected runner rejection');
+    let injected = false;
+    const rejectingStore = new Proxy(durable, {
+      get(target, property, receiver) {
+        if (property === 'transition') return (...args: Parameters<typeof durable.transition>) => {
+          const [taskId, input] = args;
+          const saved = target.transition(taskId, input);
+          if (!injected && taskId !== created.parent.id && input.status === 'failed') {
+            injected = true;
+            throw new Error('unexpected persistence-layer rejection after durable failure');
+          }
+          return saved;
+        };
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const result = await runDurableOrchestration(rejectingStore, created.parent.id, async ({ task }) => {
+      if (task.metadata?.subtaskId === 'unexpected-error') throw new Error('intentional worker failure');
       await new Promise((resolve) => setTimeout(resolve, 50));
       peerSettled = true;
       return { subtaskId: 'peer-worker', output: 'peer done', evidenceRefs: [] };
     }, { concurrency: 2, leaseTtlMs: 5000 });
+    assert.equal(injected, true);
     assert.equal(peerSettled, true);
     assert.equal(result.reason, 'failed');
     assert.equal(result.parent.status, 'failed');
