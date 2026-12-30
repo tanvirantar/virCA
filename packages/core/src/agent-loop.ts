@@ -134,6 +134,25 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
+function readSteeringMessages(source?: () => string[]): string[] {
+  if (typeof source !== 'function') return [];
+  let pending: unknown;
+  try { pending = source(); } catch { return []; }
+  if (!Array.isArray(pending)) return [];
+  const output: string[] = [];
+  let remaining = 16_000;
+  for (const value of pending.slice(0, 20)) {
+    if (typeof value !== 'string') continue;
+    const content = value.trim();
+    if (!content || remaining <= 0) continue;
+    const bounded = content.slice(0, Math.min(4_000, remaining));
+    if (!bounded) continue;
+    output.push(bounded);
+    remaining -= bounded.length;
+  }
+  return output;
+}
+
 export function loadRepositoryInstructions(root: string): string {
   const rootPath = path.resolve(root);
   const rootCandidates = [
@@ -580,7 +599,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     if (signal.aborted) { cancelled = true; reason = 'cancelled'; break; }
     // Apply steering that arrived while the provider was thinking before
     // accepting its potentially stale answer or starting any tool side effect.
-    const pendingSteering = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+    const pendingSteering = readSteeringMessages(options.steeringMessages);
     if (Array.isArray(pendingSteering) && pendingSteering.length > 0) {
       for (const steering of pendingSteering) {
         const content = 'Steering: ' + String(steering);
@@ -867,7 +886,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     persistNewMessages();
     if (cancelled || reason === 'repeated_failures' || reason === 'tool_call_limit') break;
     if (steeringInterruptedToolBatch) continue;
-    const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
+    const steered = readSteeringMessages(options.steeringMessages);
     for (const sm of (steered || [])) {
       messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
       transcript.push({ role: 'user', content: 'Steering: ' + String(sm) });
