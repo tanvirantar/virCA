@@ -159,7 +159,7 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
     if (message.role === 'user' && message.metadata?.contextualReference !== true) {
       const line = content.slice(0, 700);
       if (!seen.has('u:' + line)) { requests.push(line); seen.add('u:' + line); }
-    } else if (message.role === 'assistant' && !message.tool_calls?.length) {
+    } else if (belongsToCurrentGoal && message.role === 'assistant' && !message.tool_calls?.length) {
       const line = content.slice(0, 400);
       if (line && !seen.has('a:' + line)) { assistantNotes.push(line); seen.add('a:' + line); }
     } else if (belongsToCurrentGoal && message.role === 'tool') {
