@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { UI_COLORS, UI_BORDERS } from '@virca/experience-department';
+import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
