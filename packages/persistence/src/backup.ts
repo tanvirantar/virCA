@@ -22,18 +22,22 @@ export interface ImportSnapshotOptions {
 
 export function exportSnapshot(options: ExportSnapshotOptions): void {
   const { store, path: filePath } = options;
-  const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  snapshot['formatVersion'] = FORMAT_VERSION;
-  for (const collection of store.collections()) {
-    const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    for (const id of store.ids(collection)) records[id] = store.get(collection, id);
-    snapshot[collection] = records;
-  }
   const dir = path.dirname(filePath);
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
+    // Keep collection reads and serialization inside the same error boundary as
+    // disk writes so callers always receive one actionable export error.
+    const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    snapshot['formatVersion'] = FORMAT_VERSION;
+    for (const collection of store.collections()) {
+      const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+      for (const id of store.ids(collection)) records[id] = store.get(collection, id);
+      snapshot[collection] = records;
+    }
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === undefined) throw new Error('Snapshot serialization produced no data');
     fsSync.mkdirSync(dir, { recursive: true });
-    fsSync.writeFileSync(temporary, JSON.stringify(snapshot), { encoding: 'utf8', flag: 'wx' });
+    fsSync.writeFileSync(temporary, serialized, { encoding: 'utf8', flag: 'wx' });
     fsSync.renameSync(temporary, filePath);
   } catch (error) {
     try { fsSync.unlinkSync(temporary); } catch { /* best-effort temporary-file cleanup */ }
