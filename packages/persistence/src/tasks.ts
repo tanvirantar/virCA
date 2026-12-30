@@ -240,10 +240,10 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (input.status === 'queued' && current.status === 'failed' && input.reason !== 'retry explicitly authorized after failure review') {
         fail('TASK_RETRY_NOT_ALLOWED', 'Failed tasks must be requeued through explicit retry authorization', 'conflict');
       }
-      if (current.status === 'running' && current.executionLease && input.status !== 'interrupted') {
+      if (current.status === 'running' && current.executionLease) {
         const lease = current.executionLease;
         if (lease.expiresAt <= now() || input.workerId !== lease.workerId || input.leaseToken !== lease.token) {
-          fail('TASK_LEASE_LOST', 'A valid worker lease is required to finish this task', 'conflict');
+          fail('TASK_LEASE_LOST', 'A valid worker lease is required for every worker-owned terminal transition', 'conflict');
         }
       }
       if (input.status === 'running' && current.attempts >= current.maxAttempts) {
