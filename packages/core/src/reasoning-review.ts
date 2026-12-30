@@ -47,7 +47,7 @@ function isFailedToolResult(result: unknown): boolean {
   if (typeof result === 'string') {
     // Some adapters return plain-text failures instead of structured objects.
     // Require a clear failure prefix to avoid treating ordinary prose as an error.
-    return /^\\s*(?:error|failed|failure|denied|cancelled|canceled|timeout|timed[_ -]?out)\\s*[:—-]/i.test(result);
+    return /^\s*(?:error|failed|failure|denied|cancelled|canceled|timeout|timed[_ -]?out)\s*[:—-]/i.test(result);
   }
   if (!isRecord(result)) return false;
   const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
