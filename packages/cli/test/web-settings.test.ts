@@ -282,14 +282,21 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal(JSON.stringify(result).includes('secret-access'), false);
     assert.equal(JSON.stringify(result).includes('secret-refresh'), false);
     assert.equal(JSON.stringify(result).includes('device-secret'), false);
+    const redacted = publicOAuthResult({ error_description: 'Bearer secret-token sk-abcdefghijklmnop' });
+    assert.equal(redacted.error_description.includes('secret-token'), false);
+    assert.equal(redacted.error_description.includes('abcdefghijklmnop'), false);
 
     const normalized = normalizeOAuthConnections({
       valid: { accessToken: 'access', refreshToken: 'refresh', expiresAt: 1234, savedAt: 1000 },
+      constructor: { accessToken: 'must-not-be-kept' },
+      prototype: { accessToken: 'must-not-be-kept' },
+      __proto__: { accessToken: 'must-not-be-kept' },
       oversized: { accessToken: 'x'.repeat(8193) },
       invalidExpiry: { accessToken: 'access', expiresAt: -1 },
       invalidId: { accessToken: 'access' },
     });
     assert.deepEqual(Object.keys(normalized), ['valid']);
+    assert.equal(Object.getPrototypeOf(normalized), null);
     assert.equal(normalized.valid.refreshToken, 'refresh');
   });
 
