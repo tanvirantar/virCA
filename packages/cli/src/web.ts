@@ -1624,11 +1624,50 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       // inspect
       if (pathname === '/api/file' && req.method === 'GET') {
-        const p = url.searchParams.get('path') ?? '';
-        const full = path.resolve(dir, p);
-        if (!full.startsWith(dir)) { json(res, 400, { error: 'invalid path' }); return; }
-        try { const content = fs.readFileSync(full, 'utf8'); json(res, 200, { path: p, content }); }
-        catch (e: any) { json(res, 404, { error: e?.message ?? 'not found' }); }
+        const requestedPath = url.searchParams.get('path') ?? '';
+        if (!requestedPath) { json(res, 400, { error: 'file path is required' }); return; }
+        const maxFileBytes = 2 * 1024 * 1024;
+        let fd: number | undefined;
+        try {
+          const projectRoot = fs.realpathSync(dir);
+          const candidate = path.resolve(projectRoot, requestedPath);
+          const realTarget = fs.realpathSync(candidate);
+          const relative = path.relative(projectRoot, realTarget);
+          if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+            json(res, 400, { error: 'file path must resolve inside the project directory' });
+            return;
+          }
+
+          fd = fs.openSync(realTarget, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+          const stat = fs.fstatSync(fd);
+          if (!stat.isFile()) { json(res, 400, { error: 'path does not identify a regular file' }); return; }
+          if (stat.size > maxFileBytes) {
+            json(res, 413, { error: 'file exceeds the 2 MiB preview limit' });
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxFileBytes + 1));
+          let total = 0;
+          while (true) {
+            const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, maxFileBytes + 1 - total), null);
+            if (read === 0) break;
+            total += read;
+            if (total > maxFileBytes) {
+              json(res, 413, { error: 'file exceeds the 2 MiB preview limit' });
+              return;
+            }
+            chunks.push(Buffer.from(buffer.subarray(0, read)));
+          }
+          json(res, 200, { path: requestedPath, content: Buffer.concat(chunks, total).toString('utf8') });
+        } catch (error: any) {
+          const missing = error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+          json(res, missing ? 404 : 400, { error: missing ? 'file not found' : 'unable to read project file safely' });
+        } finally {
+          if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch { /* ignore close errors */ }
+          }
+        }
         return;
       }
       if (pathname === '/api/inspect/list' && req.method === 'GET') {
