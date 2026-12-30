@@ -1671,7 +1671,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = loadAuth();
         const _aps = (auth?.providers ?? []).find((x: any) => x.id === auth?.activeProviderId) ?? (auth?.providers ?? [])[0];
         let ac = auth?.autoCommit;
-        if (ac === undefined) { try { ac = JSON.parse(fs.readFileSync(path.join(dir, '.virca', 'settings.json'), 'utf8'))?.autoCommit; } catch {} }
+        if (ac === undefined) { const stored = readBoundedJsonFile(path.join(dir, '.virca', 'settings.json'), 64 * 1024); if (stored && typeof stored === 'object' && !Array.isArray(stored) && typeof (stored as any).autoCommit === 'boolean') ac = (stored as any).autoCommit; }
         json(res, 200, { cwd: dir, provider: _aps?.name ?? (auth?.preset ?? 'none'), model: _aps?.model ?? (auth?.model ?? ''), defaultModel: _aps?.model ?? (auth?.model ?? ''), approvals: auth?.approvals ?? 'manual', autoCommit: !!ac, version: VERSION, activeProviderId: auth?.activeProviderId ?? null, activeComboId: auth?.activeComboId ?? null });
         return;
       }
@@ -2544,9 +2544,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   } catch { /* ignore */ }
 
   const regDir = path.join(os.homedir(), '.virCA', 'servers');
-  try { fs.mkdirSync(regDir, { recursive: true }); } catch {}
+  try { fs.mkdirSync(regDir, { recursive: true, mode: 0o700 }); const st = fs.lstatSync(regDir); if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('Unsafe server registry directory'); } catch {}
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
-  try { fs.writeFileSync(regPath, JSON.stringify({ dir, port, token, pid: process.pid }, null, 2)); } catch {}
+  try { writeAtomicJsonFile(regPath, { dir, port, token, pid: process.pid }, 4096); } catch {}
   const close = () => { try { fs.unlinkSync(regPath); } catch {} ; server.close(); };
   const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
   return { server, token, port, close, closeAllConnections, runtime };
