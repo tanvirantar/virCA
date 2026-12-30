@@ -154,6 +154,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
             let leaseLost = false;
             let heartbeat: ReturnType<typeof setInterval> | undefined;
             let heartbeatRunning = false;
+            let heartbeatPromise: Promise<void> | undefined;
             let rejectAbort: ((reason: Error) => void) | undefined;
             const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
             const onParentAbort = () => {
@@ -189,7 +190,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                   heartbeat = setInterval(() => {
                     if (heartbeatRunning || leaseLost || controller.signal.aborted) return;
                     heartbeatRunning = true;
-                    void Promise.resolve(input.lease!.renew()).catch((err) => {
+                    heartbeatPromise = Promise.resolve().then(() => input.lease!.renew()).catch((err) => {
                       leaseLost = true;
                       controller.abort(err);
                       rejectAbort?.(Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' }));
@@ -197,6 +198,18 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                   }, input.lease.intervalMs);
                 }
                 const res = await Promise.race([worker.execute(ctx, input.input), abortPromise]);
+                // Do not accept a fast worker result while a lease renewal is
+                // still in flight; confirm ownership once more at handoff.
+                if (input.lease) {
+                  if (heartbeatPromise) await heartbeatPromise;
+                  if (leaseLost) throw Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' });
+                  try {
+                    await input.lease.renew();
+                  } catch (err) {
+                    leaseLost = true;
+                    throw Object.assign(new Error('Worker lease lost at result handoff'), { name: 'LeaseLostError', cause: err });
+                  }
+                }
                 if (res && typeof res === 'object' && res !== null && 'status' in (res as Record<string, unknown>)) {
                   try {
                     validateWorkerResult(res);
