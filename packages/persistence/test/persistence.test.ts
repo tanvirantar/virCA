@@ -932,3 +932,20 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
   });
 
 });
+
+  it('rejects parent completion while any child is failed, cancelled or unfinished', () => {
+    const store = createTaskStore({ store: createMemoryStore() });
+    const parent = store.create({ id: 'parent-all-children', title: 'Parent' });
+    const completed = store.create({ id: 'child-done', title: 'Done', parentTaskId: parent.id });
+    const failed = store.create({ id: 'child-failed', title: 'Failed', parentTaskId: parent.id });
+    store.transition(parent.id, { status: 'running' });
+    store.transition(completed.id, { status: 'running' });
+    store.transition(completed.id, { status: 'completed', result: { ok: true } });
+    store.transition(failed.id, { status: 'running' });
+    store.transition(failed.id, { status: 'failed', error: { message: 'failed' } });
+    const currentParent = store.get(parent.id)!;
+    assert.throws(() => store.transition(parent.id, {
+      status: 'completed', expectedRevision: currentParent.revision, result: { ok: true },
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_CHILDREN_INCOMPLETE');
+    assert.equal(store.get(parent.id)?.status, 'running');
+  });
