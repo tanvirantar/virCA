@@ -10,6 +10,19 @@ function fail(message: string): never {
   throw new VirError(message, { code: 'INVALID_SNAPSHOT', category: 'validation', retryable: false });
 }
 
+function validateCollectionName(collection: string): void {
+  if (
+    !collection.trim() ||
+    collection === '.' ||
+    collection === '..' ||
+    collection.includes('/') ||
+    collection.includes(String.fromCharCode(92)) ||
+    collection.includes(String.fromCharCode(0))
+  ) {
+    fail(`Snapshot collection name is invalid: ${collection}`);
+  }
+}
+
 export interface ExportSnapshotOptions {
   store: RecordStore;
   path: string;
@@ -30,8 +43,8 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     snapshot['formatVersion'] = FORMAT_VERSION;
     for (const collection of store.collections()) {
-      // formatVersion is the v1 snapshot envelope marker and cannot safely
-      // represent a user collection with the same name.
+      // Reject names that cannot be restored safely by any RecordStore backend.
+      validateCollectionName(collection);
       if (collection === 'formatVersion') {
         throw new Error("Collection name 'formatVersion' is reserved by snapshot format v1");
       }
@@ -68,16 +81,7 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
   const records: SnapshotRecord[] = [];
   for (const [collection, value] of Object.entries(snapshot)) {
     if (collection === 'formatVersion') continue;
-    if (
-      !collection.trim() ||
-      collection === '.' ||
-      collection === '..' ||
-      collection.includes('/') ||
-      collection.includes(String.fromCharCode(92)) ||
-      collection.includes(String.fromCharCode(0))
-    ) {
-      fail(`Snapshot collection name is invalid: ${collection}`);
-    }
+    validateCollectionName(collection);
     if (Array.isArray(value)) {
       const seen = new Set<string>();
       for (const item of value) {
