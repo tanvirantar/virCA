@@ -31,6 +31,11 @@ export interface PermissionDecision {
   reason: string;
 }
 
+const MAX_PERMISSION_RULES = 256;
+const MAX_PERMISSION_PATTERN_LENGTH = 256;
+const MAX_PERMISSION_CONTEXT_LENGTH = 16_384;
+const MAX_PERMISSION_FILE_BYTES = 256_000;
+
 const DEFAULT_RULES: PermissionRule[] = [
   { effect: 'deny', tool: '*', command: 'rm -rf', reason: 'destructive rm -rf' },
   { effect: 'deny', tool: '*', command: 'git push', reason: 'git push denied by default' },
@@ -90,7 +95,19 @@ export function checkPermission(rules: PermissionRule[] | null | undefined, ctx:
   if (ctx.command && /git\s+push/i.test(ctx.command)) {
     return { effect: 'deny', reason: 'git push denied by default' };
   }
+  if (!ctx || typeof ctx.tool !== 'string' || !ctx.tool.trim() || ctx.tool.length > 128 ||
+      (ctx.path !== undefined && (typeof ctx.path !== 'string' || ctx.path.length > 4096)) ||
+      (ctx.command !== undefined && (typeof ctx.command !== 'string' || ctx.command.length > MAX_PERMISSION_CONTEXT_LENGTH))) {
+    return { effect: 'ask', reason: 'invalid or oversized permission context; approval required' };
+  }
   const effectiveRules = Array.isArray(rules) && rules.length ? rules : DEFAULT_RULES;
+  if (effectiveRules.length > MAX_PERMISSION_RULES || effectiveRules.some((rule) => !rule || !['allow', 'ask', 'deny'].includes(rule.effect) ||
+      typeof rule.tool !== 'string' || !rule.tool.trim() || rule.tool.length > 128 ||
+      (rule.path !== undefined && (typeof rule.path !== 'string' || rule.path.length > MAX_PERMISSION_PATTERN_LENGTH)) ||
+      (rule.command !== undefined && (typeof rule.command !== 'string' || !rule.command.trim() || rule.command.length > MAX_PERMISSION_PATTERN_LENGTH)) ||
+      (rule.reason !== undefined && (typeof rule.reason !== 'string' || rule.reason.length > 512)))) {
+    return { effect: 'ask', reason: 'invalid or oversized permission rules; approval required' };
+  }
   let decision: PermissionDecision = { effect: 'ask', reason: 'default: ask' };
   // deny wins, then ask, then allow
   const matched: PermissionRule[] = effectiveRules.filter((r) => ruleMatches(r, ctx));
@@ -122,8 +139,10 @@ export function defaultPermissionRules(): PermissionRule[] {
 export function loadPermissionRules(root: string): PermissionRule[] {
   const p = path.join(root, '.virca', 'permissions.json');
   try {
+    const stat = fs.lstatSync(p);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_PERMISSION_FILE_BYTES) return defaultPermissionRules();
     const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (Array.isArray(raw?.rules)) return raw.rules as PermissionRule[];
+    if (Array.isArray(raw?.rules) && raw.rules.length <= MAX_PERMISSION_RULES) return raw.rules as PermissionRule[];
     if (Array.isArray(raw)) return raw as PermissionRule[];
   } catch { /* fall through */ }
   return defaultPermissionRules();
