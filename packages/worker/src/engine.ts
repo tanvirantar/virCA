@@ -179,8 +179,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
               } else {
                 if (input.lease) {
                   try {
-                    await input.lease.renew();
+                    await Promise.race([Promise.resolve().then(() => input.lease!.renew()), abortPromise]);
                   } catch (err) {
+                    if (timedOut || input.signal?.aborted) throw err;
                     leaseLost = true;
                     controller.abort(err);
                     throw new VirError('Worker lease was lost before execution', {
@@ -191,9 +192,11 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                     if (heartbeatRunning || leaseLost || controller.signal.aborted) return;
                     heartbeatRunning = true;
                     heartbeatPromise = Promise.resolve().then(() => input.lease!.renew()).catch((err) => {
-                      leaseLost = true;
-                      controller.abort(err);
-                      rejectAbort?.(Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' }));
+                      if (!timedOut && !input.signal?.aborted) {
+                        leaseLost = true;
+                        controller.abort(err);
+                        rejectAbort?.(Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' }));
+                      }
                     }).finally(() => { heartbeatRunning = false; });
                   }, input.lease.intervalMs);
                 }
@@ -210,8 +213,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                   if (heartbeatPromise) await heartbeatPromise;
                   if (leaseLost) throw Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' });
                   try {
-                    await input.lease.renew();
+                    await Promise.race([Promise.resolve().then(() => input.lease!.renew()), abortPromise]);
                   } catch (err) {
+                    if (timedOut || input.signal?.aborted) throw err;
                     leaseLost = true;
                     throw Object.assign(new Error('Worker lease lost at result handoff'), { name: 'LeaseLostError', cause: err });
                   }
