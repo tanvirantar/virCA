@@ -378,6 +378,16 @@ describe('@virca/taskstore - store', () => {
     assert.equal(ts.setState(parent.id, 'completed').state, 'completed');
   });
 
+  it('rejects empty task metadata and malformed dependency input', () => {
+    const ts = createTaskStore({ store: createMemoryStore() });
+    assert.throws(() => ts.create({ assignmentId: ' ', department: 'engineering', capability: 'build', correlationId: 'c1' }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+    assert.throws(() => ts.create({ assignmentId: 'a1', department: 'engineering', capability: 'build', correlationId: 'c1', dependsOnTaskIds: ['  '] }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+    assert.throws(() => ts.create({ assignmentId: 'a1', department: 'engineering', capability: 'build', correlationId: 'c1', dependsOnTaskIds: Array.from({ length: 257 }, (_, i) => `task-${i}`) }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_TOO_MANY_DEPENDENCIES');
+  });
+
   it('rejects missing task dependencies when creating a task', () => {
     const ts = createTaskStore({ store: createMemoryStore() });
     assert.throws(() => ts.create({
