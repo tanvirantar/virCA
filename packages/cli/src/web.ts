@@ -1009,7 +1009,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           }
           const memPath = path.join(dir, '.virCA', 'memory.json');
           const stored = readBoundedJsonFile(memPath);
-          if (stored !== null && (!stored || typeof stored !== 'object' || Array.isArray(stored))) {
+          if (stored !== undefined && (!stored || typeof stored !== 'object' || Array.isArray(stored))) {
             json(res, 400, { error: 'Stored memory file is invalid; refusing to overwrite it' });
             return;
           }
@@ -1059,7 +1059,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           }
           const grPath = path.join(dir, '.virCA', 'guardrails.json');
           const stored = readBoundedJsonFile(grPath);
-          if (stored !== null && !Array.isArray(stored)) {
+          if (stored !== undefined && !Array.isArray(stored)) {
             json(res, 400, { error: 'Stored guardrails file is invalid; refusing to overwrite it' });
             return;
           }
@@ -2339,6 +2339,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
           function loadConns(): Record<string, any> {
             const stored = readBoundedJsonFile(connFile, 1_048_576);
+            if (stored === null) throw new Error('OAuth connection storage is invalid or unsafe');
             return normalizeOAuthConnections(stored);
           }
           function saveConns(connections: Record<string, any>): void {
@@ -2436,6 +2437,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
         function loadConns2(): Record<string, any> {
           const stored = readBoundedJsonFile(connFile, 1_048_576);
+          if (stored === null) throw new Error('OAuth connection storage is invalid or unsafe');
           return normalizeOAuthConnections(stored);
         }
         function saveConns2(connections: Record<string, any>): void {
