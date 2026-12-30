@@ -67,6 +67,7 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
   }
   const tls = new Map<string, ChildLoad>();
   const queue: string[] = [];
+  let lastSelectedTL: string | undefined;
 
   function fail(message: string, code: string): never {
     throw new VirError(message, { code, category: 'validation', retryable: false });
@@ -99,11 +100,15 @@ export function createTeam(options: { id: string; name: string; ulId: string; pa
       return [...tls.values()].map((t) => ({ ...t }));
     },
     selectTL() {
-      let best: ChildLoad | undefined;
-      for (const t of tls.values()) {
-        if (t.status !== 'failed' && t.status !== 'blocked' && t.load < t.capacity && (!best || t.load < best.load)) best = t;
-      }
-      return best?.id;
+      const eligible = [...tls.values()].filter((child) =>
+        child.status !== 'failed' && child.status !== 'blocked' && child.load < child.capacity);
+      if (eligible.length === 0) return undefined;
+      const leastLoad = Math.min(...eligible.map((child) => child.load));
+      const tied = eligible.filter((child) => child.load === leastLoad);
+      const previousIndex = tied.findIndex((child) => child.id === lastSelectedTL);
+      const selected = tied[(previousIndex + 1) % tied.length]!;
+      lastSelectedTL = selected.id;
+      return selected.id;
     },
     canContain(tier) {
       return tier === 'TL';
