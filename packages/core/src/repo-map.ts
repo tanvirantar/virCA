@@ -39,16 +39,25 @@ const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', 
 const DOC_EXTS = new Set(['.md', '.mdx', '.rst', '.adoc', '.txt']);
 const BINARY_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', '.tar', '.gz', '.woff', '.woff2', '.ttf', '.eot', '.mp3', '.mp4', '.mov', '.avi', '.exe', '.dll', '.so', '.dylib', '.bin']);
 
+const MAX_REPO_FILES = 5_000;
+const MAX_REPO_FILE_BYTES = 1_000_000;
+const MAX_REPO_DEPTH = 24;
+const MAX_REPO_TOKENS = 16_384;
+const MAX_REPO_MAP_FILES = 500;
+
 function isBinary(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
   if (BINARY_EXT.has(ext)) return true;
+  let fd: number | undefined;
   try {
-    const buf = fs.readFileSync(filePath);
-    const sample = buf.slice(0, 1024);
-    for (let i = 0; i < sample.length; i++) {
-      if (sample[i] === 0) return true;
-    }
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_REPO_FILE_BYTES) return true;
+    const sample = Buffer.alloc(Math.min(1024, stat.size));
+    const bytesRead = fs.readSync(fd, sample, 0, sample.length, 0);
+    for (let i = 0; i < bytesRead; i++) if (sample[i] === 0) return true;
   } catch { return true; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* best effort */ } }
   return false;
 }
 
@@ -75,24 +84,29 @@ function ignoredByGitignore(rel: string, patterns: string[]): boolean {
 
 function walkFiles(root: string, gitignore: string[]): string[] {
   const out: string[] = [];
-  function walk(dir: string) {
+  function walk(dir: string, depth: number) {
+    if (depth > MAX_REPO_DEPTH || out.length >= MAX_REPO_FILES) return;
     let entries: fs.Dirent[];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
+      if (out.length >= MAX_REPO_FILES) break;
       const full = path.join(dir, e.name);
       const rel = path.relative(root, full);
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue;
-        if (ignoredByGitignore(rel + '/', gitignore)) continue;
-        walk(full);
+        if (SKIP_DIRS.has(e.name) || ignoredByGitignore(rel + '/', gitignore)) continue;
+        walk(full, depth + 1);
       } else if (e.isFile()) {
         if (ignoredByGitignore(rel, gitignore)) continue;
+        try {
+          const stat = fs.lstatSync(full);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_REPO_FILE_BYTES) continue;
+        } catch { continue; }
         if (isBinary(full)) continue;
         out.push(rel);
       }
     }
   }
-  walk(root);
+  walk(root, 0);
   return out;
 }
 
@@ -162,16 +176,45 @@ function cachePath(root: string): string {
 
 function readCache(root: string): { mtimes: Record<string, number>; map: RepoMap } | null {
   try {
-    const raw = fs.readFileSync(cachePath(root), 'utf8');
-    return JSON.parse(raw);
+    const directory = path.join(root, '.virca');
+    const directoryStat = fs.lstatSync(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return null;
+    const file = cachePath(root);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4_000_000) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        !parsed.mtimes || typeof parsed.mtimes !== 'object' || Array.isArray(parsed.mtimes) ||
+        !parsed.map || typeof parsed.map !== 'object' || Array.isArray(parsed.map) ||
+        typeof parsed.map.text !== 'string' || !Array.isArray(parsed.map.files) ||
+        !Number.isSafeInteger(parsed.map.tokens) || parsed.map.tokens < 64 ||
+        parsed.map.files.length > MAX_REPO_MAP_FILES ||
+        Object.keys(parsed.mtimes).length > MAX_REPO_FILES ||
+        Object.values(parsed.mtimes).some((value) => typeof value !== 'number' || !Number.isFinite(value))) return null;
+    return parsed;
   } catch { return null; }
 }
 
 function writeCache(root: string, data: { mtimes: Record<string, number>; map: RepoMap }): void {
+  let temporary: string | undefined;
   try {
-    fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
-    fs.writeFileSync(cachePath(root), JSON.stringify(data));
-  } catch { /* ignore */ }
+    const directory = path.join(root, '.virca');
+    try { fs.mkdirSync(directory, { mode: 0o700 }); } catch (error: any) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+    const directoryStat = fs.lstatSync(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return;
+    temporary = path.join(directory, `.repo-map-${process.pid}-${Date.now()}.tmp`);
+    const fd = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(data), 'utf8');
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(temporary, cachePath(root));
+    temporary = undefined;
+  } catch { /* cache is optional; never fail repository inspection */ }
+  finally { if (temporary) try { fs.unlinkSync(temporary); } catch { /* best effort */ } }
 }
 
 function collectMtimes(root: string, files: string[]): Record<string, number> {
@@ -189,9 +232,26 @@ function mtimesEqual(a: Record<string, number>, b: Record<string, number>): bool
   return true;
 }
 
-export function buildRepoMap(options: RepoMapOptions = {}): RepoMap {
+function normalizeRepoMapOptions(options: RepoMapOptions): { root: string; tokens: number; maxFiles: number | undefined } {
   const root = path.resolve(options.root ?? process.cwd());
-  const tokens = Math.max(64, options.tokens ?? DEFAULT_TOKENS);
+  let stat: fs.Stats;
+  try { stat = fs.statSync(root); } catch { throw new Error(`Repository root is unavailable: ${root}`); }
+  if (!stat.isDirectory()) throw new Error('Repository root must be a directory');
+  const tokens = options.tokens ?? DEFAULT_TOKENS;
+  if (!Number.isSafeInteger(tokens) || tokens < 64 || tokens > MAX_REPO_TOKENS) {
+    throw new RangeError(`tokens must be an integer between 64 and ${MAX_REPO_TOKENS}`);
+  }
+  const maxFiles = options.maxFiles;
+  if (maxFiles !== undefined && (!Number.isSafeInteger(maxFiles) || maxFiles < 1 || maxFiles > MAX_REPO_MAP_FILES)) {
+    throw new RangeError(`maxFiles must be an integer between 1 and ${MAX_REPO_MAP_FILES}`);
+  }
+  return { root, tokens, maxFiles };
+}
+
+export function buildRepoMap(options: RepoMapOptions = {}): RepoMap {
+  const normalized = normalizeRepoMapOptions(options);
+  const root = normalized.root;
+  const tokens = normalized.tokens;
   const gitignore = loadGitignore(root);
   const files = walkFiles(root, gitignore);
   const churn = gitChurn(root);
@@ -209,7 +269,7 @@ export function buildRepoMap(options: RepoMapOptions = {}): RepoMap {
     return DOC_EXTS.has(ext) || parts.includes('docs') || parts.includes('doc');
   });
 
-  const maxFiles = options.maxFiles ?? Math.min(codeFiles.length || files.length, 80);
+  const maxFiles = normalized.maxFiles ?? Math.min(codeFiles.length || files.length, 80);
   const scored: Array<{ path: string; score: number }> = codeFiles.map((f) => {
     const c = churn.get(f) ?? { count: 0, recency: 0 };
     const now = Date.now() / 1000;
