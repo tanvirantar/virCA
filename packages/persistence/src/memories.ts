@@ -52,6 +52,12 @@ export interface MemoryStore {
 }
 
 const COLLECTION = 'agent_memories';
+const MAX_MEMORY_CONTENT_BYTES = 65_536;
+const MAX_MEMORY_TAGS = 64;
+const MAX_MEMORY_TAG_LENGTH = 128;
+const MAX_MEMORY_RECORDS = 50_000;
+const MAX_MEMORY_LIST_LIMIT = 1_000;
+const MAX_MEMORY_QUERY_BYTES = 4_096;
 const KINDS: MemoryKind[] = ['fact', 'preference', 'decision', 'project', 'task_outcome'];
 const SCOPES: MemoryScope[] = ['global', 'project', 'session'];
 const NEGATION_TERMS = new Set(['not', 'no', 'never', 'cannot', 'না', 'নয়', 'নেই', 'na', 'noy', 'nei', 'nai']);
@@ -71,14 +77,15 @@ function validateCreateInput(input: unknown): asserts input is CreateMemoryInput
     bad('INVALID_MEMORY', 'Memory input must be an object');
   }
   const value = input as Record<string, unknown>;
-  if (typeof value.content !== 'string') {
+  if (typeof value.content !== 'string' || Buffer.byteLength(value.content, 'utf8') > MAX_MEMORY_CONTENT_BYTES) {
     bad('INVALID_MEMORY', 'Memory content must be a string');
   }
-  if (value.tags !== undefined && (!Array.isArray(value.tags) || !value.tags.every((tag) => typeof tag === 'string'))) {
+  if (value.tags !== undefined && (!Array.isArray(value.tags) || value.tags.length > MAX_MEMORY_TAGS ||
+      !value.tags.every((tag) => typeof tag === 'string' && tag.trim().length > 0 && tag.length <= MAX_MEMORY_TAG_LENGTH))) {
     bad('INVALID_MEMORY', 'Memory tags must be an array of strings');
   }
   for (const field of ['id', 'scopeId', 'source', 'supersedes'] as const) {
-    if (value[field] !== undefined && typeof value[field] !== 'string') {
+    if (value[field] !== undefined && (typeof value[field] !== 'string' || value[field].length > (field === 'source' ? 512 : 256))) {
       bad('INVALID_MEMORY', field + ' must be a string');
     }
   }
@@ -87,7 +94,7 @@ function validateCreateInput(input: unknown): asserts input is CreateMemoryInput
 function check(value: unknown): MemoryRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) bad('INVALID_MEMORY', 'Memory must be an object');
   const memory = value as Record<string, unknown>;
-  if (typeof memory.id !== 'string' || !memory.id.trim() || typeof memory.content !== 'string' || !memory.content.trim()) {
+  if (typeof memory.id !== 'string' || !memory.id.trim() || memory.id.length > 256 || typeof memory.content !== 'string' || !memory.content.trim() || Buffer.byteLength(memory.content, 'utf8') > MAX_MEMORY_CONTENT_BYTES) {
     bad('INVALID_MEMORY', 'Memory id and content are required');
   }
   if (!KINDS.includes(memory.kind as MemoryKind) || !SCOPES.includes(memory.scope as MemoryScope)) {
@@ -100,7 +107,7 @@ function check(value: unknown): MemoryRecord {
       typeof memory.confidence !== 'number' || !Number.isFinite(memory.confidence) || memory.confidence < 0 || memory.confidence > 1) {
     bad('INVALID_MEMORY', 'Importance and confidence must be between 0 and 1');
   }
-  if (!Array.isArray(memory.tags) || !memory.tags.every((tag) => typeof tag === 'string') ||
+  if (!Array.isArray(memory.tags) || memory.tags.length > MAX_MEMORY_TAGS || !memory.tags.every((tag) => typeof tag === 'string' && tag.trim().length > 0 && tag.length <= MAX_MEMORY_TAG_LENGTH) ||
       !Number.isFinite(memory.createdAt) || !Number.isFinite(memory.updatedAt) || !Number.isInteger(memory.accessCount)) {
     bad('INVALID_MEMORY', 'Invalid memory metadata');
   }
@@ -281,8 +288,10 @@ export function createPersistentMemoryStore(options: {
   const list = (listOptions: Parameters<MemoryStore['list']>[0] = {}): readonly MemoryRecord[] => {
     const timestamp = now();
     const limit = listOptions.limit ?? 100;
-    if (!Number.isInteger(limit) || limit < 1) bad('INVALID_LIMIT', 'Memory limit must be positive');
-    return options.store.list(COLLECTION).map(check)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_MEMORY_LIST_LIMIT) bad('INVALID_LIMIT', 'Memory limit must be an integer between 1 and 1000');
+    const records = options.store.list(COLLECTION);
+    if (records.length > MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store exceeds the supported record limit');
+    return records.map(check)
       .filter((memory) => listOptions.includeForgotten || memory.forgottenAt === undefined)
       .filter((memory) => listOptions.includeExpired || memory.expiresAt === undefined || memory.expiresAt > timestamp)
       .filter((memory) => listOptions.scope === undefined || memory.scope === listOptions.scope)
@@ -299,7 +308,9 @@ export function createPersistentMemoryStore(options: {
       const timestamp = now();
       const incomingTerms = terms(content);
       const incomingNegated = hasNegation(content);
-      const allMemories = options.store.list(COLLECTION).map(check);
+      const records = options.store.list(COLLECTION);
+      if (records.length >= MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store has reached the supported record limit');
+      const allMemories = records.map(check);
       const successorGroups = new Map<string, MemoryRecord[]>();
       for (const candidate of allMemories) {
         if (!candidate.supersedes) continue;
@@ -354,6 +365,7 @@ export function createPersistentMemoryStore(options: {
     },
     list,
     recall(query, recallOptions = {}) {
+      if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > MAX_MEMORY_QUERY_BYTES) bad('INVALID_MEMORY_QUERY', 'Memory query must be a string no longer than 4096 bytes');
       const timestamp = now();
       const limit = recallOptions.limit ?? 5;
       const recencyHalfLifeMs = recallOptions.recencyHalfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
@@ -372,7 +384,9 @@ export function createPersistentMemoryStore(options: {
            recallOptions.minImportance < 0 || recallOptions.minImportance > 1)) {
         bad('INVALID_MEMORY_IMPORTANCE', 'minImportance must be between 0 and 1');
       }
-      const all = options.store.list(COLLECTION).map(check);
+      const records = options.store.list(COLLECTION);
+      if (records.length > MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store exceeds the supported record limit');
+      const all = records.map(check);
       const successors = new Map<string, MemoryRecord[]>();
       for (const candidate of all) {
         if (!candidate.supersedes) continue;
