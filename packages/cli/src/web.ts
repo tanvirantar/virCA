@@ -3534,8 +3534,10 @@ async function attachImage(){
     const comma = dataUrl.indexOf(',');
     const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
     if(!b64){ attachedImageId = null; setImageStatus('The selected file could not be encoded as an image.', true); finish(); return; }
+    const uploadController = new AbortController();
+    const uploadTimeout = setTimeout(() => uploadController.abort(), 30000);
     try {
-      const r = await fetch('/api/attach/image?token='+TOKEN, { method:'POST', headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN}, body: JSON.stringify({ image: b64, name: f.name }) });
+      const r = await fetch('/api/attach/image?token='+TOKEN, { method:'POST', headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN}, body: JSON.stringify({ image: b64, name: f.name }), signal: uploadController.signal });
       let j = {};
       try { j = await r.json(); } catch {}
       if(!r.ok || !j.id){
@@ -3547,8 +3549,8 @@ async function attachImage(){
       }
     } catch {
       attachedImageId = null;
-      setImageStatus('Image upload failed because the server could not be reached. Please try again.', true);
-    } finally { finish(); }
+      setImageStatus(uploadController.signal.aborted ? 'Image upload timed out after 30 seconds. Check your connection and choose the image again.' : 'Image upload failed because the server could not be reached. Please try again.', true);
+    } finally { clearTimeout(uploadTimeout); finish(); }
   };
   try {
     reader.readAsDataURL(f);
