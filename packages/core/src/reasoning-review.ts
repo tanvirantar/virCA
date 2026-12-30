@@ -128,7 +128,7 @@ export interface ReasoningQualityReport extends ReasoningReview {
   missingConstraints: string[];
 }
 
-function isExplicitlySuccessfulToolResult(result: Record<string, unknown>): boolean {
+export function isExplicitlySuccessfulToolResult(result: Record<string, unknown>): boolean {
   if (isToolFailureResult(result)) return false;
   const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
   return result.ok === true || result.success === true ||
