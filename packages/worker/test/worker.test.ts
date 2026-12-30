@@ -257,3 +257,57 @@ describe('@virca/worker - runBounded', () => {
     assert.deepEqual(results, [10, 20, 30, 40, 50]);
   });
 });
+
+  it('renews a durable lease during worker execution', async () => {
+    let renewals = 0;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      return 'completed';
+    } }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'lease-heartbeat',
+      lease: { intervalMs: 100, renew: () => { renewals++; } },
+    });
+    assert.equal(result.status, 'success');
+    assert.ok(renewals >= 2);
+    assert.equal(result.output, 'completed');
+  });
+
+  it('aborts worker and rejects its result when durable lease renewal fails', async () => {
+    let renewals = 0;
+    let workerAborted = false;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker({ execute: async (ctx) => new Promise((resolve) => {
+      ctx.signal?.addEventListener('abort', () => { workerAborted = true; resolve('stale-result'); }, { once: true });
+    }) }));
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await eng.run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'lease-loss',
+      lease: {
+        intervalMs: 100,
+        renew: () => {
+          renewals++;
+          if (renewals >= 2) throw new Error('lease expired');
+        },
+      },
+    });
+    assert.equal(workerAborted, true);
+    assert.equal(result.status, 'failure');
+    assert.equal(result.output, undefined);
+    assert.equal(result.error?.code, 'TASK_LEASE_LOST');
+  });
+
+  it('passes a lease guard through authorized dispatch', async () => {
+    let renewals = 0;
+    const reg = new Map<string, Worker>();
+    reg.set('w1', makeWorker());
+    const eng = createWorkerEngine({ registry: reg });
+    const result = await dispatch(
+      eng, 'w1', {}, { id: 'wk', capabilities: ['worker:dispatch'] }, 'lease-dispatch', 1000,
+      undefined, { intervalMs: 1000, renew: () => { renewals++; } },
+    );
+    assert.equal(result.status, 'success');
+    assert.equal(renewals, 1);
+  });
