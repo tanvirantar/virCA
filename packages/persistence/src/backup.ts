@@ -116,7 +116,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     const seenCollections = new Set<string>();
     // Match import's aggregate node budget so export never creates a backup
     // that the same implementation would reject when restoring it.
-    const snapshotBudget = { nodes: 1 };
+    const snapshotBudget = { nodes: 2 };
     let totalRecords = 0;
     for (const collection of collections) {
       if (typeof collection !== 'string' || seenCollections.has(collection)) {
@@ -132,6 +132,8 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
       if (!Array.isArray(ids) || ids.length > MAX_RECORDS_PER_COLLECTION) throw new Error(`Snapshot collection '${collection}' contains too many or invalid record ids`);
       totalRecords += ids.length;
       if (totalRecords > MAX_RECORDS) throw new Error('Snapshot contains too many records');
+      snapshotBudget.nodes++; // collection's record-map object, counted by import validation
+      if (snapshotBudget.nodes > MAX_VALUE_NODES) throw new Error('Snapshot contains too many values');
       const seenIds = new Set<string>();
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const id of ids) {
