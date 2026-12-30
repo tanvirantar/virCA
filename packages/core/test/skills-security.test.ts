@@ -111,3 +111,21 @@ describe('skill metadata and prompt context limits', () => {
     }
   });
 });
+
+
+describe('skill bounded reader integrity', () => {
+  it('rejects invalid UTF-8 and oversized files without returning partial content', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-skill-read-integrity-'));
+    const dir = path.join(root, '.virca', 'skills', 'integrity-skill');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: integrity-skill\ndescription: reader integrity\n---\nbody');
+    fs.writeFileSync(path.join(dir, 'invalid.txt'), Buffer.from([0xff, 0xfe, 0xfd]));
+    fs.writeFileSync(path.join(dir, 'oversized.txt'), Buffer.alloc(128_001, 0x61));
+    try {
+      assert.equal(readSkillFile(root, 'integrity-skill', 'invalid.txt'), null);
+      assert.equal(readSkillFile(root, 'integrity-skill', 'oversized.txt'), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
