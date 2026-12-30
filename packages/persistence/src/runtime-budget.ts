@@ -5,6 +5,8 @@ import type { ExecutionScheduleOptions, Plan, RuntimeBudgetMonitor, RuntimeBudge
 import type { RecordStore } from './store.js';
 
 const COLLECTION = 'runtime_budget_runs';
+const MAX_BUDGET_RESERVATIONS = 1_000;
+const MAX_BUDGET_ID_LENGTH = 256;
 
 interface Reservation { id: string; estimatedMs: number; estimatedTokens: number; state: 'active' | 'uncertain'; taskId?: string; packageKey?: string; departmentId?: string; ownerId?: string; }
 interface BudgetRecord {
@@ -51,7 +53,7 @@ function validateRecord(value: unknown): BudgetRecord {
       !Number.isFinite(item.totalBudgetTokens) || (item.totalBudgetTokens as number) < 0 ||
       !Number.isFinite(item.consumedMs) || (item.consumedMs as number) < 0 ||
       !Number.isFinite(item.consumedTokens) || (item.consumedTokens as number) < 0 ||
-      !Array.isArray(item.reservations) || !Number.isFinite(item.updatedAt) || (item.updatedAt as number) < 0 ||
+      !Array.isArray(item.reservations) || item.reservations.length > MAX_BUDGET_RESERVATIONS || !Number.isFinite(item.updatedAt) || (item.updatedAt as number) < 0 ||
       !Number.isInteger(item.revision) || (item.revision as number) < 1) {
     throw new Error('Invalid persisted runtime budget fields');
   }
@@ -132,7 +134,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
   return {
     reserve(reservationId, estimatedMs, estimatedTokens) {
       refresh();
-      if (typeof reservationId !== 'string' || !reservationId.trim() || record.reservations.some((item) => item.id === reservationId) ||
+      if (typeof reservationId !== 'string' || !reservationId.trim() || reservationId.length > MAX_BUDGET_ID_LENGTH || record.reservations.length >= MAX_BUDGET_RESERVATIONS || record.reservations.some((item) => item.id === reservationId) ||
           !Number.isFinite(estimatedMs) || estimatedMs < 0 || !Number.isFinite(estimatedTokens) || estimatedTokens < 0) {
         throw new RangeError('budget reservation requires a unique ID and valid non-negative estimates');
       }
@@ -182,7 +184,7 @@ export function createPersistentRuntimeBudgetMonitor(options: PersistentRuntimeB
     },
     attachTask(reservationId, input) {
       refresh();
-      if (!input || typeof input.taskId !== 'string' || !input.taskId.trim() || typeof input.packageKey !== 'string' || !input.packageKey.trim() || typeof input.departmentId !== 'string' || !input.departmentId.trim()) {
+      if (!input || typeof input.taskId !== 'string' || !input.taskId.trim() || input.taskId.length > 256 || typeof input.packageKey !== 'string' || !input.packageKey.trim() || input.packageKey.length > 256 || typeof input.departmentId !== 'string' || !input.departmentId.trim() || input.departmentId.length > 256) {
         throw new Error('task recovery metadata requires taskId, packageKey and departmentId');
       }
       const reservation = record.reservations.find((item) => item.id === reservationId && item.state === 'active');
