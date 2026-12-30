@@ -433,6 +433,12 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /closeAllConnections\(\);\s*\}, 30_000\)/);
       assert.match(webSource, /if \(closeDrainTimeout\) clearTimeout\(closeDrainTimeout\)/);
       assert.match(webSource, /closeDrainTimeout\.unref\?\.\(\)/);
+      assert.ok(
+        webSource.indexOf('closeDrainTimeout = setTimeout') < webSource.indexOf('server.close(finishClose)'),
+        'shutdown deadline must be armed before waiting for the server close callback',
+      );
+      assert.match(webSource, /Long-lived streams[\s\S]*bounded grace period/);
+      assert.match(webSource, /closeDrainTimeout = undefined;[\s\S]*closeAllConnections\(\)/);
       assert.match(webSource, /createWebServer already prints the URL and opens the browser/);
       assert.match(webSource, /Invalid request URL/);
       assert.match(webSource, /if \(res\.destroyed \|\| res\.writableEnded\) return/);
