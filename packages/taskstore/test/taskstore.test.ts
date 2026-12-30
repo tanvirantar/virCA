@@ -137,6 +137,10 @@ describe('@virca/taskstore - store', () => {
       error instanceof VirError &&
       error.code === 'TASK_REVISION_METADATA_INVALID' &&
       error.category === 'storage');
+    assert.throws(() => malformedTasks.get('revision-task'), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_REVISION_METADATA_INVALID');
+    assert.throws(() => malformedTasks.list(), (error: unknown) =>
+      error instanceof VirError && error.code === 'TASK_REVISION_METADATA_INVALID');
     assert.equal((malformedBacking.get('tasks', 'revision-task') as any).state, 'queued');
 
     const exhaustedBacking = createMemoryStore();
