@@ -461,6 +461,19 @@ describe('@virca/taskstore - store', () => {
       (error: unknown) => error instanceof VirError && error.code === 'TASK_DEPENDENCY_METADATA_INVALID');
   });
 
+  it('rejects descendants beneath a terminal grandparent in legacy hierarchies', () => {
+    const backing = createMemoryStore();
+    const ts = createTaskStore({ store: backing });
+    const root = ts.create({ assignmentId: 'root', department: 'engineering', capability: 'orchestrate', correlationId: 'terminal-ancestor' });
+    const parent = ts.create({ assignmentId: 'parent', parentTaskId: root.id, department: 'engineering', capability: 'orchestrate', correlationId: 'terminal-ancestor' });
+    const storedRoot = backing.get('tasks', root.id) as any;
+    storedRoot.state = 'completed';
+    backing.put('tasks', root.id, storedRoot);
+    assert.throws(() => ts.create({
+      assignmentId: 'grandchild', parentTaskId: parent.id, department: 'engineering', capability: 'build', correlationId: 'terminal-ancestor',
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_PARENT_TERMINAL');
+  });
+
   it('rejects a child when an existing ancestor chain is cyclic or broken', () => {
     const cyclic = createMemoryStore();
     cyclic.put('tasks', 'parent-a', { id: 'parent-a', parentTaskId: 'parent-b', state: 'running', progress: [] });
