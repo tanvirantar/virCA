@@ -133,6 +133,40 @@ describe('reasoning review', () => {
     assert.deepEqual(review.failedToolNames, ['write_file']);
   });
 
+  it('fails closed when operation arguments contain throwing getters or proxy traps', () => {
+    const getterArguments = Object.defineProperty({}, 'path', {
+      enumerable: true,
+      get() { throw new Error('untrusted getter'); },
+    });
+    const proxyArguments = new Proxy({ path: 'report.txt' }, {
+      ownKeys() { throw new Error('untrusted proxy'); },
+    });
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: getterArguments, result: 'Error: permission denied' },
+        { name: 'write_file', arguments: proxyArguments, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
+  it('does not equate non-plain argument objects with empty JSON objects', () => {
+    class CustomArguments {
+      path = 'report.txt';
+    }
+    const review = reviewReasoningDraft({
+      draft: 'The operation completed successfully.',
+      toolResults: [
+        { name: 'write_file', arguments: new CustomArguments(), result: 'Error: permission denied' },
+        { name: 'write_file', arguments: {}, result: { ok: true } },
+      ],
+    });
+    assert.equal(review.acceptable, false);
+    assert.deepEqual(review.failedToolNames, ['write_file']);
+  });
+
   it('does not reconcile oversized argument containers by comparing only a prefix', () => {
     const first = Object.fromEntries(Array.from({ length: 1_001 }, (_, index) => [`key${index}`, index]));
     const retry = { ...first, key1000: 'different operation' };
