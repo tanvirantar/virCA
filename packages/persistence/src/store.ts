@@ -29,6 +29,16 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+function validateCasRevision(expectedRevision: number | null, next: unknown): asserts next is { revision: number } {
+  if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
+    fail('INVALID_REVISION', 'validation', 'CAS expected revision must be null or a non-negative safe integer');
+  }
+  if (!next || typeof next !== 'object' || !Number.isSafeInteger((next as { revision?: unknown }).revision) ||
+      (next as { revision: number }).revision !== (expectedRevision ?? 0) + 1) {
+    fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one using a positive safe integer');
+  }
+}
+
 export function createMemoryStore(): RecordStore {
   const data = new Map<string, Map<string, unknown>>();
 
@@ -62,12 +72,10 @@ export function createMemoryStore(): RecordStore {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
       const m = collectionMap(c);
+      validateCasRevision(expectedRevision, value);
       const current = m.get(i) as { revision?: unknown } | undefined;
       if (expectedRevision === null ? current !== undefined : !current || (expectedRevision === 0 ? current.revision !== undefined : current.revision !== expectedRevision)) return false;
-      const next = clone(value) as { revision?: unknown };
-      if (!Number.isInteger(next.revision) || (next.revision as number) !== (expectedRevision ?? 0) + 1) {
-        fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
-      }
+      const next = clone(value) as { revision: number };
       m.set(i, next);
       return true;
     },
@@ -297,12 +305,10 @@ export function createFileStore(options: { dir: string }): RecordStore {
       const c = nonBlank(collection, 'collection');
       const i = nonBlank(id, 'id');
       return withCollectionLock(c, () => false, (latest) => {
+        validateCasRevision(expectedRevision, value);
         const current = latest.get(i) as { revision?: unknown } | undefined;
         if (expectedRevision === null ? current !== undefined : !current || (expectedRevision === 0 ? current.revision !== undefined : current.revision !== expectedRevision)) return false;
-        const nextValue = clone(value) as { revision?: unknown };
-        if (!Number.isInteger(nextValue.revision) || (nextValue.revision as number) !== (expectedRevision ?? 0) + 1) {
-          fail('INVALID_REVISION', 'validation', 'CAS value must increment the expected revision by one');
-        }
+        const nextValue = clone(value) as { revision: number };
         latest.set(i, nextValue);
         persistCollection(c, latest);
         data.set(c, latest);
