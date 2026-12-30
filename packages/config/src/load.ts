@@ -26,6 +26,11 @@ const ALLOWED_AGENT_KEYS = new Set(['maxToolCalls', 'contextBudgetTokens', 'cont
 const PROFILES = new Set(['development', 'test', 'production']);
 const DRIVERS = new Set(['memory', 'file']);
 const LEVELS = new Set(['debug', 'info', 'warn', 'error']);
+const MAX_CONFIG_CONCURRENCY = 64;
+const MAX_CONFIG_QUEUE_DEPTH = 100_000;
+const MAX_CONFIG_TIMEOUT_MS = 600_000;
+const MAX_CONFIG_DEPARTMENTS = 64;
+const MAX_CONFIG_EXCLUSIONS = 256;
 
 function fail(message: string): never {
   throw new VirError(message, {
@@ -110,7 +115,7 @@ function validateConfig(candidate: unknown): AppConfig {
     fail('Config.persistence.driver must be a valid driver');
   }
   const dirRaw = persistenceRaw['dir'];
-  if (typeof dirRaw !== 'string') fail('Config.persistence.dir must be a string');
+  if (typeof dirRaw !== 'string' || dirRaw.length > 4096) fail('Config.persistence.dir must be a string up to 4096 characters');
   const persistence = Object.freeze({
     driver: driverRaw as PersistenceConfig['driver'],
     dir: dirRaw,
@@ -139,6 +144,9 @@ function validateConfig(candidate: unknown): AppConfig {
     limitsRaw['defaultTimeoutMs'],
     'Config.limits.defaultTimeoutMs',
   );
+  if (maxTaskConcurrency > MAX_CONFIG_CONCURRENCY || maxQueueDepth > MAX_CONFIG_QUEUE_DEPTH || defaultTimeoutMs > MAX_CONFIG_TIMEOUT_MS) {
+    fail('Config.limits exceed supported resource bounds');
+  }
   const limits = Object.freeze({ maxTaskConcurrency, maxQueueDepth, defaultTimeoutMs });
 
   // providers
@@ -151,6 +159,7 @@ function validateConfig(candidate: unknown): AppConfig {
       providersRaw['defaultProviderId'],
       'Config.providers.defaultProviderId',
     );
+    if (defaultProviderId.length > 128) fail('Config.providers.defaultProviderId is too long');
   }
   let provider: ProviderConfig | undefined;
   if (providersRaw['provider'] !== undefined) {
@@ -174,6 +183,7 @@ function validateConfig(candidate: unknown): AppConfig {
     if (providerRaw['apiKeyEnv'] !== undefined) {
       apiKeyEnv = validateString(providerRaw['apiKeyEnv'], 'Config.providers.provider.apiKeyEnv');
     }
+    if ((baseUrl?.length ?? 0) > 2048 || (model?.length ?? 0) > 256 || (apiKeyEnv?.length ?? 0) > 128) fail('Config provider fields exceed supported length limits');
     if (kind === 'openai-compatible') {
       if (!baseUrl) fail('Config.providers.provider.baseUrl is required for openai-compatible');
       if (!apiKeyEnv) fail('Config.providers.provider.apiKeyEnv is required for openai-compatible');
@@ -197,6 +207,7 @@ function validateConfig(candidate: unknown): AppConfig {
     orgRaw['enabledDepartments'],
     'Config.org.enabledDepartments',
   );
+  if (enabledDepartments.length > MAX_CONFIG_DEPARTMENTS || enabledDepartments.some((item) => !item.trim() || item.length > 128)) fail('Config.org.enabledDepartments exceeds supported bounds');
   const org = Object.freeze({ enabledDepartments: Object.freeze(enabledDepartments) });
 
   // agent execution settings
@@ -227,7 +238,9 @@ function validateConfig(candidate: unknown): AppConfig {
       obj['severityThreshold'] = v;
     }
     if (s['exclusions'] !== undefined) {
-      obj['exclusions'] = Object.freeze(validateStringArray(s['exclusions'], 'Config.security.exclusions'));
+      const exclusions = validateStringArray(s['exclusions'], 'Config.security.exclusions');
+      if (exclusions.length > MAX_CONFIG_EXCLUSIONS || exclusions.some((item) => item.length > 512)) fail('Config.security.exclusions exceeds supported bounds');
+      obj['exclusions'] = Object.freeze(exclusions);
     }
     security = Object.freeze(obj) as unknown as SecurityConfig;
   }
@@ -324,8 +337,9 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
   // Validate env shape
   if (env !== undefined) {
     if (!isPlainObject(env)) fail('env must be a plain object');
+    if (Object.keys(env).length > 256) fail('env contains too many entries');
     for (const v of Object.values(env)) {
-      if (v !== undefined && typeof v !== 'string') fail('env values must be strings or undefined');
+      if (v !== undefined && (typeof v !== 'string' || v.length > 16_384)) fail('env values must be strings up to 16384 characters or undefined');
     }
   }
   // Validate file shape + unknown keys
