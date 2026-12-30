@@ -148,7 +148,11 @@ export function readSkill(root: string, name: string): SkillDetail | null {
   const { meta, body } = parseFrontmatter(raw);
   const files: string[] = [];
   try {
-    files.push(...fs.readdirSync(skill.dir).filter((f) => f !== 'SKILL.md').slice(0, MAX_SKILL_LISTED_FILES));
+    files.push(...fs.readdirSync(skill.dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name !== 'SKILL.md')
+      .map((entry) => entry.name)
+      .sort((left, right) => left.localeCompare(right))
+      .slice(0, MAX_SKILL_LISTED_FILES));
   } catch {}
   return {
     name: meta.name || skill.name,
@@ -166,11 +170,19 @@ export function loadSkill(root: string, name: string): SkillDetail | null {
 }
 
 export function readSkillFile(root: string, name: string, filePath: string): string | null {
+  if (typeof name !== 'string' || !name || name.length > 128 ||
+      typeof filePath !== 'string' || !filePath || filePath.length > 4_096 || filePath.includes('\\0')) return null;
+  // Reject traversal and absolute paths before resolving; this keeps the public
+  // API predictable across POSIX and Windows-style caller input.
+  const segments = filePath.split(/[\\/]+/);
+  if (path.isAbsolute(filePath) || /^[A-Za-z]:/.test(filePath) ||
+      segments.some((segment) => segment === '..' || segment === '')) return null;
   const skill = discoverSkills(root).find((s) => s.name === name);
   if (!skill) return null;
   const skillRoot = path.resolve(skill.dir);
-  const full = path.resolve(skillRoot, filePath);
-  if (!full.startsWith(skillRoot + path.sep) && full !== skillRoot) return null;
+  let full: string;
+  try { full = path.resolve(skillRoot, filePath); } catch { return null; }
+  if (!full.startsWith(skillRoot + path.sep)) return null;
   try {
     const realRoot = fs.realpathSync(skillRoot);
     const realFile = fs.realpathSync(full);
