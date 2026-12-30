@@ -100,6 +100,36 @@ describe('reasoning quality controller', () => {
     }
   });
 
+  it('recognizes broader test, build, and verification completion language', () => {
+    const claims = [
+      'The tests are passing.',
+      'The test suite is green.',
+      'The test run succeeded.',
+      'The build completed successfully.',
+      'Compilation succeeded.',
+      'Typecheck passed.',
+      'Verification successful.',
+      'All checks passed.',
+    ];
+    for (const draft of claims) {
+      const report = reviewReasoningQuality({ draft });
+      assert.equal(report.acceptable, false, draft);
+      assert.equal(report.dimensions.completionClaims, false, draft);
+    }
+  });
+
+  it('does not flag claims explicitly retracted immediately afterward', () => {
+    for (const draft of [
+      'Tests passed? No, they did not.',
+      'The build succeeded — not actually.',
+      'Verification successful? No, it failed.',
+    ]) {
+      const report = reviewReasoningQuality({ draft });
+      assert.equal(report.acceptable, true, draft);
+      assert.equal(report.dimensions.completionClaims, true, draft);
+    }
+  });
+
   it('detects Bangla and Banglish test, build, and verification claims without evidence', () => {
     for (const draft of ['সব টেস্ট পাস করেছে।', 'shob test pass', 'বিল্ড সফলভাবে সম্পন্ন', 'verify hoyeche']) {
       const report = reviewReasoningQuality({ draft });
