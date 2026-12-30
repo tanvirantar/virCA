@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendBoundedJsonLine, loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicJsonFile, writeNormalizedAuthFile } from '../src/session.js';
+import { appendBoundedJsonLine, loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, readBoundedBufferFile, readBoundedJsonFile, readBoundedTextFile, writeAtomicBufferFile, writeAtomicJsonFile, writeNormalizedAuthFile } from '../src/session.js';
 
 describe('provider auth file safety', () => {
   it('rejects symlinked auth files and symlinked parent directories', () => {
@@ -41,6 +41,25 @@ describe('provider auth file safety', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('writes and reads bounded binary files atomically without following symlinks', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-binary-safe-'));
+    const target = path.join(root, 'image.bin');
+    const outside = path.join(root, 'outside.bin');
+    try {
+      writeAtomicBufferFile(target, Buffer.from('safe'), 16);
+      assert.equal(readBoundedBufferFile(target, 16)?.toString(), 'safe');
+      assert.throws(() => writeAtomicBufferFile(target, Buffer.alloc(32), 16), /write limit/);
+      assert.equal(readBoundedBufferFile(target, 16)?.toString(), 'safe');
+      fs.writeFileSync(outside, 'private');
+      const linked = path.join(root, 'linked.bin');
+      fs.symlinkSync(outside, linked);
+      assert.throws(() => writeAtomicBufferFile(linked, Buffer.from('bad'), 16), /unsafe file/);
+      assert.equal(readBoundedBufferFile(linked, 16), null);
+      assert.equal(fs.readFileSync(outside, 'utf8'), 'private');
+      if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
   it('reads bounded text without following symlinks and appends bounded JSON lines', () => {
