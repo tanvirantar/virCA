@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createWebServer, normalizeLegacyWebSession, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
 import { readBoundedJsonFile } from '../src/session.js';
 
+const webSource = fs.readFileSync(new URL('../src/web.ts', import.meta.url), 'utf8');
+
 describe('@virca/cli - agent settings API', () => {
   it('rejects invalid Web UI ports before starting runtime resources', async () => {
     for (const port of [-1, 65_536, 1.5, Number.NaN]) {
@@ -390,11 +392,14 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(ui, /let imageUploadInProgress = false/);
       assert.match(ui, /imageUploadInProgress = true/);
       assert.match(ui, /The browser could not prepare the image reader/);
-      assert.match(source, /The attached image reference is invalid/);
-      assert.match(source, /The attached image is no longer available/);
-      assert.match(source, /The attached image could not be read safely/);
-      assert.match(source, /no longer matches its image format/);
-      assert.match(source, /validSignature/);
+      assert.match(webSource, /The attached image reference is invalid/);
+      assert.match(webSource, /The attached image is no longer available/);
+      assert.match(webSource, /The attached image could not be read safely/);
+      assert.match(webSource, /no longer matches its image format/);
+      assert.match(webSource, /validSignature/);
+      assert.match(webSource, /Invalid request URL/);
+      assert.match(webSource, /fallbackAttempts < 20/);
+      assert.match(webSource, /Web UI port must be an integer between 0 and 65535/);
       assert.match(ui, /imageUploadInProgress = false; inp\.disabled = false/);
       assert.match(ui, /Please wait for the image upload to finish before sending this message/);
       assert.match(ui, /maxQueuedMessages = 20/);
