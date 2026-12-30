@@ -420,6 +420,10 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /The attached image is no longer available/);
       assert.match(webSource, /The attached image could not be read safely/);
       assert.match(webSource, /Request body must be a JSON object/);
+      assert.match(webSource, /Prompt must be text/);
+      assert.match(webSource, /Prompt exceeds the 1,000,000 character limit/);
+      assert.match(webSource, /Mode must be either plan or build/);
+      assert.match(webSource, /Thinking option must be at most 128 characters/);
       assert.match(webSource, /reqImages\.length > 4/);
       assert.match(webSource, /valid base64 data/);
       assert.match(webSource, /imageBytes > 8 \* 1_048_576/);
