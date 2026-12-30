@@ -881,6 +881,31 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects exports whose aggregate value count exceeds the import budget', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-export-total-budget-'));
+    try {
+      const ids = Array.from({ length: 6 }, (_, index) => 'record-' + index);
+      const values = new Map<string, Record<string, number>>();
+      for (const id of ids) {
+        const value: Record<string, number> = {};
+        for (let index = 0; index < 17_000; index++) value['field-' + index] = index;
+        values.set(id, value);
+      }
+      const store = {
+        collections: () => ['items'],
+        ids: () => ids,
+        get: (_collection: string, id: string) => values.get(id),
+      } as unknown as Parameters<typeof exportSnapshot>[0]['store'];
+      assert.throws(
+        () => exportSnapshot({ store, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(existsSync(join(dir, 'snapshot.json')), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects non-JSON scalar values instead of silently changing them', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-scalar-safety-'));
     try {
