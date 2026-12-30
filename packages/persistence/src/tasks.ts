@@ -251,9 +251,11 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       }
       if (input.status === 'completed' && input.result === undefined) fail('INVALID_TASK_RESULT', 'Completed tasks require a result');
       if (input.status === 'completed') {
-        const activeChildren = options.store.list(COLLECTION).map(validateTask)
-          .filter((task) => task.parentTaskId === id && !['completed', 'failed', 'cancelled'].includes(task.status));
-        if (activeChildren.length) fail('TASK_CHILDREN_ACTIVE', 'Cannot complete task while child tasks remain non-terminal', 'conflict');
+        const children = options.store.list(COLLECTION).map(validateTask)
+          .filter((task) => task.parentTaskId === id);
+        if (children.some((task) => task.status !== 'completed')) {
+          fail('TASK_CHILDREN_INCOMPLETE', 'Cannot complete a parent task until every child has completed successfully', 'conflict');
+        }
       }
       if (input.status === 'failed' && (!input.error || typeof input.error.message !== 'string' || !input.error.message.trim())) {
         fail('INVALID_TASK_ERROR', 'Failed tasks require an error message');
