@@ -321,7 +321,10 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const task = read(id);
       if (task.status !== 'running') fail('LEASE_TASK_NOT_RUNNING', 'Only running tasks can be leased', 'conflict');
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
-      if (task.executionLease && task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
+      if (task.executionLease) {
+        if (task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
+        fail('TASK_LEASE_EXPIRED_REQUIRES_REVIEW', 'Expired worker leases must be reaped and explicitly reviewed before reassignment', 'conflict');
+      }
       const timestamp = now();
       return save({ ...task, executionLease: { workerId: workerId.trim(), token: randomUUID(), expiresAt: timestamp + ttlMs } }, task.revision);
     },
