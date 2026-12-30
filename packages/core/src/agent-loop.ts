@@ -134,6 +134,10 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
+function notifyObserver(callback: (() => void) | undefined): void {
+  try { callback?.(); } catch { /* UI/telemetry observers must not alter execution outcomes */ }
+}
+
 function readSteeringMessages(source?: () => string[]): string[] {
   if (typeof source !== 'function') return [];
   let pending: unknown;
@@ -693,7 +697,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
           persistNewMessages();
           transcript.push({ role: 'tool', tool_call_id: skipped.id, content });
           toolCalls.push({ id: skipped.id, name: skipped.name, arguments: {}, result });
-          if (options.onToolResult) options.onToolResult(skipped.name, result);
+          notifyObserver(options.onToolResult ? () => options.onToolResult!(skipped.name, result) : undefined);
         }
         steeringInterruptedToolBatch = true;
         break;
@@ -706,7 +710,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
         toolCalls.push({ id: call.id, name, arguments: {}, result: r });
-        if (options.onToolResult) options.onToolResult(name, r);
+        notifyObserver(options.onToolResult ? () => options.onToolResult!(name, r) : undefined);
         break;
       }
       // A provider response may arrive just as the user cancels the run.
@@ -740,10 +744,10 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         persistNewMessages();
         transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
         toolCalls.push({ id: call.id, name, arguments: {}, result });
-        if (options.onToolResult) options.onToolResult(name, result);
+        notifyObserver(options.onToolResult ? () => options.onToolResult!(name, result) : undefined);
         continue;
       }
-      if (options.onToolCall) options.onToolCall(name, args);
+      notifyObserver(options.onToolCall ? () => options.onToolCall!(name, args) : undefined);
 
       const tool = toolByName.get(name) ?? (handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
       if (!tool) {
@@ -813,7 +817,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
           persistNewMessages();
           transcript.push({ role: 'tool', tool_call_id: skipped.id, content });
           toolCalls.push({ id: skipped.id, name: skipped.name, arguments: {}, result: skippedResult });
-          if (options.onToolResult) options.onToolResult(skipped.name, skippedResult);
+          notifyObserver(options.onToolResult ? () => options.onToolResult!(skipped.name, skippedResult) : undefined);
         }
         steeringInterruptedToolBatch = true;
         break;
