@@ -5,7 +5,7 @@ import { UI_COLORS, UI_BORDERS } from '@virca/experience-department';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
-import { normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from './session.js';
+import { loadNormalizedAuthFile, writeNormalizedAuthFile } from './session.js';
 
 const VERSION = '0.3.6';
 
@@ -13,17 +13,7 @@ export interface WebOptions { port?: number; dir?: string; }
 
 function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
 function loadAuth(): any {
-  const filePath = authPath();
-  const raw = readBoundedAuthFile(filePath);
-  const normalized = normalizeAuth(raw);
-  if (normalized && raw && (
-    !Array.isArray(raw.providers) ||
-    raw.combos === undefined ||
-    raw.disabledModels === undefined
-  )) {
-    try { writeNormalizedAuthFile(filePath, normalized); } catch { /* keep the in-memory normalized settings usable */ }
-  }
-  return normalized;
+  return loadNormalizedAuthFile(authPath());
 }
 function saveAuth(data: any): void {
   writeNormalizedAuthFile(authPath(), data);
