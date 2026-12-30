@@ -220,6 +220,12 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                     throw Object.assign(new Error('Worker lease lost at result handoff'), { name: 'LeaseLostError', cause: err });
                   }
                 }
+                // A worker may resolve concurrently with parent cancellation or timeout.
+                // Re-check both terminal signals before validating or publishing its output.
+                if (timedOut) throw new Error('timeout');
+                if (input.signal?.aborted || controller.signal.aborted) {
+                  throw Object.assign(new Error('Worker cancelled before result handoff'), { name: 'AbortError' });
+                }
                 if (res && typeof res === 'object' && res !== null && 'status' in (res as Record<string, unknown>)) {
                   try {
                     validateWorkerResult(res);
