@@ -13,6 +13,7 @@ import { VirError } from './errors.js';
 import { textToPdf } from './pdf.js';
 
 export const PATH_CONFINEMENT_ERROR_CODE = 'PATH_CONFINEMENT_VIOLATION';
+const MAX_SAFE_WRITE_BYTES = 16 * 1_048_576;
 
 export interface SafeFileWriteOptions {
   encoding?: BufferEncoding;
@@ -143,10 +144,16 @@ function writeFileSyncSafe(
   options: SafeFileWriteOptions = {},
 ): string {
   const target = resolveConfinedPath(root, filePath);
+  const rootReal = resolveProjectRoot(root);
   const recursive = options.recursive ?? true;
   let finalContent = content;
   if (typeof content === 'string' && String(filePath).toLowerCase().endsWith('.pdf')) {
     finalContent = textToPdf(content);
+  }
+  if (Buffer.byteLength(finalContent) > MAX_SAFE_WRITE_BYTES) {
+    throw new PathConfinementError(`File content exceeds the ${MAX_SAFE_WRITE_BYTES}-byte write limit`, {
+      root: rootReal, requestedPath: filePath, resolvedPath: target,
+    });
   }
 
   const denyOverwrite =
@@ -167,7 +174,30 @@ function writeFileSyncSafe(
   if (recursive) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
   }
-  fs.writeFileSync(target, finalContent, (finalContent instanceof Buffer) ? undefined : (options.encoding ?? 'utf8'));
+  let realParent: string;
+  try { realParent = fs.realpathSync(path.dirname(target)); } catch {
+    throw new PathConfinementError('Parent directory is not available for a safe write', {
+      root: rootReal, requestedPath: filePath, resolvedPath: target,
+    });
+  }
+  const parentRelative = path.relative(rootReal, realParent);
+  if (parentRelative === '..' || parentRelative.startsWith('..' + path.sep) || path.isAbsolute(parentRelative)) {
+    throw new PathConfinementError('Parent directory escapes project root', {
+      root: rootReal, requestedPath: filePath, resolvedPath: realParent,
+    });
+  }
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    fs.writeFileSync(descriptor, finalContent, finalContent instanceof Buffer ? undefined : (options.encoding ?? 'utf8'));
+  } catch (error) {
+    throw new PathConfinementError('Unable to safely write the requested file', {
+      root: rootReal, requestedPath: filePath, resolvedPath: target,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
   return target;
 }
 
