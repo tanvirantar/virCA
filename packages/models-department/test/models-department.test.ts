@@ -1198,3 +1198,40 @@ describe('@virca/models-department', () => {
     assert.ok(durable.get(child.id)!.executionLease!.expiresAt > time);
     assert.throws(() => createDurableWorkerLeaseGuard(durable, leased, 'other-worker', 3000), VirError);
   });
+
+
+  it('claims independent ready subtasks exclusively across competing schedulers', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const backing = createMemoryStore();
+    const schedulerA = createTaskStore({ store: backing });
+    const schedulerB = createTaskStore({ store: backing });
+    const plan = decomposeTask({ taskId: 'parallel-exclusive-claims', subtasks: [
+      { id: 'independent-a' }, { id: 'independent-b' }, { id: 'dependent', dependsOn: ['independent-a'] },
+    ] });
+    const created = createDurableOrchestration({ plan, store: schedulerA });
+    startDurableOrchestration(schedulerA, created.parent.id);
+    const first = claimReadyDurableSubtasks(schedulerA, created.parent.id, 1, 'scheduler-a', 5000);
+    const second = claimReadyDurableSubtasks(schedulerB, created.parent.id, 2, 'scheduler-b', 5000);
+    assert.equal(first.length, 1);
+    assert.equal(second.length, 1);
+    assert.notEqual(first[0]!.id, second[0]!.id);
+    assert.ok(first[0]!.executionLease?.token);
+    assert.ok(second[0]!.executionLease?.token);
+    assert.equal(readyDurableSubtasks(schedulerA, created.parent.id).length, 0);
+    assert.equal(schedulerA.get(created.subtaskTaskIds.dependent!)?.status, 'queued');
+  });
+
+  it('does not steal an active lease during competing scheduler claims', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const backing = createMemoryStore();
+    const schedulerA = createTaskStore({ store: backing });
+    const schedulerB = createTaskStore({ store: backing });
+    const plan = decomposeTask({ taskId: 'lease-contention-retry', subtasks: [{ id: 'exclusive' }] });
+    const created = createDurableOrchestration({ plan, store: schedulerA });
+    startDurableOrchestration(schedulerA, created.parent.id);
+    const claim = claimReadyDurableSubtasks(schedulerA, created.parent.id, 1, 'owner-a', 5000)[0]!;
+    assert.throws(() => schedulerB.claimExecutionLease(claim.id, 'owner-b', 5000),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_LEASE_HELD');
+    assert.equal(schedulerB.get(claim.id)?.executionLease?.workerId, 'owner-a');
+    assert.equal(schedulerB.get(claim.id)?.status, 'running');
+  });
