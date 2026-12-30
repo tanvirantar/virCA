@@ -303,6 +303,22 @@ describe('context manager', () => {
   });
 
 
+
+  it('does not summarize negated status statements as current errors or pending work', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'Review the deployment status.' },
+      { role: 'assistant', content: 'No errors remain; the deployment is not blocked and work is not pending.' },
+      ...Array.from({ length: 10 }, (_, index) => ({ role: 'assistant', content: 'Additional review note ' + index })),
+      { role: 'user', content: 'Summarize the current status.' },
+    ];
+    const result = compactHistory(messages, { keepLast: 2 });
+    const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
+    const errors = summary.split('Open errors or blockers mentioned:')[1]?.split('Recent assistant responses')[0] ?? '';
+    const pending = summary.split('Potentially unfinished work')[1]?.split('Open errors or blockers')[0] ?? '';
+    assert.doesNotMatch(errors, /No errors remain|not blocked|not pending/);
+    assert.doesNotMatch(pending, /not pending/);
+  });
+
   it('does not misclassify negated completion or blocker statements in the long-horizon ledger', () => {
     const state = trackLongHorizonState([
       { role: 'user', content: 'Finish the deployment.' },
