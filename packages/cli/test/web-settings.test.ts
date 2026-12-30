@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWebServer } from '../src/web.js';
+import { createWebServer, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
 
 describe('@virca/cli - agent settings API', () => {
   it('reads the default tool budget and persists custom and unlimited selections', async () => {
@@ -261,6 +261,36 @@ describe('@virca/cli - agent settings API', () => {
       web.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+
+  it('keeps OAuth credentials private in API results and validates stored connection records', () => {
+    const result = publicOAuthResult({
+      status: 'ok',
+      accessToken: 'must-not-leak',
+      tokens: { accessToken: 'secret-access', refreshToken: 'secret-refresh' },
+      pending: { deviceCode: 'device-secret', userCode: 'ABCD-EFGH', verifier: 'pkce-secret' },
+      verificationUri: 'https://example.invalid/device',
+    });
+    assert.equal(result.status, 'ok');
+    assert.equal(result.verificationUri, 'https://example.invalid/device');
+    assert.equal(result.pending.deviceCode, true);
+    assert.equal(result.pending.userCode, 'ABCD-EFGH');
+    assert.equal('tokens' in result, false);
+    assert.equal('accessToken' in result, false);
+    assert.equal('verifier' in result.pending, false);
+    assert.equal(JSON.stringify(result).includes('secret-access'), false);
+    assert.equal(JSON.stringify(result).includes('secret-refresh'), false);
+    assert.equal(JSON.stringify(result).includes('device-secret'), false);
+
+    const normalized = normalizeOAuthConnections({
+      valid: { accessToken: 'access', refreshToken: 'refresh', expiresAt: 1234, savedAt: 1000 },
+      oversized: { accessToken: 'x'.repeat(8193) },
+      invalidExpiry: { accessToken: 'access', expiresAt: -1 },
+      invalidId: { accessToken: 'access' },
+    });
+    assert.deepEqual(Object.keys(normalized), ['valid']);
+    assert.equal(normalized.valid.refreshToken, 'refresh');
   });
 
 });
