@@ -1134,6 +1134,33 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects overlong collection names and root structures exceeding the total value budget', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-root-budget-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const target = createMemoryStore();
+      target.put('items', 'existing', { keep: true });
+      const longCollection = { formatVersion: 1, ['c'.repeat(513)]: {} };
+      writeFileSync(snapshotPath, JSON.stringify(longCollection), 'utf8');
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      const tooManyValues: Record<string, unknown> = { formatVersion: 1 };
+      const collection: Record<string, unknown> = {};
+      for (let index = 0; index < 100_000; index++) collection['record-' + index] = { value: index };
+      tooManyValues['items'] = collection;
+      writeFileSync(snapshotPath, JSON.stringify(tooManyValues), 'utf8');
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.get('items', 'existing'), { keep: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('validates every snapshot collection before applying any record', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-validation-'));
     const snapshotPath = join(dir, 'invalid-late-collection.json');
