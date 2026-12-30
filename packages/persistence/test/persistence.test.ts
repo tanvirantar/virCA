@@ -826,6 +826,135 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects non-JSON scalar values instead of silently changing them', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-scalar-safety-'));
+    try {
+      for (const [id, value] of [
+        ['bigint', 1n],
+        ['function', () => true],
+        ['symbol', Symbol('value')],
+        ['nan', Number.NaN],
+        ['infinity', Number.POSITIVE_INFINITY],
+      ] as const) {
+        const source = createMemoryStore();
+        source.put('items', id, { value });
+        assert.throws(
+          () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
+          (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects non-plain objects that JSON would serialize lossily', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-object-safety-'));
+    try {
+      for (const [id, value] of [['date', new Date()], ['map', new Map([['key', 'value']])]] as const) {
+        const source = createMemoryStore();
+        source.put('items', id, { value });
+        assert.throws(
+          () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
+          (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects accessors without invoking getters during export', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-accessor-'));
+    try {
+      let getterCalls = 0;
+      const value = Object.defineProperty({}, 'secret', { enumerable: true, get() { getterCalls++; return 'hidden'; } });
+      const source = createMemoryStore();
+      source.put('items', 'accessor', value);
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(getterCalls, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects sparse arrays and arrays with extra properties', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-array-shape-'));
+    try {
+      const sparse: unknown[] = [];
+      sparse.length = 2;
+      const extra: unknown[] & { label?: string } = ['safe'];
+      extra.label = 'silently omitted by JSON';
+      for (const [id, value] of [['sparse', sparse], ['extra', extra]] as const) {
+        const source = createMemoryStore();
+        source.put('items', id, { value });
+        assert.throws(
+          () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
+          (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects symbol-keyed properties and oversized object containers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-object-limits-'));
+    try {
+      const symbolValue = { visible: true, [Symbol('hidden')]: 'not exported' };
+      const largeValue: Record<string, number> = {};
+      for (let index = 0; index < 20_001; index++) largeValue[`key-${index}`] = index;
+      for (const [id, value] of [['symbol-key', symbolValue], ['large-object', largeValue]] as const) {
+        const source = createMemoryStore();
+        source.put('items', id, value);
+        assert.throws(
+          () => exportSnapshot({ store: source, path: join(dir, `${id}.json`) }),
+          (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rechecks shared object references at their deepest serialized path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-shared-depth-'));
+    try {
+      const shared: Record<string, unknown> = {};
+      let cursor = shared;
+      for (let index = 0; index < 63; index++) {
+        const next: Record<string, unknown> = {};
+        cursor['next'] = next;
+        cursor = next;
+      }
+      const source = createMemoryStore();
+      source.put('items', 'shared-depth', { shallow: shared, deep: { a: { b: shared } } });
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects overlong nested property names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-key-length-'));
+    try {
+      const source = createMemoryStore();
+      source.put('items', 'long-key', { ['x'.repeat(513)]: true });
+      assert.throws(
+        () => exportSnapshot({ store: source, path: join(dir, 'snapshot.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects excessively nested snapshot values during export', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-depth-limit-'));
     try {
