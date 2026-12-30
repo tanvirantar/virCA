@@ -1465,6 +1465,70 @@ export async function runDurableOrchestration(
   }) as RunDurableOrchestrationResult;
 }
 
+/** Reconcile parent lifecycle from durable child records without dispatching work.
+ * Active children are never fenced; callers can invoke this again after their
+ * owners persist handoff or failure. No failed/interrupted child is retried here.
+ */
+export interface DurableOrchestrationReconciliation {
+  readonly parent: import('@virca/persistence').TaskRecord;
+  readonly status: DurableOrchestrationStatus;
+  readonly finalized: boolean;
+  readonly reason: 'waiting_for_workers' | 'completed' | 'failed' | 'interrupted' | 'pending_review';
+}
+
+export function reconcileDurableOrchestration(
+  store: import('@virca/persistence').TaskStore,
+  parentTaskId: string,
+): DurableOrchestrationReconciliation {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) {
+    fail('task store and parent task id are required');
+  }
+  const initial = inspectDurableOrchestration(store, parentTaskId);
+  if (initial.parent.status !== 'running') {
+    fail('only a running orchestration can be reconciled');
+  }
+  if (initial.running.length > 0) {
+    return freezeCopy({
+      parent: initial.parent, status: initial, finalized: false,
+      reason: 'waiting_for_workers' as const,
+    }) as DurableOrchestrationReconciliation;
+  }
+  if (initial.canComplete) {
+    const parent = completeDurableOrchestration(store, parentTaskId, {
+      completedSubtasks: initial.completed.length,
+      results: initial.completed.map((task) => ({ taskId: task.id, result: task.result })),
+    });
+    const status = inspectDurableOrchestration(store, parentTaskId);
+    return freezeCopy({ parent, status, finalized: true, reason: 'completed' as const }) as DurableOrchestrationReconciliation;
+  }
+  if (initial.interrupted.length > 0 && initial.failed.length === 0 && initial.cancelled.length === 0) {
+    const parent = store.transition(parentTaskId, {
+      status: 'interrupted',
+      expectedRevision: initial.parent.revision,
+      reason: 'all active workers settled; interrupted child work requires explicit recovery review',
+    });
+    const status = inspectDurableOrchestration(store, parentTaskId);
+    return freezeCopy({ parent, status, finalized: true, reason: 'interrupted' as const }) as DurableOrchestrationReconciliation;
+  }
+  if (initial.failed.length > 0 || initial.cancelled.length > 0) {
+    const parent = store.transition(parentTaskId, {
+      status: 'failed',
+      expectedRevision: initial.parent.revision,
+      error: {
+        message: 'Orchestration has failed or cancelled children; inspect records and explicitly authorize retries',
+        retryable: true,
+      },
+      reason: 'all active workers settled; failed child outcomes require reviewed recovery',
+    });
+    const status = inspectDurableOrchestration(store, parentTaskId);
+    return freezeCopy({ parent, status, finalized: true, reason: 'failed' as const }) as DurableOrchestrationReconciliation;
+  }
+  return freezeCopy({
+    parent: initial.parent, status: initial, finalized: false,
+    reason: 'pending_review' as const,
+  }) as DurableOrchestrationReconciliation;
+}
+
 /** Explicitly complete the parent after all children reach terminal states. */
 export function completeDurableOrchestration(
   store: import('@virca/persistence').TaskStore,
