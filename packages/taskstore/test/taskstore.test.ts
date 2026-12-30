@@ -507,6 +507,36 @@ describe('@virca/taskstore - store', () => {
     assert.equal(authorized.state, 'ready');
   });
 
+  it('recovers tasks without exceeding progress limits or rewriting malformed history', () => {
+    const fullStore = createMemoryStore();
+    const fullTasks = createTaskStore({ store: fullStore, clock: () => 3000 });
+    const full = fullTasks.create({ assignmentId: 'full-progress', department: 'engineering', capability: 'build', correlationId: 'recovery' });
+    fullTasks.setState(full.id, 'ready');
+    fullTasks.setState(full.id, 'running');
+    const fullRecord = fullStore.get('tasks', full.id) as any;
+    fullRecord.progress = Array.from({ length: 10_000 }, (_, index) => ({ at: index, message: 'event' }));
+    fullStore.put('tasks', full.id, fullRecord);
+    fullTasks.recoverOnStartup();
+    const recoveredFull = fullTasks.get(full.id)!;
+    assert.equal(recoveredFull.state, 'blocked');
+    assert.equal(recoveredFull.progress.length, 10_000);
+    assert.match((recoveredFull.resumeState as any).recovery.progressNotice, /history was preserved/);
+
+    const malformedStore = createMemoryStore();
+    const malformedTasks = createTaskStore({ store: malformedStore, clock: () => 4000 });
+    const malformed = malformedTasks.create({ assignmentId: 'malformed-progress', department: 'engineering', capability: 'build', correlationId: 'recovery' });
+    malformedTasks.setState(malformed.id, 'ready');
+    malformedTasks.setState(malformed.id, 'running');
+    const malformedRecord = malformedStore.get('tasks', malformed.id) as any;
+    malformedRecord.progress = null;
+    malformedStore.put('tasks', malformed.id, malformedRecord);
+    malformedTasks.recoverOnStartup();
+    const recoveredMalformed = malformedTasks.get(malformed.id)!;
+    assert.equal(recoveredMalformed.state, 'blocked');
+    assert.equal(recoveredMalformed.progress, null);
+    assert.match((recoveredMalformed.resumeState as any).recovery.progressNotice, /malformed/);
+  });
+
   it('recoverOnStartup moves running tasks to blocked', () => {
     const store = createMemoryStore();
     const ts = createTaskStore({ store, clock: () => 1000 });
