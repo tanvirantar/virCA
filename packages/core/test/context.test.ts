@@ -150,6 +150,7 @@ describe('context manager', () => {
     const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
     assert.match(summary, /later user correction exists in the retained conversation/);
     assert.match(summary, /historical only/);
+    assert.match(summary, /do not reactivate superseded constraints/);
     const activeConstraints = summary.split('Explicit user constraints')[1]?.split('Decisions and implementation direction')[0] ?? '';
     assert.match(activeConstraints, /JSON format/);
     assert.doesNotMatch(activeConstraints, /CSV format/);
