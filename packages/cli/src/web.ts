@@ -3462,7 +3462,30 @@ if(typeof d.contextPercent==='number'){ contextPercent=d.contextPercent; }
 updateFooter();
 if(!gotReply){ const tr=workRows.get('thinking'); if(tr){ const icon=tr.querySelector('.workicon'); if(icon){ icon.textContent='✗'; icon.style.color='#f85149'; } } addMsg('system', d.error || 'No reply received from provider.'); }
 if(dedupedDiffs.length){ renderDiffs(dedupedDiffs); } refreshState(); updateDrawer(); stopRun(); if(_resolveRun){ _resolveRun(); _resolveRun=null; } });
-  es.addEventListener('error',e=>{let msg='Run failed.'; try{const d=JSON.parse(e.data); if(d&&d.message) msg=d.message; if(d&&d.details && typeof d.details==='string' && d.details!=='logs' && !String(msg).includes(d.details)) msg=msg+' '+d.details;}catch{} if(!msg || msg==='Run failed.') { try { if(e && e.message) msg=e.message; } catch {} } const m=addMsg('system',''); const box=m.querySelector('div'); if(box){ box.textContent=''; const span=document.createElement('span'); span.textContent=msg+' '; box.appendChild(span); const link=document.createElement('a'); link.href='#'; link.textContent='Details'; link.onclick=(ev)=>{ev.preventDefault(); try { alert(msg); } catch {} nav('logs');}; box.appendChild(link);} stopRun(); if(_resolveRun){ _resolveRun(); _resolveRun=null; } });
+  let reconnectNoticeShown=false;
+  es.addEventListener('error',e=>{
+    let serverError=null;
+    try { if(e && typeof e.data==='string' && e.data) serverError=JSON.parse(e.data); } catch {}
+    if(!serverError && es && es.readyState!==EventSource.CLOSED){
+      if(!reconnectNoticeShown){
+        reconnectNoticeShown=true;
+        addMsg('system','Connection interrupted. virCA is trying to reconnect; this run has not been marked as failed.');
+      }
+      return;
+    }
+    let msg=(serverError && serverError.message) || 'Run failed.';
+    if(serverError && typeof serverError.details==='string' && serverError.details!=='logs' && !String(msg).includes(serverError.details)) msg=msg+' '+serverError.details;
+    const m=addMsg('system',''); const box=m.querySelector('div');
+    if(box){
+      box.textContent='';
+      const span=document.createElement('span'); span.textContent=msg+' '; box.appendChild(span);
+      const link=document.createElement('a'); link.href='#'; link.textContent='Details';
+      link.onclick=(ev)=>{ev.preventDefault(); try { alert(msg); } catch {} nav('logs');};
+      box.appendChild(link);
+    }
+    stopRun();
+    if(_resolveRun){ _resolveRun(); _resolveRun=null; }
+  });
   await runDone;
 }
 const __msgQueue=[];
