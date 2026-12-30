@@ -149,8 +149,8 @@ function summarizeMessages(messages: ContextMessage[], stateMessages: ContextMes
     if (message.metadata?.contextualReference === true) continue;
     const content = messageText(message).trim();
     if (!content) continue;
-    if (/\b(error|failed|failure|exception|blocked)\b/i.test(content)) errors.push(content.slice(0, 220));
-    if (message.role === 'assistant' && /(?:\b(?:pending|not yet|still need(?:s)?|remaining work|next step|unfinished|incomplete|awaiting)\b|(?:এখনো বাকি|বাকি আছে|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ))/i.test(content)) {
+    if (belongsToCurrentGoal && /\b(error|failed|failure|exception|blocked)\b/i.test(content)) errors.push(content.slice(0, 220));
+    if (belongsToCurrentGoal && message.role === 'assistant' && /(?:\b(?:pending|not yet|still need(?:s)?|remaining work|next step|unfinished|incomplete|awaiting)\b|(?:এখনো বাকি|বাকি আছে|পরের ধাপ|এখনো হয়নি|অসম্পূর্ণ))/i.test(content)) {
       const line = content.slice(0, 320);
       if (!pendingWork.includes(line)) pendingWork.push(line);
     }
