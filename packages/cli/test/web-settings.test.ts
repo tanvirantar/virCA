@@ -38,6 +38,40 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('returns a clear client error for malformed JSON request bodies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-malformed-json-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const response = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: '{"maxToolCalls":',
+      });
+      assert.equal(response.status, 400);
+      assert.match((await response.json() as any).error, /valid JSON/i);
+      assert.equal(fs.existsSync(path.join(dir, 'virCA.config.json')), false);
+    } finally {
+      web.close();
+    }
+  });
+
+  it('rejects oversized request bodies before parsing or applying settings', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-large-body-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const response = await fetch(`http://127.0.0.1:${web.port}/api/settings/agent?token=${web.token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ maxToolCalls: 125, padding: 'x'.repeat(24 * 1024 * 1024) }),
+      });
+      assert.equal(response.status, 413);
+      assert.match((await response.json() as any).error, /24 MiB limit/i);
+      assert.equal(fs.existsSync(path.join(dir, 'virCA.config.json')), false);
+    } finally {
+      web.close();
+    }
+  });
+
   it('rejects invalid tool limits without writing configuration', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-invalid-'));
     const web = await createWebServer({ port: 0, dir });
