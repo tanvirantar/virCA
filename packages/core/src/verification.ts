@@ -9,6 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runShellCommand } from './safe-shell.js';
 
+const MAX_VERIFICATION_COMMANDS = 64;
+const MAX_VERIFICATION_COMMAND_LENGTH = 16_384;
+const MAX_VERIFICATION_TIMEOUT_MS = 600_000;
+
 export interface VerificationCommandSpec {
   name: string;
   command: string | null;
@@ -97,6 +101,15 @@ export function detectVerificationCommands(root: unknown, options?: { scripts?: 
 }
 
 export function runVerificationCommand(root: unknown, spec: VerificationCommandSpec, options?: { timeoutMs?: number }): VerificationCommandResult {
+  if (!spec || typeof spec !== 'object' || typeof spec.name !== 'string' || !spec.name.trim() || spec.name.length > 128 ||
+      (spec.command !== null && spec.command !== undefined && (typeof spec.command !== 'string' || !spec.command.trim() || spec.command.length > MAX_VERIFICATION_COMMAND_LENGTH)) ||
+      (spec.reason !== undefined && typeof spec.reason !== 'string')) {
+    throw new Error('Verification command specification is invalid');
+  }
+  const timeoutMs = options?.timeoutMs ?? 120_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_VERIFICATION_TIMEOUT_MS) {
+    throw new Error(`Verification timeout must be an integer between 1 and ${MAX_VERIFICATION_TIMEOUT_MS} ms`);
+  }
   const safeRoot = path.resolve(String(root));
   const startedAt = new Date().toISOString();
   const start = Date.now();
@@ -117,7 +130,7 @@ export function runVerificationCommand(root: unknown, spec: VerificationCommandS
     };
   }
   try {
-    const res = runShellCommand({ command: spec.command, cwd: safeRoot, root: safeRoot, timeoutMs: options?.timeoutMs ?? 120000 });
+    const res = runShellCommand({ command: spec.command, cwd: safeRoot, root: safeRoot, timeoutMs });
     const endedAt = new Date().toISOString();
     const status = res.exitCode === 0 ? 'passed' : 'failed';
     return {
@@ -155,6 +168,16 @@ export function runVerification(root: unknown, options?: { timeoutMs?: number; c
   const startedAt = new Date().toISOString();
   const start = Date.now();
   const specs = options?.commands ?? detectVerificationCommands(safeRoot);
+  if (!Array.isArray(specs) || specs.length > MAX_VERIFICATION_COMMANDS) {
+    throw new Error(`Verification accepts at most ${MAX_VERIFICATION_COMMANDS} commands`);
+  }
+  const names = new Set<string>();
+  for (const spec of specs) {
+    if (!spec || typeof spec.name !== 'string' || names.has(spec.name)) {
+      throw new Error('Verification command names must be valid and unique');
+    }
+    names.add(spec.name);
+  }
   const results = specs.map((spec) => runVerificationCommand(safeRoot, spec, options));
   const failedChecks = results.filter((r) => r.status === 'failed').map((r) => r.name);
   const unknown = results.some((r) => r.status === 'unknown' || r.status === 'partial');
