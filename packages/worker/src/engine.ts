@@ -234,6 +234,10 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                     error = err instanceof VirError ? err : new VirError('Malformed worker output', { code: 'INVALID_OUTPUT', category: 'validation', retryable: false, cause: err });
                   }
                 }
+                if (timedOut) throw new Error('timeout');
+                if (input.signal?.aborted || controller.signal.aborted) {
+                  throw Object.assign(new Error('Worker cancelled before result publication'), { name: 'AbortError' });
+                }
                 if (status === 'success') output = res;
               }
             } catch (err) {
