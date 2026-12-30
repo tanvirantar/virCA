@@ -374,6 +374,10 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(ui, /async function processOne\(p, imageIdForRun\)/);
       assert.match(ui, /__msgQueue\.push\(\{ prompt: p, imageId: imageIdForMessage \}\)/);
       assert.match(ui, /await processOne\(next\.prompt, next\.imageId\)/);
+      assert.match(ui, /let imageUploadInProgress = false/);
+      assert.match(ui, /imageUploadInProgress = true/);
+      assert.match(ui, /imageUploadInProgress = false; inp\.disabled = false/);
+      assert.match(ui, /Please wait for the image upload to finish before sending this message/);
       assert.match(ui, /try \{\s*reader\.readAsDataURL\(f\);\s*\} catch/);
 
       const malformedBase64 = await fetch(`${base}/api/attach/image?token=${web.token}`, {
