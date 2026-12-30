@@ -63,6 +63,7 @@ export interface TaskStore {
   authorizeRetry(id: string, expectedRevision?: number): TaskRecord;
   children(parentTaskId: string): readonly TaskRecord[];
   tree(id: string): TaskTree;
+  startWithExecutionLease(id: string, workerId: string, ttlMs: number, expectedRevision?: number): TaskRecord;
   claimExecutionLease(id: string, workerId: string, ttlMs: number, expectedRevision?: number): TaskRecord;
   renewExecutionLease(id: string, workerId: string, token: string, ttlMs: number, expectedRevision?: number): TaskRecord;
   releaseExecutionLease(id: string, workerId: string, token: string, expectedRevision?: number): TaskRecord;
@@ -291,6 +292,25 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         }));
       }
       return interrupted;
+    },
+    startWithExecutionLease(id, workerId, ttlMs, expectedRevision) {
+      if (typeof workerId !== 'string' || !workerId.trim()) fail('INVALID_WORKER', 'Worker id must be non-blank');
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 24 * 60 * 60 * 1000) fail('INVALID_LEASE_TTL', 'Lease TTL must be between 1 second and 24 hours');
+      const task = read(id);
+      if (task.status !== 'queued') fail('LEASE_TASK_NOT_QUEUED', 'Only queued tasks can be atomically started with a lease', 'conflict');
+      if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
+      if (task.attempts >= task.maxAttempts) fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
+      const timestamp = now();
+      return save({
+        ...task,
+        status: 'running',
+        attempts: task.attempts + 1,
+        startedAt: timestamp,
+        finishedAt: undefined,
+        error: undefined,
+        executionLease: { workerId: workerId.trim(), token: randomUUID(), expiresAt: timestamp + ttlMs },
+        events: [...task.events, { id: randomUUID(), from: 'queued', to: 'running', at: timestamp, reason: 'atomically claimed by leased worker' }],
+      }, task.revision);
     },
     claimExecutionLease(id, workerId, ttlMs, expectedRevision) {
       if (typeof workerId !== 'string' || !workerId.trim()) fail('INVALID_WORKER', 'Worker id must be non-blank');
