@@ -390,6 +390,9 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(ui, /if\(!serverError && es && es\.readyState!==EventSource\.CLOSED\)/);
       assert.match(ui, /The message queue is full \(20 waiting\)/);
       assert.match(ui, /if\(__msgQueue\.length >= maxQueuedMessages\)/);
+      assert.match(ui, /This message could not be started:/);
+      assert.match(ui, /The remaining queued messages will continue/);
+      assert.match(ui, /finally \\{\\s*__queueBusy=false;\\s*updateQueueHint\\(\\);\\s*\\}/);
       assert.match(ui, /try \{\s*reader\.readAsDataURL\(f\);\s*\} catch/);
       assert.match(ui, /setTimeout\(\(\) => uploadController\.abort\(\), 30000\)/);
       assert.match(ui, /Image upload timed out after 30 seconds/);
