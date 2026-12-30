@@ -49,7 +49,15 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
         throw new Error("Collection name 'formatVersion' is reserved by snapshot format v1");
       }
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-      for (const id of store.ids(collection)) records[id] = store.get(collection, id);
+      for (const id of store.ids(collection)) {
+        const value = store.get(collection, id);
+        // JSON object properties with undefined values are silently omitted.
+        // Refuse the export rather than producing a backup that loses a record.
+        if (value === undefined) {
+          throw new Error(`Record disappeared or has an unsupported undefined value: ${collection}/${id}`);
+        }
+        records[id] = value;
+      }
       snapshot[collection] = records;
     }
     const serialized = JSON.stringify(snapshot);
