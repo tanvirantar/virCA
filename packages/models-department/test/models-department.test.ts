@@ -1026,4 +1026,46 @@ describe('@virca/models-department', () => {
     }), /maxToolCalls must be a non-negative safe integer/);
   });
 
-});
+});\n
+  it('resumes an interrupted orchestration only with an explicit child retry allow-list', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({
+      taskId: 'reviewed-parent-resume',
+      subtasks: [{ id: 'base' }, { id: 'dependent', dependsOn: ['base'] }],
+    });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const running = startDurableOrchestration(durable, created.parent.id);
+    const claimed = claimReadyDurableSubtasks(durable, running.id, 1)[0]!;
+    durable.transition(claimed.id, { status: 'interrupted', expectedRevision: claimed.revision, reason: 'simulated process crash' });
+    const currentParent = durable.get(running.id)!;
+    durable.transition(currentParent.id, { status: 'interrupted', expectedRevision: currentParent.revision, reason: 'simulated process crash' });
+
+    const resumed = resumeDurableOrchestration(durable, running.id, [claimed.id]);
+    assert.equal(resumed.parent.status, 'running');
+    assert.equal(resumed.requeuedChildren.length, 1);
+    assert.equal(resumed.requeuedChildren[0]?.status, 'queued');
+    assert.equal(readyDurableSubtasks(durable, running.id)[0]?.id, claimed.id);
+  });
+
+  it('refuses downstream child retry until its prerequisite is completed', async () => {
+    const { createTaskStore } = await import('@virca/persistence');
+    const durable = createTaskStore({ store: createMemoryStore() });
+    const plan = decomposeTask({
+      taskId: 'dependency-review-gate',
+      subtasks: [{ id: 'base' }, { id: 'dependent', dependsOn: ['base'] }],
+    });
+    const created = createDurableOrchestration({ plan, store: durable });
+    const running = startDurableOrchestration(durable, created.parent.id);
+    const dependent = durable.children(running.id).find((task) => task.metadata?.subtaskId === 'dependent')!;
+    durable.transition(dependent.id, { status: 'running' });
+    const currentDependent = durable.get(dependent.id)!;
+    durable.transition(dependent.id, { status: 'failed', expectedRevision: currentDependent.revision, error: { message: 'worker failed' } });
+    const parent = durable.get(running.id)!;
+    durable.transition(parent.id, { status: 'failed', expectedRevision: parent.revision, error: { message: 'child failed' } });
+
+    assert.throws(() => resumeDurableOrchestration(durable, running.id, [dependent.id]), /prerequisite is completed/);
+    assert.equal(durable.get(running.id)?.status, 'failed');
+    assert.equal(durable.get(dependent.id)?.status, 'failed');
+  });
+
