@@ -2611,18 +2611,26 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
   try { writeAtomicJsonFile(regPath, { dir, port, token, pid: process.pid }, 4096); } catch {}
   let closeStarted = false;
+  let closeFinished = false;
+  let closeError: Error | undefined;
+  const closeCallbacks: Array<(error?: Error) => void> = [];
+  const finishClose = (error?: Error) => {
+    if (closeFinished) return;
+    closeFinished = true;
+    closeError = error;
+    for (const callback of closeCallbacks.splice(0)) callback(error);
+  };
   const close = (callback?: (error?: Error) => void) => {
-    if (closeStarted) {
-      if (callback) {
-        if (server.listening) server.close(callback);
-        else callback();
-      }
+    if (closeFinished) {
+      callback?.(closeError);
       return;
     }
+    if (callback) closeCallbacks.push(callback);
+    if (closeStarted) return;
     closeStarted = true;
     try { fs.unlinkSync(regPath); } catch { /* Registry entry may already be absent. */ }
-    if (server.listening) server.close(callback);
-    else callback?.();
+    if (server.listening) server.close(finishClose);
+    else finishClose();
   };
   shutdownServer = close;
   const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
