@@ -1,8 +1,8 @@
 import { VirError } from '@virca/core';
-import type { WorkerExecutionResult } from './engine.js';
+import type { WorkerExecutionResult, WorkerLeaseGuard } from './engine.js';
 
 export interface DispatchEngine {
-  run: (input: { workerId: string; input: unknown; actor: unknown; correlationId: string; timeoutMs?: number; signal?: AbortSignal }) => Promise<WorkerExecutionResult>;
+  run: (input: { workerId: string; input: unknown; actor: unknown; correlationId: string; timeoutMs?: number; signal?: AbortSignal; lease?: WorkerLeaseGuard }) => Promise<WorkerExecutionResult>;
 }
 
 export async function dispatch(
@@ -13,6 +13,7 @@ export async function dispatch(
   correlationId: string,
   timeoutMs?: number,
   signal?: AbortSignal,
+  lease?: WorkerLeaseGuard,
 ): Promise<WorkerExecutionResult> {
   const caps = (actor && typeof actor === 'object' && Array.isArray((actor as { capabilities?: unknown }).capabilities))
     ? ((actor as { capabilities: string[] }).capabilities)
@@ -20,9 +21,10 @@ export async function dispatch(
   if (!caps.includes('worker:dispatch')) {
     throw new VirError('Dispatch not permitted', { code: 'POLICY_DENIED', category: 'policy' as never, retryable: false });
   }
-  const req: { workerId: string; input: unknown; actor: unknown; correlationId: string; timeoutMs?: number; signal?: AbortSignal } = { workerId, input, actor, correlationId };
+  const req: { workerId: string; input: unknown; actor: unknown; correlationId: string; timeoutMs?: number; signal?: AbortSignal; lease?: WorkerLeaseGuard } = { workerId, input, actor, correlationId };
   if (timeoutMs !== undefined) req.timeoutMs = timeoutMs;
   if (signal !== undefined) req.signal = signal;
+  if (lease !== undefined) req.lease = lease;
   return engine.run(req);
 }
 
