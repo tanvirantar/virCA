@@ -107,21 +107,30 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     snapshot['formatVersion'] = FORMAT_VERSION;
     const collections = store.collections();
-    if (collections.length > MAX_COLLECTIONS) throw new Error('Snapshot contains too many collections');
+    if (!Array.isArray(collections) || collections.length > MAX_COLLECTIONS) throw new Error('Snapshot contains too many or invalid collections');
+    const seenCollections = new Set<string>();
     let totalRecords = 0;
     for (const collection of collections) {
+      if (typeof collection !== 'string' || seenCollections.has(collection)) {
+        throw new Error('Snapshot store returned an invalid or duplicate collection name');
+      }
+      seenCollections.add(collection);
       // Reject names that cannot be restored safely by any RecordStore backend.
       validateCollectionName(collection);
       if (collection === 'formatVersion') {
         throw new Error("Collection name 'formatVersion' is reserved by snapshot format v1");
       }
       const ids = store.ids(collection);
-      if (ids.length > MAX_RECORDS_PER_COLLECTION) throw new Error(`Snapshot collection '${collection}' contains too many records`);
+      if (!Array.isArray(ids) || ids.length > MAX_RECORDS_PER_COLLECTION) throw new Error(`Snapshot collection '${collection}' contains too many or invalid record ids`);
       totalRecords += ids.length;
       if (totalRecords > MAX_RECORDS) throw new Error('Snapshot contains too many records');
+      const seenIds = new Set<string>();
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const id of ids) {
-        if (id.length > MAX_NAME_LENGTH) throw new Error(`Snapshot record id exceeds the supported length in '${collection}'`);
+        if (typeof id !== 'string' || !id.trim() || id.length > MAX_NAME_LENGTH || seenIds.has(id)) {
+          throw new Error(`Snapshot collection '${collection}' contains an invalid or duplicate record id`);
+        }
+        seenIds.add(id);
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
         // Refuse the export rather than producing a backup that loses a record.
