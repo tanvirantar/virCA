@@ -69,7 +69,11 @@ export function readBoundedJsonFile(filePath: string, maxBytes = 1_048_576): unk
   finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
 }
 
-export function writeAtomicJsonFile(filePath: string, value: unknown): void {
+export function writeAtomicJsonFile(filePath: string, value: unknown, maxBytes = 16 * 1_048_576): void {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) throw new Error('Invalid JSON write limit');
+  let serialized: string | undefined;
+  try { serialized = JSON.stringify(value, null, 2); } catch { throw new Error('JSON value cannot be serialized'); }
+  if (serialized === undefined || Buffer.byteLength(serialized + '\n', 'utf8') > maxBytes) throw new Error('JSON value exceeds the write limit');
   writeNormalizedAuthFile(filePath, value);
 }
 
