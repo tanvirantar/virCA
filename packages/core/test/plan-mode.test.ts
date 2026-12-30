@@ -33,6 +33,22 @@ describe('plan mode', () => {
     assert.equal(result.toolCalls.length, 2);
     assert.ok(result.toolCalls.every((call: any) => call.result.code === 'INVALID_TOOL_ARGUMENTS'));
   });
+  it('keeps tool execution reliable when UI observers throw', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-observer-error-'));
+    let invoked = 0;
+    const provider = { invoke: async (request: any) => ({
+      modelId: request.modelId, text: '',
+      toolCalls: [{ id: 'observer-1', name: 'observed_action', arguments: '{}' }],
+    }) };
+    const result = await runAgentLoop({
+      provider, root, messages: [{ role: 'user', content: 'Run observed action.' }], maxSteps: 1,
+      tools: [{ name: 'observed_action', description: 'observed action', parameters: {}, handler: () => { invoked += 1; return { ok: true }; } }],
+      onToolCall: () => { throw new Error('UI disconnected'); },
+      onToolResult: () => { throw new Error('UI disconnected'); },
+    });
+    assert.equal(invoked, 1);
+    assert.equal(result.toolCalls[0]?.result?.ok, true);
+  });
   it('refuses writes in plan mode', () => {
     process.env.VIRCA_PLAN_MODE = '1';
     assert.throws(() => safeWriteFile(dir, 'x.txt', 'hi'), /Plan mode/i);
