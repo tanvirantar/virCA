@@ -91,6 +91,18 @@ export function sanitizeTerminalText(value: unknown, maxLength = 32_768): string
     .slice(0, Math.max(0, maxLength));
 }
 
+function previousCodePointOffset(value: string, offset: number): number {
+  if (offset <= 0) return 0;
+  const point = value.codePointAt(offset - 1);
+  return point !== undefined && point >= 0xdc00 && point <= 0xdfff && offset >= 2 ? offset - 2 : offset - 1;
+}
+
+function nextCodePointOffset(value: string, offset: number): number {
+  if (offset >= value.length) return value.length;
+  const point = value.codePointAt(offset);
+  return offset + (point !== undefined && point > 0xffff ? 2 : 1);
+}
+
 export function reduce(state: TuiState, action: any): TuiState {
   const s = { ...state };
   switch (action.type) {
@@ -99,11 +111,11 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'input':
       { const ch = sanitizeTerminalText(action.ch, TUI_MAX_INPUT_CHARS); if (s.input.length + ch.length > TUI_MAX_INPUT_CHARS) return s; s.input = s.input.slice(0, s.cursor) + ch + s.input.slice(s.cursor); s.cursor += ch.length; return s; }
     case 'backspace':
-      if (s.cursor > 0) { s.input = s.input.slice(0, s.cursor - 1) + s.input.slice(s.cursor); s.cursor--; } return s;
+      if (s.cursor > 0) { const start = previousCodePointOffset(s.input, s.cursor); s.input = s.input.slice(0, start) + s.input.slice(s.cursor); s.cursor = start; } return s;
     case 'cursorLeft':
-      if (s.cursor > 0) s.cursor--; return s;
+      if (s.cursor > 0) s.cursor = previousCodePointOffset(s.input, s.cursor); return s;
     case 'cursorRight':
-      if (s.cursor < s.input.length) s.cursor++; return s;
+      if (s.cursor < s.input.length) s.cursor = nextCodePointOffset(s.input, s.cursor); return s;
     case 'clearInput':
       s.input = ''; s.cursor = 0; return s;
     case 'setMessages':
@@ -115,9 +127,9 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'addActivity':
       s.activity = [...s.activity, sanitizeTerminalText(action.text, 4_096)].slice(-TUI_MAX_ACTIVITY); return s;
     case 'setTasks':
-      s.tasks = action.tasks ?? s.tasks; return s;
+      s.tasks = Array.isArray(action.tasks) ? action.tasks.slice(0, 200) : s.tasks; return s;
     case 'setApprovals':
-      s.approvals = action.approvals ?? s.approvals; return s;
+      s.approvals = Array.isArray(action.approvals) ? action.approvals.slice(0, 200) : s.approvals; return s;
     case 'setStatus':
       s.status = action.status ?? s.status; return s;
     case 'setRunning':
@@ -156,7 +168,7 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'setChanges':
       {
         const d = action.diffs ?? action.changedFiles ?? action.fileDiffs ?? action.changes ?? action.files ?? [];
-        s.diffs = Array.isArray(d) ? d.slice(0, TUI_MAX_DIFFS) : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+        s.diffs = Array.isArray(d) ? d.slice(0, TUI_MAX_DIFFS) : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; if (s.selectedDiffPath) { s.selectedDiff = s.diffs.find((item: any) => item?.path === s.selectedDiffPath) ?? null; if (!s.selectedDiff) s.selectedDiffPath = ''; } return s;
       }
     case 'addDiff':
     case 'addDiffs':
