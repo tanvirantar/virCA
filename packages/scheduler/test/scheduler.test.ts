@@ -258,4 +258,58 @@ describe('@virca/scheduler - scheduler', () => {
     await sched.run();
     assert.ok(audit.list().length > 0);
   });
+
+  it('restores completed nodes and safely requeues interrupted nodes with stable idempotency keys', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'done' });
+    graph.addNode({ id: 'interrupted', dependsOn: ['done'] });
+    const recovered: string[] = [];
+    const resumed = createScheduler({
+      graph,
+      concurrency: 1,
+      resumeFrom: {
+        state: 'running',
+        nodes: [
+          { id: 'done', state: 'completed', attempts: 1 },
+          { id: 'interrupted', state: 'running', attempts: 2 },
+        ],
+      },
+      runner: async (id, context) => {
+        recovered.push(id);
+        assert.equal(context.attempt, 3);
+        assert.equal(context.idempotencyKey, id);
+      },
+    });
+    const snapshot = await resumed.run();
+    assert.deepEqual(recovered, ['interrupted']);
+    assert.equal(snapshot.nodes.find((node) => node.id === 'done')?.attempts, 1);
+    assert.equal(snapshot.nodes.find((node) => node.id === 'interrupted')?.state, 'completed');
+  });
+
+  it('rejects recovery snapshots from a different graph', () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'expected' });
+    assert.throws(() => createScheduler({
+      graph,
+      concurrency: 1,
+      resumeFrom: { state: 'running', nodes: [{ id: 'foreign', state: 'completed', attempts: 1 }] },
+      runner: async () => undefined,
+    }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_RECOVERY_SNAPSHOT');
+  });
+
+  it('publishes snapshots after state transitions', async () => {
+    const graph = createGraph();
+    graph.addNode({ id: 'checkpointed' });
+    const checkpoints: string[] = [];
+    const scheduler = createScheduler({
+      graph,
+      concurrency: 1,
+      onSnapshot: (snapshot) => checkpoints.push(snapshot.nodes[0]!.state),
+      runner: async () => undefined,
+    });
+    await scheduler.run();
+    assert.ok(checkpoints.includes('running'));
+    assert.ok(checkpoints.includes('completed'));
+  });
+
 });
