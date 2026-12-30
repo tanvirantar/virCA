@@ -210,4 +210,57 @@ describe('@virca/cli - agent settings API', () => {
       web.close();
     }
   });
+
+  it('bounds and atomically persists memory entries without prototype-key mutation', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-memory-api-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const endpoint = `http://127.0.0.1:${web.port}/api/memory?token=${web.token}`;
+      const post = (key: string, value: unknown) => fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ key, value }),
+      });
+      const valid = await post('preferred-mode', 'careful');
+      assert.equal(valid.status, 200);
+      const invalid = await post('__proto__', { polluted: true });
+      assert.equal(invalid.status, 400);
+      const tooLarge = await post('large', 'x'.repeat(16_385));
+      assert.equal(tooLarge.status, 400);
+      const entries = await fetch(endpoint).then((response) => response.json()) as any;
+      assert.deepEqual(entries.entries, [{ key: 'preferred-mode', value: 'careful' }]);
+      const stored = JSON.parse(fs.readFileSync(path.join(dir, '.virCA', 'memory.json'), 'utf8'));
+      assert.equal(Object.getPrototypeOf(stored), Object.prototype);
+      assert.equal(stored.polluted, undefined);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, '.virCA', 'memory.json')).mode & 0o777, 0o600);
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates guardrail names and patterns, prevents duplicates, and persists safely', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-guardrail-api-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const endpoint = `http://127.0.0.1:${web.port}/api/guardrails?token=${web.token}`;
+      const post = (name: string, pattern: string) => fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Virca-Token': web.token },
+        body: JSON.stringify({ name, pattern }),
+      });
+      assert.equal((await post('No secrets', 'never expose credentials')).status, 200);
+      assert.equal((await post('No secrets', 'duplicate rule')).status, 409);
+      assert.equal((await post('', 'missing name')).status, 400);
+      assert.equal((await post('Huge', 'x'.repeat(2049))).status, 400);
+      const result = await fetch(endpoint).then((response) => response.json()) as any;
+      assert.deepEqual(result.rules, [{ name: 'No secrets', pattern: 'never expose credentials', enabled: true }]);
+      const file = path.join(dir, '.virCA', 'guardrails.json');
+      if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    } finally {
+      web.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });
