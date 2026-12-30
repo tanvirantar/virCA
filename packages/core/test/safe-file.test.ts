@@ -50,3 +50,21 @@ describe('safe file write confinement', () => {
     assert.ok(target.startsWith(root));
   });
 });
+
+describe('safe file write resource and symlink protections', () => {
+  it('rejects an existing leaf symlink and leaves the external target unchanged', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-safe-leaf-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-safe-leaf-outside-'));
+    const target = path.join(outside, 'keep.txt');
+    fs.writeFileSync(target, 'original');
+    fs.symlinkSync(target, path.join(root, 'linked.txt'));
+    assert.throws(() => safeWriteFile(root, 'linked.txt', 'replacement'), /escapes project root|safely write/i);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+  });
+
+  it('rejects writes larger than the bounded file-write budget', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-safe-large-'));
+    assert.throws(() => safeWriteFile(root, 'large.txt', 'x'.repeat(16 * 1_048_576 + 1)), /write limit/i);
+    assert.equal(fs.existsSync(path.join(root, 'large.txt')), false);
+  });
+});
