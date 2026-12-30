@@ -231,6 +231,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
         setState(nodeId, 'completed');
       }
     } catch (err) {
+      if (err instanceof VirError && err.code === 'SCHEDULER_CHECKPOINT_FAILED') throw err;
       if (cancelled || controller.signal.aborted) {
         setState(nodeId, 'cancelled');
       } else {
@@ -239,7 +240,7 @@ export function createScheduler(options: CreateSchedulerOptions): {
         if (canRetry) {
           retry = true;
           // reset to pending for retry
-          n.state = 'pending';
+          setState(nodeId, 'pending');
           delete n.controller;
           auditEvent('node.retry', nodeId, { attempt });
         } else {
