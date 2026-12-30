@@ -71,10 +71,24 @@ export function reviewReasoningDraft(input: ReasoningReviewInput): ReasoningRevi
   const draft = String(input.draft ?? '').trim();
   const failedToolNames: string[] = [];
   const calls = input.toolResults ?? [];
-  const stableArguments = (value: unknown): string => {
-    if (Array.isArray(value)) return '[' + value.map(stableArguments).join(',') + ']';
-    if (isRecord(value)) return '{' + Object.keys(value).sort().map((key) =>
-      JSON.stringify(key) + ':' + stableArguments(value[key])).join(',') + '}';
+  const stableArguments = (value: unknown, seen = new WeakSet<object>(), depth = 0): string => {
+    if (depth > 32) return '"[DepthLimit]"';
+    if (Array.isArray(value)) {
+      if (seen.has(value)) return '"[Circular]"';
+      seen.add(value);
+      const serialized = '[' + value.slice(0, 1_000).map((item) => stableArguments(item, seen, depth + 1)).join(',') + ']';
+      seen.delete(value);
+      return serialized;
+    }
+    if (isRecord(value)) {
+      if (seen.has(value)) return '"[Circular]"';
+      seen.add(value);
+      const keys = Object.keys(value).sort().slice(0, 1_000);
+      const serialized = '{' + keys.map((key) =>
+        JSON.stringify(key) + ':' + stableArguments(value[key], seen, depth + 1)).join(',') + '}';
+      seen.delete(value);
+      return serialized;
+    }
     try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
   };
   for (let index = 0; index < calls.length; index++) {
