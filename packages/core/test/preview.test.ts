@@ -28,3 +28,21 @@ describe('preview', () => {
     assert.match(result.message, /No headless browser/i);
   });
 });
+
+
+describe('preview option and destination bounds', () => {
+  it('rejects invalid preview ports and excessive startup timeouts', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-preview-bounds-'));
+    fs.writeFileSync(path.join(root, 'index.html'), '<h1>local</h1>');
+    await assert.rejects(() => startPreview(root, { port: 0 }), /port must be an integer/i);
+    await assert.rejects(() => startPreview(root, { port: 65535 }), /port must be an integer/i);
+    await assert.rejects(() => startPreview(root, { timeoutMs: 120_001 }), /timeout must be/i);
+  });
+
+  it('refuses screenshot URLs outside the local preview server', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-preview-url-'));
+    const result = await captureScreenshot('https://example.com/', { root });
+    assert.equal(result.available, false);
+    assert.match(result.message, /restricted to the local preview/i);
+  });
+});
