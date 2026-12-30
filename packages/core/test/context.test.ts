@@ -105,7 +105,7 @@ describe('context manager', () => {
     const summary = String(result.find((message) => String(message.content).includes('Earlier conversation summary'))?.content ?? '');
     assert.match(summary, /JSON serialization/);
     assert.match(summary, /JSON export inspection succeeded/);
-    assert.doesNotMatch(summary, /CSV serialization|CSV export failed|packages\\/export\\/csv\\.ts/);
+    assert.doesNotMatch(summary, /CSV serialization|CSV export failed|csv\\.ts/);
   });
 
   it('does not carry stale pending work or failure evidence when the latest correction is in the retained tail', () => {
