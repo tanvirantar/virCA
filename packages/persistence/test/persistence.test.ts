@@ -775,6 +775,23 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects collection names that cannot be restored safely during export', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-unsafe-export-'));
+    const snapshotPath = join(dir, 'snapshot.json');
+    try {
+      const source = createMemoryStore();
+      source.put('../outside', 'record', { value: 'preserve' });
+      assert.throws(
+        () => exportSnapshot({ store: source, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED',
+      );
+      assert.equal(existsSync(snapshotPath), false);
+      assert.deepEqual(source.get('../outside', 'record'), { value: 'preserve' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('wraps snapshot collection read failures as SNAPSHOT_EXPORT_FAILED', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-export-read-'));
     try {
