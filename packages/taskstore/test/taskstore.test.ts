@@ -411,6 +411,22 @@ describe('@virca/taskstore - store', () => {
     }), (err: unknown) => err instanceof VirError && err.code === 'TASK_DEPENDENCY_CYCLE');
   });
 
+  it('bounds ancestor checks and rejects corrupt legacy dependency metadata', () => {
+    const deep = createMemoryStore();
+    for (let i = 0; i < 258; i += 1) {
+      deep.put('tasks', `deep-${i}`, { id: `deep-${i}`, parentTaskId: i === 257 ? undefined : `deep-${i + 1}`, state: 'running', progress: [] });
+    }
+    const deepTasks = createTaskStore({ store: deep });
+    assert.throws(() => deepTasks.create({ assignmentId: 'child', parentTaskId: 'deep-0', department: 'engineering', capability: 'build', correlationId: 'deep' }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_HIERARCHY_TOO_DEEP');
+
+    const corrupt = createMemoryStore();
+    corrupt.put('tasks', 'corrupt-dependency', { id: 'corrupt-dependency', dependsOnTaskIds: 'not-an-array', state: 'completed', progress: [] });
+    const corruptTasks = createTaskStore({ store: corrupt });
+    assert.throws(() => corruptTasks.create({ assignmentId: 'child', department: 'engineering', capability: 'build', correlationId: 'corrupt', dependsOnTaskIds: ['corrupt-dependency'] }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_DEPENDENCY_METADATA_INVALID');
+  });
+
   it('rejects a child when an existing ancestor chain is cyclic or broken', () => {
     const cyclic = createMemoryStore();
     cyclic.put('tasks', 'parent-a', { id: 'parent-a', parentTaskId: 'parent-b', state: 'running', progress: [] });
