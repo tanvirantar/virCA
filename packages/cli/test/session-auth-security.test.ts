@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from '../src/session.js';
+import { loadNormalizedAuthFile, normalizeAuth, readBoundedAuthFile, readBoundedJsonFile, writeAtomicJsonFile, writeNormalizedAuthFile } from '../src/session.js';
 
 describe('provider auth file safety', () => {
   it('rejects symlinked auth files and symlinked parent directories', () => {
@@ -120,6 +120,41 @@ describe('provider auth file safety', () => {
       fs.unlinkSync(authFile);
       fs.symlinkSync(path.join(root, 'missing-target.json'), authFile);
       assert.equal(loadNormalizedAuthFile(authFile), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+
+  it('reads bounded JSON objects and arrays while rejecting symlinks, invalid UTF-8 and oversized files', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-json-safe-'));
+    const objectFile = path.join(root, 'object.json');
+    const arrayFile = path.join(root, 'array.json');
+    const badFile = path.join(root, 'bad.json');
+    const linkFile = path.join(root, 'link.json');
+    try {
+      fs.writeFileSync(objectFile, '{"safe":true}');
+      fs.writeFileSync(arrayFile, '[1,2,3]');
+      fs.writeFileSync(badFile, Buffer.from([0x7b, 0xff, 0x7d]));
+      fs.symlinkSync(objectFile, linkFile);
+      assert.deepEqual(readBoundedJsonFile(objectFile), { safe: true });
+      assert.deepEqual(readBoundedJsonFile(arrayFile), [1, 2, 3]);
+      assert.equal(readBoundedJsonFile(badFile), null);
+      assert.equal(readBoundedJsonFile(linkFile), null);
+      assert.equal(readBoundedJsonFile(objectFile, 4), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('writes generic JSON atomically with owner-only permissions', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-json-write-'));
+    const file = path.join(root, 'nested', 'state.json');
+    try {
+      writeAtomicJsonFile(file, [{ name: 'rule' }]);
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [{ name: 'rule' }]);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.deepEqual(fs.readdirSync(path.dirname(file)), ['state.json']);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
