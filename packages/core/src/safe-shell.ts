@@ -243,6 +243,13 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
       details: { command, approvalId: approval.id, status },
     });
   }
+  if (status !== 'approved' && status !== 'denied' && status !== 'expired' &&
+      status !== 'pending' && status !== 'awaiting_approval') {
+    throw new VirError('Approval is not in an executable state; command execution is blocked', {
+      code: 'APPROVAL_NOT_ACTIVE', category: 'authorization', retryable: false,
+      details: { command, approvalId: approval.id, status },
+    });
+  }
   if (status === 'pending' || status === 'awaiting_approval') {
     throw new VirError(`Approval required for command: ${command}`, {
       code: 'APPROVAL_REQUIRED',
@@ -260,7 +267,10 @@ export function runShellCommand(options: RunShellCommandOptions): ShellCommandRe
       });
     }
     try {
-      approvals.consume(approval.id);
+      const consumed = approvals.consume(approval.id);
+      if (!consumed || consumed.status !== 'consumed') {
+        throw new Error('Approval store did not confirm consumption');
+      }
     } catch (error) {
       throw new VirError('Approval could not be consumed; command execution is blocked', {
         code: 'APPROVAL_CONSUMPTION_FAILED', category: 'authorization', retryable: false,
