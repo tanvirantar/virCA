@@ -13,7 +13,7 @@ export function hasAffirmativeMatch(value: string, pattern: RegExp): boolean {
       /\b(?:do\s+not|don't|doesn't|didn't|can't|cannot|shouldn't|should\s+not)\s+(?:want|need|intend)\s+(?:me\s+to\s+|you\s+to\s+|to\s+)?(?:\w+\s+){0,3}$/iu.test(before);
     const boundary = String.raw`(?:[\s.,!?;:،।]|$)`;
     const negatedAfter = new RegExp('^\\s*(?:না|নয়|নেই|nai|noy|na)' + boundary, 'iu').test(after) ||
-      /^\\s+(?:not|na|noy)\\b/iu.test(after) ||
+      /^\s+(?:not|na|noy)\b/iu.test(after) ||
       new RegExp('^\\s+(?:koro|korbe|korben|korish|করো|করবেন|করবে)\\s+না' + boundary, 'iu').test(after);
     return !negatedBefore && !negatedAfter;
   });
