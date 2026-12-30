@@ -419,6 +419,12 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(webSource, /The attached image reference is invalid/);
       assert.match(webSource, /The attached image is no longer available/);
       assert.match(webSource, /The attached image could not be read safely/);
+      assert.match(webSource, /Request body must be a JSON object/);
+      assert.match(webSource, /reqImages\.length > 4/);
+      assert.match(webSource, /valid base64 data/);
+      assert.match(webSource, /imageBytes > 8 \* 1_048_576/);
+      assert.match(webSource, /totalImageBytes > 16 \* 1_048_576/);
+      assert.match(webSource, /at most 4 images/);
       assert.match(webSource, /no longer matches its image format/);
       assert.match(webSource, /validSignature/);
       assert.match(webSource, /process\.once\('SIGINT', stop\)/);
