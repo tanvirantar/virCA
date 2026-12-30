@@ -103,7 +103,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
 
   function cloneStoredTask(raw: unknown, taskId: string): TaskRecord {
     try {
-      return cloneStoredTask(raw, id);
+      return clone(raw as TaskRecord);
     } catch (cause) {
       throw new VirError('Stored task record cannot be safely read because its data is not cloneable', {
         code: 'TASK_RECORD_NOT_CLONEABLE',
@@ -333,7 +333,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     get(id) {
       const raw = store.get(collection, id);
       if (raw === undefined) return undefined;
-      return clone(raw as TaskRecord);
+      return cloneStoredTask(raw, id);
     },
     list(filter) {
       const all = store.list(collection).map((r) => {
