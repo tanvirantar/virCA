@@ -806,6 +806,24 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects snapshot files containing invalid UTF-8 before changing target data', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-invalid-utf8-'));
+    const snapshotPath = join(dir, 'invalid-utf8.json');
+    try {
+      writeFileSync(snapshotPath, Buffer.from([0x7b, 0x22, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x22, 0x3a, 0x31, 0x2c, 0x22, 0x69, 0x74, 0x65, 0x6d, 0x73, 0x22, 0x3a, 0x7b, 0x22, 0x69, 0x64, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d, 0x7d]));
+      const target = createMemoryStore();
+      target.put('items', 'existing', { keep: true });
+      assert.throws(
+        () => importSnapshot({ store: target, path: snapshotPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.get('items', 'existing'), { keep: true });
+      assert.deepEqual(target.ids('items'), ['existing']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects snapshot files larger than the configured safety ceiling before import', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-size-limit-'));
     const snapshotPath = join(dir, 'oversized.json');
