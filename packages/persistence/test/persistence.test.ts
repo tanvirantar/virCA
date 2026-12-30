@@ -908,4 +908,21 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
       (error: unknown) => error instanceof VirError && error.code === 'LEASE_TASK_NOT_QUEUED');
   });
 
+  it('does not interrupt a live worker lease during another process startup recovery', () => {
+    let time = 100;
+    const backing = createMemoryStore();
+    const owner = createTaskStore({ store: backing, now: () => time });
+    const secondProcess = createTaskStore({ store: backing, now: () => time });
+    const task = owner.create({ id: 'live-lease-startup', title: 'Live lease startup', maxAttempts: 3 });
+    const running = owner.startWithExecutionLease(task.id, 'live-owner', 1000, task.revision);
+    assert.deepEqual(secondProcess.recoverOnStartup(), []);
+    assert.equal(secondProcess.get(task.id)?.executionLease?.workerId, 'live-owner');
+    time = 1101;
+    const recovered = secondProcess.recoverOnStartup();
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered[0]!.status, 'interrupted');
+    assert.equal(recovered[0]!.executionLease, undefined);
+    assert.equal(running.status, 'running');
+  });
+
 });
