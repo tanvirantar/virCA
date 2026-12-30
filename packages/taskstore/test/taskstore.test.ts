@@ -165,7 +165,7 @@ describe('@virca/taskstore - store', () => {
     ts.setState(task.id, 'ready');
     ts.setState(task.id, 'running');
     ts.setResult(task.id, { ok: true });
-    ts.setResumeState(task.id, { resumable: true, verificationStatus: 'unknown' });
+    ts.setResumeState(task.id, { resumable: true, verificationStatus: 'passed' });
     ts.setState(task.id, 'completed');
     assert.throws(() => ts.reopen(task.id), VirError);
     const recoveryTasks = createTaskStore({ store: createMemoryStore(), clock: () => 5679 });
