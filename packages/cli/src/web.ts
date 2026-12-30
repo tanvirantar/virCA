@@ -157,6 +157,25 @@ function validateProviderRecordInput(body: any): string | null {
   return null;
 }
 
+function normalizeComboSteps(value: unknown, providers: any[]): { steps: any[]; error: string | null } {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 32) return { steps: [], error: 'A combo must contain between 1 and 32 steps.' };
+  const steps: any[] = [];
+  for (const step of value) {
+    if (!step || typeof step !== 'object' || Array.isArray(step) || typeof step.providerId !== 'string' || !step.providerId.trim() || typeof step.model !== 'string' || !step.model.trim() || (step.weight !== undefined && (typeof step.weight !== 'number' || !Number.isFinite(step.weight) || step.weight <= 0)) || (step.enabled !== undefined && typeof step.enabled !== 'boolean')) return { steps: [], error: 'Combo steps contain invalid provider, model, weight or enabled values.' };
+    if (step.model.length > 256 || step.providerId.length > 128) return { steps: [], error: 'Combo step provider IDs and model names exceed their limits.' };
+    const model = step.model.replace(/^models\\//i, '').trim();
+    if (!model) return { steps: [], error: 'Combo steps require non-empty provider IDs and model names.' };
+    const provider = providers.find((item: any) => item.id === step.providerId);
+    if (!provider) return { steps: [], error: 'provider not found' };
+    const currentModels = Array.isArray(provider.models) ? provider.models : [];
+    const additions = new Set(steps.filter((item) => item.providerId === step.providerId).map((item) => item.model));
+    additions.add(model);
+    if (new Set([...currentModels, ...additions]).size > 100) return { steps: [], error: 'A provider can have at most 100 models.' };
+    steps.push({ providerId: step.providerId, model, weight: step.weight ?? 1, enabled: step.enabled !== false });
+  }
+  return { steps, error: null };
+}
+
 function validateProviderSetupInput(body: any): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Provider settings must be a JSON object.';
   if (typeof body.preset !== 'string' || (!Object.prototype.hasOwnProperty.call(PRESETS, body.preset) && body.preset !== 'fake')) {
@@ -1407,20 +1426,22 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
-        if (body.name !== undefined) p.name = body.name;
-        if (body.kind !== undefined) p.kind = body.kind;
-        if (body.preset !== undefined) p.preset = body.preset;
-        if (body.baseUrl !== undefined) p.baseUrl = body.baseUrl;
-        if (body.apiKey !== undefined && body.apiKey !== '') p.apiKey = body.apiKey;
-        if (body.model !== undefined) p.model = body.model;
-        if (body.models !== undefined) p.models = body.models;
-        if (body.disabledModels !== undefined) p.disabledModels = body.disabledModels;
-        if (body.paramFilters !== undefined) p.paramFilters = { blocked: String(body.paramFilters.blocked ?? ''), allowed: String(body.paramFilters.allowed ?? ''), autoLearn: !!body.paramFilters.autoLearn };
-        if (body.webToolInterception !== undefined) p.webToolInterception = { search: !!body.webToolInterception.search, fetch: !!body.webToolInterception.fetch };
-        if (body.model && Array.isArray(p.models) && !p.models.includes(body.model)) {
-          if (p.models.length >= 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
-          p.models.push(body.model);
-        }
+        const updated = { ...p };
+        if (body.name !== undefined) updated.name = body.name;
+        if (body.kind !== undefined) updated.kind = body.kind;
+        if (body.preset !== undefined) updated.preset = body.preset;
+        if (body.baseUrl !== undefined) updated.baseUrl = body.baseUrl;
+        if (body.apiKey !== undefined && body.apiKey !== '') updated.apiKey = body.apiKey;
+        if (body.model !== undefined) updated.model = body.model;
+        if (body.models !== undefined) updated.models = [...body.models];
+        if (body.disabledModels !== undefined) updated.disabledModels = [...body.disabledModels];
+        if (body.paramFilters !== undefined) updated.paramFilters = { blocked: body.paramFilters.blocked ?? '', allowed: body.paramFilters.allowed ?? '', autoLearn: body.paramFilters.autoLearn ?? false };
+        if (body.webToolInterception !== undefined) updated.webToolInterception = { search: body.webToolInterception.search ?? false, fetch: body.webToolInterception.fetch ?? false };
+        const updatedModels = Array.isArray(updated.models) ? [...updated.models] : [];
+        if (updated.model && !updatedModels.includes(updated.model)) updatedModels.push(updated.model);
+        if (updatedModels.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+        updated.models = updatedModels;
+        Object.assign(p, updated);
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true, provider: publicProvider(p) });
@@ -1656,38 +1677,31 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/combos' && req.method === 'POST') {
         const body = await readBody(req);
         const auth = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
-        if (body?.steps !== undefined && (!Array.isArray(body.steps) || body.steps.length > 32)) {
-          json(res, 400, { error: 'A combo must contain between 1 and 32 steps.' }); return;
-        }
-        if (body?.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120)) {
-          json(res, 400, { error: 'Combo name must be 1–120 characters.' }); return;
-        }
-        if (body?.strategy !== undefined && !['priority', 'round-robin', 'weighted'].includes(body.strategy)) {
-          json(res, 400, { error: 'Unsupported combo strategy.' }); return;
-        }
+        if (body?.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120)) { json(res, 400, { error: 'Combo name must be 1–120 characters.' }); return; }
+        if (body?.strategy !== undefined && !['priority', 'round-robin', 'weighted'].includes(body.strategy)) { json(res, 400, { error: 'Unsupported combo strategy.' }); return; }
+        if (body?.enabled !== undefined && typeof body.enabled !== 'boolean') { json(res, 400, { error: 'Combo enabled state must be a boolean.' }); return; }
+        if ((auth.combos ?? []).length >= 64) { json(res, 413, { error: 'A maximum of 64 combos is supported.' }); return; }
         let steps: any[] = [];
-        if (Array.isArray(body?.steps) && body.steps.length) {
-          if (body.steps.some((step: any) => !step || typeof step !== 'object' || Array.isArray(step) || typeof step.providerId !== 'string' || typeof step.model !== 'string' || (step.weight !== undefined && (typeof step.weight !== 'number' || !Number.isFinite(step.weight) || step.weight <= 0)) || (step.enabled !== undefined && typeof step.enabled !== 'boolean'))) {
-            json(res, 400, { error: 'Combo steps contain invalid provider, model, weight or enabled values.' }); return;
-          }
-          if (body.steps.some((step: any) => step.model.length > 256 || step.providerId.length > 128)) {
-            json(res, 400, { error: 'Combo step provider IDs and model names exceed their limits.' }); return;
-          }
-          steps = body.steps.map((s: any) => ({ providerId: String(s?.providerId ?? ''), model: String(s?.model ?? '').replace(/^models\//i, '').trim(), weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1, enabled: s?.enabled !== false })).filter((s: any) => s.providerId && s.model);
+        if (body?.steps !== undefined) {
+          const normalized = normalizeComboSteps(body.steps, auth.providers ?? []);
+          if (normalized.error) { json(res, 400, { error: normalized.error }); return; }
+          steps = normalized.steps;
         } else {
           const providerId = body?.providerId ?? auth.activeProviderId;
-          const p = (auth.providers ?? []).find((x: any) => x.id === providerId);
-          const model = String(body?.model ?? p?.model ?? '').replace(/^models\//i, '').trim();
-          if (p && model) steps = [{ providerId, model, weight: 1 }];
+          const provider = (auth.providers ?? []).find((item: any) => item.id === providerId);
+          if (typeof providerId !== 'string' || !provider) { json(res, 400, { error: 'provider not found' }); return; }
+          if (body?.model !== undefined && (typeof body.model !== 'string' || body.model.length > 256)) { json(res, 400, { error: 'Model name must be text of at most 256 characters.' }); return; }
+          const model = String(body?.model ?? provider.model ?? '').replace(/^models\\//i, '').trim();
+          const normalized = normalizeComboSteps([{ providerId, model }], auth.providers ?? []);
+          if (normalized.error) { json(res, 400, { error: normalized.error }); return; }
+          steps = normalized.steps;
         }
-        if (!steps.length) { json(res, 400, { error: 'provider/model required' }); return; }
-        for (const s of steps) {
-          const p = (auth.providers ?? []).find((x: any) => x.id === s.providerId);
-          if (!p) { json(res, 400, { error: 'provider not found' }); return; }
-          if (!Array.isArray(p.models)) p.models = [];
-          if (!p.models.includes(s.model)) p.models.push(s.model);
+        for (const step of steps) {
+          const provider = (auth.providers ?? []).find((item: any) => item.id === step.providerId);
+          if (!Array.isArray(provider.models)) provider.models = [];
+          if (!provider.models.includes(step.model)) provider.models.push(step.model);
         }
-        const combo = { id: 'c_' + crypto.randomBytes(4).toString('hex'), name: String(body?.name ?? 'combo'), strategy: ['priority','round-robin','weighted'].includes(body?.strategy) ? body.strategy : 'priority', steps, enabled: body?.enabled !== false, providerId: steps[0].providerId, model: steps[0].model };
+        const combo = { id: 'c_' + crypto.randomBytes(4).toString('hex'), name: String(body?.name ?? 'combo'), strategy: body?.strategy ?? 'priority', steps, enabled: body?.enabled ?? true, providerId: steps[0].providerId, model: steps[0].model };
         auth.combos = auth.combos ?? [];
         auth.combos.push(combo);
         saveAuth(auth);
@@ -1709,22 +1723,27 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = loadAuth();
         const c = (auth?.combos ?? []).find((x: any) => x.id === id);
         if (!c) { json(res, 404, { error: 'not found' }); return; }
+        if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120)) { json(res, 400, { error: 'Combo name must be 1–120 characters.' }); return; }
+        if (body.strategy !== undefined && !['priority', 'round-robin', 'weighted'].includes(body.strategy)) { json(res, 400, { error: 'Unsupported combo strategy.' }); return; }
+        if (body.enabled !== undefined && typeof body.enabled !== 'boolean') { json(res, 400, { error: 'Combo enabled state must be a boolean.' }); return; }
+        let nextSteps: any[] | undefined;
+        if (body.steps !== undefined) {
+          const normalized = normalizeComboSteps(body.steps, auth.providers ?? []);
+          if (normalized.error) { json(res, 400, { error: normalized.error }); return; }
+          nextSteps = normalized.steps;
+        }
         if (body.name !== undefined) c.name = body.name;
-        if (body.strategy !== undefined && ['priority','round-robin','weighted'].includes(body.strategy)) c.strategy = body.strategy;
-        if (body.enabled !== undefined) c.enabled = !!body.enabled;
-        if (Array.isArray(body.steps)) {
-          const steps = body.steps.map((s: any) => ({ providerId: String(s?.providerId ?? ''), model: String(s?.model ?? '').replace(/^models\//i, '').trim(), weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1 })).filter((s: any) => s.providerId && s.model);
-          if (steps.length) {
-            for (const s of steps) {
-              const p = (auth.providers ?? []).find((x: any) => x.id === s.providerId);
-              if (!p) { json(res, 400, { error: 'provider not found' }); return; }
-              if (!Array.isArray(p.models)) p.models = [];
-              if (!p.models.includes(s.model)) p.models.push(s.model);
-            }
-            c.steps = steps;
-            c.providerId = steps[0].providerId;
-            c.model = steps[0].model;
+        if (body.strategy !== undefined) c.strategy = body.strategy;
+        if (body.enabled !== undefined) c.enabled = body.enabled;
+        if (nextSteps) {
+          for (const step of nextSteps) {
+            const provider = (auth.providers ?? []).find((item: any) => item.id === step.providerId);
+            if (!Array.isArray(provider.models)) provider.models = [];
+            if (!provider.models.includes(step.model)) provider.models.push(step.model);
           }
+          c.steps = nextSteps;
+          c.providerId = nextSteps[0].providerId;
+          c.model = nextSteps[0].model;
         }
         saveAuth(auth);
         json(res, 200, { ok: true, combo: publicCombo(c, auth) });
