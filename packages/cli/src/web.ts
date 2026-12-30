@@ -2,86 +2,31 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { UI_COLORS, UI_BORDERS } from '@virca/experience-department';
-import os from 'node:os';
 import path from 'node:path';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { configPath, readConfig } from './io.js';
+import { normalizeAuth, readBoundedAuthFile, writeNormalizedAuthFile } from './session.js';
 
 const VERSION = '0.3.6';
 
 export interface WebOptions { port?: number; dir?: string; }
 
 function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
-function normalizeAuth(auth: any): any {
-  if (!auth) return null;
-  if (Array.isArray(auth.providers)) {
-    auth.providers = auth.providers.map((p: any) => {
-      const isGem = p?.kind === 'gemini' || p?.preset === 'gemini' || /generativelanguage/i.test(String(p?.baseUrl ?? ''));
-      let baseUrl = p?.baseUrl;
-      if (isGem && /generativelanguage/i.test(String(baseUrl ?? ''))) {
-        baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models';
-      }
-      const model = String(p?.model ?? '').replace(/^models\//i, '');
-      const models = Array.isArray(p?.models) ? p.models.map((m: any) => String(m).replace(/^models\//i, '')) : (model ? [model] : []);
-      return {
-        ...p,
-        kind: isGem ? 'gemini' : (p?.kind ?? 'openai'),
-        baseUrl,
-        model,
-        models,
-        disabledModels: Array.isArray(p?.disabledModels) ? p?.disabledModels : [],
-        paramFilters: p?.paramFilters && typeof p.paramFilters === 'object' ? { blocked: String(p.paramFilters.blocked ?? ''), allowed: String(p.paramFilters.allowed ?? ''), autoLearn: !!p.paramFilters.autoLearn } : { blocked: '', allowed: '', autoLearn: false },
-        webToolInterception: p?.webToolInterception && typeof p.webToolInterception === 'object' ? { search: !!p.webToolInterception.search, fetch: !!p.webToolInterception.fetch } : { search: false, fetch: false },
-      };
-    });
-    const rawCombos = Array.isArray(auth.combos) ? auth.combos : [];
-    auth.combos = rawCombos.map((c: any) => {
-      let steps: any[] = [];
-      if (Array.isArray(c?.steps) && c.steps.length) steps = c.steps.map((s: any) => ({ providerId: String(s?.providerId ?? c?.providerId ?? ''), model: String(s?.model ?? c?.model ?? '').replace(/^models\//i, ''), weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1, enabled: s?.enabled !== false })).filter((s: any) => s.providerId && s.model);
-      else if (c?.providerId && c?.model) steps = [{ providerId: String(c.providerId), model: String(c.model).replace(/^models\//i, ''), weight: 1 }];
-      steps = steps.filter((s: any) => (auth.providers ?? []).some((p: any) => p.id === s.providerId));
-      if (!steps.length) return null;
-      return { id: c?.id ?? ('c_' + Math.random().toString(36).slice(2)), name: String(c?.name ?? 'combo'), strategy: ['priority','round-robin','weighted'].includes(c?.strategy) ? c.strategy : 'priority', steps, enabled: c?.enabled !== false, providerId: steps[0].providerId, model: steps[0].model };
-    }).filter(Boolean);
-    if (!auth.combos.some((c: any) => c.id === auth.activeComboId)) auth.activeComboId = null;
-    auth.activeComboId = auth.activeComboId ?? null;
-    auth.approvals = auth.approvals ?? 'manual';
-    return auth;
-  }
-  if (auth.preset || auth.baseUrl || auth.apiKey || auth.model) {
-    const id = 'p_legacy';
-    const isGem = auth.preset === 'gemini' || /generativelanguage/i.test(String(auth.baseUrl ?? ''));
-    const model = String(auth.model ?? '').replace(/^models\//i, '');
-    return {
-      providers: [{ id, name: auth.preset ?? 'provider', kind: (auth.preset === 'fake' ? 'fake' : (isGem ? 'gemini' : 'openai')), preset: auth.preset, baseUrl: isGem ? 'https://generativelanguage.googleapis.com/v1beta/models' : auth.baseUrl, apiKey: auth.apiKey, model, models: model ? [model] : [], disabledModels: [] }],
-      activeProviderId: id,
-      backupProviderId: null,
-      approvals: auth.approvals ?? 'manual',
-      combos: [],
-      activeComboId: null,
-    };
-  }
-  return auth;
-}
 function loadAuth(): any {
-  try {
-    const raw = JSON.parse(fs.readFileSync(authPath(), 'utf8'));
-    const norm = normalizeAuth(raw);
-    if (norm && !Array.isArray(raw?.providers)) {
-      try { saveAuth(norm); } catch { /* ignore */ }
-    }
-    // persist normalization for combos/disabled models if missing
-    if (norm && (raw?.combos === undefined || raw?.disabledModels === undefined)) {
-      try { saveAuth(norm); } catch { /* ignore */ }
-    }
-    return norm;
-  } catch { return null; }
+  const filePath = authPath();
+  const raw = readBoundedAuthFile(filePath);
+  const normalized = normalizeAuth(raw);
+  if (normalized && raw && (
+    !Array.isArray(raw.providers) ||
+    raw.combos === undefined ||
+    raw.disabledModels === undefined
+  )) {
+    try { writeNormalizedAuthFile(filePath, normalized); } catch { /* keep the in-memory normalized settings usable */ }
+  }
+  return normalized;
 }
 function saveAuth(data: any): void {
-  const p = authPath();
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(data, null, 2), 'utf8');
-  try { fs.chmodSync(p, 0o600); } catch { /* ignore */ }
+  writeNormalizedAuthFile(authPath(), data);
 }
 function maskKey(key: any): string | null {
   if (!key) return null;
