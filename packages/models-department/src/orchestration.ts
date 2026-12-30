@@ -600,7 +600,7 @@ export function createDurableWorkerLeaseGuard(
     fail('durable worker lease guard requires a task, worker ID and valid TTL');
   }
   const lease = task.executionLease;
-  if (task.status !== 'running' || !lease || lease.workerId !== workerId || !lease.token || lease.expiresAt <= Date.now()) {
+  if (task.status !== 'running' || !lease || lease.workerId !== workerId || !lease.token) {
     fail('durable task does not contain an active lease owned by this worker');
   }
   return Object.freeze({
