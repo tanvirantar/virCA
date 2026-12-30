@@ -68,6 +68,7 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
   }
   const uls = new Map<string, ChildLoad>();
   const queue: string[] = [];
+  let lastSelectedUL: string | undefined;
 
   function fail(message: string, code: string): never {
     throw new VirError(message, { code, category: 'validation', retryable: false });
@@ -100,11 +101,15 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
       return [...uls.values()].map((child) => ({ ...child }));
     },
     selectUL() {
-      let best: ChildLoad | undefined;
-      for (const child of uls.values()) {
-        if (child.status !== 'failed' && child.status !== 'blocked' && child.load < child.capacity && (!best || child.load < best.load)) best = child;
-      }
-      return best?.id;
+      const eligible = [...uls.values()].filter((child) =>
+        child.status !== 'failed' && child.status !== 'blocked' && child.load < child.capacity);
+      if (eligible.length === 0) return undefined;
+      const leastLoad = Math.min(...eligible.map((child) => child.load));
+      const tied = eligible.filter((child) => child.load === leastLoad);
+      const previousIndex = tied.findIndex((child) => child.id === lastSelectedUL);
+      const selected = tied[(previousIndex + 1) % tied.length]!;
+      lastSelectedUL = selected.id;
+      return selected.id;
     },
     canContain(tier) {
       return tier === 'UL';
@@ -124,7 +129,6 @@ export function createUnit(options: { id: string; name: string; dhId: string; pa
       return this.assignToUL(ulId, workId);
     },
     reassignWork(workId, fromULId, toULId) {
-      if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
       if (typeof workId !== 'string' || workId.trim() === '') fail('workId is required', 'UNIT_INVALID_WORK');
       const from = getUL(fromULId);
       const to = getUL(toULId);
