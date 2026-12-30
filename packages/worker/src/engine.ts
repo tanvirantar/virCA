@@ -32,6 +32,13 @@ export interface WorkerEngineOptions {
   onMetrics?: (metrics: WorkerExecutionMetrics) => void;
 }
 
+export interface WorkerLeaseGuard {
+  /** Renews and validates ownership of the durable task lease. */
+  renew: () => void | Promise<void>;
+  /** Heartbeat interval; must be shorter than the lease TTL. */
+  intervalMs: number;
+}
+
 export interface RunInput {
   workerId: string;
   input: unknown;
@@ -39,6 +46,7 @@ export interface RunInput {
   correlationId: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  lease?: WorkerLeaseGuard;
 }
 
 function lookupWorker(registry: WorkerEngineOptions['registry'], id: string): Worker | undefined {
@@ -95,6 +103,15 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
     const workerId = input.workerId;
     const correlationId = input.correlationId;
     const timeoutMs = input.timeoutMs ?? timeoutDefault;
+    if (input.lease && (!Number.isSafeInteger(input.lease.intervalMs) || input.lease.intervalMs < 100)) {
+      return freezeResult({
+        status: 'failure',
+        error: new VirError('Lease heartbeat interval must be a safe integer of at least 100ms', {
+          code: 'INVALID_LEASE_HEARTBEAT', category: 'validation', retryable: false,
+        }),
+        durationMs: clock() - start,
+      });
+    }
     let status: WorkerRunStatus = 'success';
     let output: unknown;
     let error: VirError | undefined;
@@ -138,6 +155,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
           } else {
             const controller = new AbortController();
             let timedOut = false;
+            let leaseLost = false;
+            let heartbeat: ReturnType<typeof setInterval> | undefined;
+            let heartbeatRunning = false;
             let rejectAbort: ((reason: Error) => void) | undefined;
             const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
             const onParentAbort = () => {
@@ -160,6 +180,26 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
               if (input.signal?.aborted) {
                 onParentAbort();
               } else {
+                if (input.lease) {
+                  try {
+                    await input.lease.renew();
+                  } catch (err) {
+                    leaseLost = true;
+                    controller.abort(err);
+                    throw new VirError('Worker lease was lost before execution', {
+                      code: 'TASK_LEASE_LOST', category: 'conflict', retryable: false, cause: err,
+                    });
+                  }
+                  heartbeat = setInterval(() => {
+                    if (heartbeatRunning || leaseLost || controller.signal.aborted) return;
+                    heartbeatRunning = true;
+                    void Promise.resolve(input.lease!.renew()).catch((err) => {
+                      leaseLost = true;
+                      controller.abort(err);
+                      rejectAbort?.(Object.assign(new Error('Worker lease lost'), { name: 'LeaseLostError' }));
+                    }).finally(() => { heartbeatRunning = false; });
+                  }, input.lease.intervalMs);
+                }
                 const res = await Promise.race([worker.execute(ctx, input.input), abortPromise]);
                 if (res && typeof res === 'object' && res !== null && 'status' in (res as Record<string, unknown>)) {
                   try {
@@ -175,6 +215,12 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
               if (timedOut) {
                 status = 'timeout';
                 error = new VirError('Worker timed out', { code: 'TIMEOUT', category: 'timeout', retryable: true });
+              } else if (leaseLost || (err instanceof Error && err.name === 'LeaseLostError')) {
+                status = 'failure';
+                output = undefined;
+                error = new VirError('Worker result rejected because durable lease ownership was lost', {
+                  code: 'TASK_LEASE_LOST', category: 'conflict', retryable: false, cause: err,
+                });
               } else if (input.signal?.aborted || controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
                 status = 'cancelled';
                 error = new VirError('Worker cancelled', { code: 'CANCELLED', category: 'cancellation', retryable: false });
@@ -184,6 +230,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
               }
             } finally {
               clearTimeout(timer);
+              if (heartbeat) clearInterval(heartbeat);
               input.signal?.removeEventListener('abort', onParentAbort);
             }
           }
