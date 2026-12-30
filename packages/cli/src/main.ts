@@ -42,82 +42,65 @@ function failError(err: unknown): never {
   process.exit(1);
 }
 
+const MAX_CLI_ARGUMENTS = 256;
+const MAX_CLI_ARGUMENT_CHARS = 32_768;
+
 function parseArgs(argv: string[]) {
-  // returns { cmd, positional, flags }
+  if (!Array.isArray(argv) || argv.length > MAX_CLI_ARGUMENTS) failUsage('Too many command-line arguments');
+  if (argv.some((value) => typeof value !== 'string' || value.length > MAX_CLI_ARGUMENT_CHARS)) {
+    failUsage('A command-line argument is invalid or too long');
+  }
   const cmd = argv[0];
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
+  const seen = new Set<string>();
+  const valueFlags: Record<string, string> = {
+    '--dir': 'dir', '--offset': 'offset', '--limit': 'limit', '--search': 'search', '--q': 'search',
+    '--category': 'category', '--cat': 'category', '--glob': 'glob', '--port': 'port', '--out': 'out',
+    '--timeout': 'timeout', '--lines': 'lines', '--tokens': 'tokens', '--format': 'format',
+    '--mode': 'mode', '--session': 'session', '--image': 'image',
+  };
+  const booleanFlags: Record<string, string> = {
+    '--json': 'json', '--last': 'last', '--staged': 'staged', '--status': 'status',
+    '--dry-run': 'dry-run', '--dryRun': 'dryRun', '--dry': 'dry', '--confirm': 'confirm',
+    '--plan': 'plan', '--stop': 'stop',
+  };
   let i = 1;
   while (i < argv.length) {
-    const a = argv[i]!;
-    if (a === '--json') {
-      flags.json = true;
-      i++;
-    } else if (a === '--dir') {
-      if (i + 1 >= argv.length) failUsage('Missing value for --dir');
-      flags.dir = argv[i + 1]!;
+    const arg = argv[i]!;
+    const valueKey = valueFlags[arg];
+    const booleanKey = booleanFlags[arg];
+    if (valueKey) {
+      if (seen.has(valueKey)) failUsage(`Duplicate option: ${arg}`);
+      const value = argv[i + 1];
+      if (value === undefined || value.length === 0 || value.startsWith('--')) failUsage(`Missing or invalid value for ${arg}`);
+      flags[valueKey] = value;
+      seen.add(valueKey);
       i += 2;
-    } else if (a === '--last') {
-      flags.last = true;
+    } else if (booleanKey) {
+      if (seen.has(booleanKey)) failUsage(`Duplicate option: ${arg}`);
+      flags[booleanKey] = true;
+      seen.add(booleanKey);
       i++;
-    } else if (a === '--offset') {
-      flags.offset = argv[i+1] as string; i += 2;
-    } else if (a === '--limit') {
-      flags.limit = argv[i+1] as string; i += 2;
-    } else if (a === '--search' || a === '--q') {
-      flags.search = argv[i+1] as string; i += 2;
-    } else if (a === '--category' || a === '--cat') {
-      flags.category = argv[i+1] as string; i += 2;
-    } else if (a === '--glob') {
-      flags.glob = argv[i+1] as string; i += 2;
-    } else if (a === '--port') {
-      flags.port = argv[i+1] as string; i += 2;
-    } else if (a === '--out') {
-      flags.out = argv[i+1] as string; i += 2;
-    } else if (a === '--timeout') {
-      flags.timeout = argv[i+1] as string; i += 2;
-    } else if (a === '--lines') {
-      flags.lines = argv[i+1] as string; i += 2;
-    } else if (a === '--tokens') {
-      flags.tokens = argv[i+1] as string; i += 2;
-    } else if (a === '--staged') {
-      flags.staged = true; i += 1;
-    } else if (a === '--status') {
-      flags.status = true; i += 1;
-    } else if (a === '--dry-run') {
-      flags['dry-run'] = true; i += 1;
-    } else if (a === '--dryRun') {
-      flags.dryRun = true; i += 1;
-    } else if (a === '--dry') {
-      flags.dry = true; i += 1;
-    } else if (a === '--confirm') {
-      flags.confirm = true; i += 1;
-    } else if (a === '--plan') {
-      flags.plan = true; i += 1;
-    } else if (a === '--limit') {
-      flags.limit = argv[i+1] as string; i += 2;
-    } else if (a === '--stop') {
-      flags.stop = true; i += 1;
-    } else if (a === '--format') {
-      if (i + 1 >= argv.length) failUsage('Missing value for --format');
-      flags.format = argv[i + 1]!; i += 2;
-    } else if (a === '--mode') {
-      if (i + 1 >= argv.length) failUsage('Missing value for --mode');
-      flags.mode = argv[i + 1]!; i += 2;
-    } else if (a === '--session') {
-      if (i + 1 >= argv.length) failUsage('Missing value for --session');
-      flags.session = argv[i + 1]!; i += 2;
-    } else if (a === '--image') {
-      if (i + 1 >= argv.length) failUsage('Missing value for --image');
-      flags.image = argv[i + 1]!; i += 2;
-    } else if (a.startsWith('--')) {
-      failUsage(`Unknown flag ${a}`);
+    } else if (arg.startsWith('--')) {
+      failUsage(`Unknown flag ${arg}`);
     } else {
-      positional.push(a);
+      positional.push(arg);
       i++;
     }
   }
   return { cmd, positional, flags };
+}
+
+function boundedIntegerFlag(flags: Record<string, string | boolean>, name: string, fallback: number, min: number, max: number): number {
+  const raw = flags[name];
+  if (raw === undefined) return fallback;
+  if (typeof raw !== 'string' || !/^\\d+$/.test(raw)) failUsage(`--${name} must be an integer between ${min} and ${max}`);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    failUsage(`--${name} must be an integer between ${min} and ${max}`);
+  }
+  return value;
 }
 
 async function cmdInit(argv: string[]) {
@@ -162,8 +145,21 @@ async function cmdRun(argv: string[]) {
   const images: string[] = [];
   if (flags.image) {
     const imgPath = path.resolve(String(flags.image));
-    const buf = fs.readFileSync(imgPath);
-    images.push(buf.toString('base64'));
+    const maxImageBytes = 10 * 1024 * 1024;
+    const stat = fs.lstatSync(imgPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > maxImageBytes) {
+      failUsage('Image input must be a regular file between 1 byte and 10 MiB');
+    }
+    const descriptor = fs.openSync(imgPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fs.fstatSync(descriptor);
+      if (!opened.isFile() || opened.size !== stat.size || opened.size < 1 || opened.size > maxImageBytes) {
+        failUsage('Image input changed or exceeded its size limit');
+      }
+      images.push(fs.readFileSync(descriptor).toString('base64'));
+    } finally {
+      fs.closeSync(descriptor);
+    }
   }
   if (flags.plan) process.env.VIRCA_PLAN_MODE = '1';
   let config: any = readConfig(dir);
@@ -810,7 +806,7 @@ async function cmdProviders(argv: string[]) {
   const { flags } = parseArgs(argv);
   const q = String(flags.search ?? flags.q ?? '').toLowerCase().trim();
   const cat = String(flags.category ?? flags.cat ?? 'All');
-  const limit = flags.limit ? Number(flags.limit) : 40;
+  const limit = boundedIntegerFlag(flags, 'limit', 40, 1, 100);
   let items: any[] = (PROVIDER_CATALOG as any[]);
   if (cat && cat !== 'All') items = items.filter((p: any) => p.category === cat);
   if (q) items = items.filter((p: any) => [p.id, p.name, p.alias].some((v: any) => String(v ?? '').toLowerCase().includes(q)));
@@ -828,7 +824,7 @@ async function cmdPreview(argv: string[]) {
     process.stdout.write('stop requested\n');
     process.exit(0);
   }
-  const port = flags.port ? Number(flags.port) : undefined;
+  const port = flags.port === undefined ? undefined : boundedIntegerFlag(flags, 'port', 3000, 1, 65_535);
   const session = await core.startPreview(dir, { port, timeoutMs: 20000 });
   process.stdout.write(`url: ${session.url}\n`);
   process.stdout.write(`pid: ${session.pid}\n`);
@@ -883,8 +879,10 @@ async function cmdJob(argv: string[]) {
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
   const core: any = await import('@virca/core');
   if (sub === 'start') {
-    const command = positional.slice(1).join(' ');
-    const job = core.startJob(dir, command, { timeoutMs: flags.timeout ? Number(flags.timeout) : undefined });
+    const command = positional.slice(1).join(' ').trim();
+    if (!command) failUsage('Missing job command');
+    const timeoutMs = flags.timeout === undefined ? undefined : boundedIntegerFlag(flags, 'timeout', 60_000, 1, 86_400_000);
+    const job = core.startJob(dir, command, { timeoutMs });
     process.stdout.write(`job: ${job.id} pid ${job.pid}\n`);
     process.exit(0);
   }
@@ -899,7 +897,8 @@ async function cmdJob(argv: string[]) {
     process.exit(0);
   }
   if (sub === 'logs') {
-    const result = core.jobLogs(dir, positional[1], flags.lines ? Number(flags.lines) : 200);
+    if (!positional[1]) failUsage('Missing job id');
+    const result = core.jobLogs(dir, positional[1], boundedIntegerFlag(flags, 'lines', 200, 1, 1000));
     process.stdout.write(result.lines.join('\n') + '\n');
     process.exit(0);
   }
