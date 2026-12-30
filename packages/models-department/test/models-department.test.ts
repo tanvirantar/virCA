@@ -1329,4 +1329,20 @@ describe('@virca/models-department', () => {
     assert.equal(result.parent.status, 'failed');
   });
 
+  it('recovers nested unleased tasks deepest-first during startup', async () => {
+    let now = 1000;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => now++ });
+    const root = store.create({ id: 'startup-root', title: 'Root' });
+    const child = store.create({ id: 'startup-child', title: 'Child', parentTaskId: root.id });
+    const leaf = store.create({ id: 'startup-leaf', title: 'Leaf', parentTaskId: child.id });
+    store.transition(root.id, { status: 'running' });
+    store.transition(child.id, { status: 'running' });
+    store.transition(leaf.id, { status: 'running' });
+    const recovered = store.recoverOnStartup();
+    assert.deepEqual(recovered.map((task) => task.id), [leaf.id, child.id, root.id]);
+    assert.equal(store.get(leaf.id)?.status, 'interrupted');
+    assert.equal(store.get(child.id)?.status, 'interrupted');
+    assert.equal(store.get(root.id)?.status, 'interrupted');
+  });
+
 });
