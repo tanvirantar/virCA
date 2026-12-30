@@ -30,6 +30,7 @@ export interface TaskRecord {
   revision: number;
   events: TaskEvent[];
   metadata?: Record<string, unknown>;
+  executionLease?: { workerId: string; token: string; expiresAt: number };
 }
 
 export interface CreateTaskInput {
@@ -60,6 +61,10 @@ export interface TaskStore {
   authorizeRetry(id: string, expectedRevision?: number): TaskRecord;
   children(parentTaskId: string): readonly TaskRecord[];
   tree(id: string): TaskTree;
+  claimExecutionLease(id: string, workerId: string, ttlMs: number, expectedRevision?: number): TaskRecord;
+  renewExecutionLease(id: string, workerId: string, token: string, ttlMs: number, expectedRevision?: number): TaskRecord;
+  releaseExecutionLease(id: string, workerId: string, token: string, expectedRevision?: number): TaskRecord;
+  reapExpiredExecutionLeases(): readonly TaskRecord[];
 }
 
 export interface TaskTree {
@@ -116,6 +121,7 @@ function validateTask(value: unknown): TaskRecord {
       fail('INVALID_TASK', 'Task lifecycle event is invalid');
     }
   }
+  if (task.executionLease !== undefined && (!task.executionLease || typeof task.executionLease.workerId !== 'string' || !task.executionLease.workerId.trim() || typeof task.executionLease.token !== 'string' || !task.executionLease.token.trim() || !Number.isFinite(task.executionLease.expiresAt) || task.executionLease.expiresAt < task.createdAt)) fail('INVALID_TASK', 'Task execution lease is invalid');
   if (task.metadata !== undefined && (!task.metadata || typeof task.metadata !== 'object' || Array.isArray(task.metadata))) {
     fail('INVALID_TASK', 'Task metadata must be an object');
   }
@@ -148,7 +154,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       fail('TASK_CONFLICT', 'Task changed since it was read; reload before updating', 'conflict');
     }
     const saved = validateTask({ ...next, revision: expectedRevision + 1, updatedAt: now() });
-    options.store.put(COLLECTION, saved.id, saved, { replace: true });
+    if (!options.store.compareAndSwap(COLLECTION, saved.id, expectedRevision, saved)) fail('TASK_CONFLICT', 'Task changed during update; reload before retrying', 'conflict');
     return structuredClone(saved);
   }
 
@@ -276,6 +282,51 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         }));
       }
       return interrupted;
+    },
+    claimExecutionLease(id, workerId, ttlMs, expectedRevision) {
+      if (typeof workerId !== 'string' || !workerId.trim()) fail('INVALID_WORKER', 'Worker id must be non-blank');
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 24 * 60 * 60 * 1000) fail('INVALID_LEASE_TTL', 'Lease TTL must be between 1 second and 24 hours');
+      const task = read(id);
+      if (task.status !== 'running') fail('LEASE_TASK_NOT_RUNNING', 'Only running tasks can be leased', 'conflict');
+      if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
+      if (task.executionLease && task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
+      const timestamp = now();
+      return save({ ...task, executionLease: { workerId: workerId.trim(), token: randomUUID(), expiresAt: timestamp + ttlMs } }, task.revision);
+    },
+    renewExecutionLease(id, workerId, token, ttlMs, expectedRevision) {
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 24 * 60 * 60 * 1000) fail('INVALID_LEASE_TTL', 'Lease TTL must be between 1 second and 24 hours');
+      const task = read(id);
+      const lease = task.executionLease;
+      if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= now()) fail('TASK_LEASE_LOST', 'Worker no longer owns an active execution lease', 'conflict');
+      if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
+      return save({ ...task, executionLease: { ...lease, expiresAt: now() + ttlMs } }, task.revision);
+    },
+    releaseExecutionLease(id, workerId, token, expectedRevision) {
+      const task = read(id);
+      const lease = task.executionLease;
+      if (!lease || lease.workerId !== workerId || lease.token !== token) fail('TASK_LEASE_LOST', 'Worker does not own this execution lease', 'conflict');
+      if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
+      const next = { ...task, executionLease: undefined };
+      return save(next, task.revision);
+    },
+    reapExpiredExecutionLeases() {
+      const expired: TaskRecord[] = [];
+      const timestamp = now();
+      for (const task of options.store.list(COLLECTION).map(validateTask)) {
+        if (task.status !== 'running' || !task.executionLease || task.executionLease.expiresAt > timestamp) continue;
+        const next: TaskRecord = {
+          ...task,
+          status: 'interrupted',
+          executionLease: undefined,
+          finishedAt: timestamp,
+          events: [...task.events, { id: randomUUID(), from: 'running', to: 'interrupted', at: timestamp, reason: 'worker execution lease expired; task requires reviewed recovery' }],
+        };
+        try { expired.push(save(next, task.revision)); } catch (error) {
+          if (error instanceof VirError && error.code === 'TASK_CONFLICT') continue;
+          throw error;
+        }
+      }
+      return Object.freeze(expired);
     },
     authorizeRetry(id, expectedRevision) {
       const task = read(id);
