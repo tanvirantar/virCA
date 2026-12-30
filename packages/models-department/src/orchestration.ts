@@ -1382,11 +1382,19 @@ export function completeDurableOrchestration(
   parentTaskId: string,
   result: unknown,
 ): import('@virca/persistence').TaskRecord {
+  if (!store || typeof parentTaskId !== 'string' || !parentTaskId.trim()) fail('task store and parent task id are required');
   const parent = store.get(parentTaskId);
   if (!parent) fail(`orchestration parent not found: ${parentTaskId}`);
-  if (parent.status === 'queued') store.transition(parentTaskId, { status: 'running' });
-  const current = store.get(parentTaskId)!;
-  return store.transition(parentTaskId, { status: 'completed', expectedRevision: current.revision, result });
+  if (parent.status !== 'running') fail('only a running orchestration can be completed');
+  const children = store.children(parentTaskId);
+  if (children.some((child) => child.status !== 'completed')) {
+    fail('orchestration cannot complete until every child task has completed successfully');
+  }
+  return store.transition(parentTaskId, {
+    status: 'completed',
+    expectedRevision: parent.revision,
+    result,
+  });
 }
 
 
@@ -1431,8 +1439,7 @@ export function inspectDurableOrchestration(
   }
   const byStatus = (status: import('@virca/persistence').TaskRecord['status']) =>
     Object.freeze(children.filter((task) => task.status === status).map((task) => freezeCopy(task)));
-  const activeStatuses = ['queued', 'running', 'interrupted'] as const;
-  const canComplete = children.every((task) => !activeStatuses.includes(task.status as typeof activeStatuses[number]));
+  const canComplete = children.every((task) => task.status === 'completed');
   return freezeCopy({
     parent,
     ready,
