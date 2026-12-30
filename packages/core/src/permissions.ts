@@ -138,14 +138,22 @@ export function defaultPermissionRules(): PermissionRule[] {
 
 export function loadPermissionRules(root: string): PermissionRule[] {
   const p = path.join(root, '.virca', 'permissions.json');
+  const failClosed: PermissionRule[] = [{ effect: 'ask', tool: '*', reason: 'permission configuration is invalid; approval required' }];
+  let stat: fs.Stats;
+  try { stat = fs.lstatSync(p); } catch (error: any) {
+    return error?.code === 'ENOENT' ? defaultPermissionRules() : failClosed;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_PERMISSION_FILE_BYTES) return failClosed;
   try {
-    const stat = fs.lstatSync(p);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_PERMISSION_FILE_BYTES) return defaultPermissionRules();
     const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (Array.isArray(raw?.rules) && raw.rules.length <= MAX_PERMISSION_RULES) return raw.rules as PermissionRule[];
-    if (Array.isArray(raw)) return raw as PermissionRule[];
-  } catch { /* fall through */ }
-  return defaultPermissionRules();
+    const rules = Array.isArray(raw?.rules) ? raw.rules : (Array.isArray(raw) ? raw : null);
+    if (!rules || rules.length > MAX_PERMISSION_RULES || rules.some((rule: any) => !rule || !['allow', 'ask', 'deny'].includes(rule.effect) ||
+        typeof rule.tool !== 'string' || !rule.tool.trim() || rule.tool.length > 128 ||
+        (rule.path !== undefined && (typeof rule.path !== 'string' || rule.path.length > MAX_PERMISSION_PATTERN_LENGTH)) ||
+        (rule.command !== undefined && (typeof rule.command !== 'string' || !rule.command.trim() || rule.command.length > MAX_PERMISSION_PATTERN_LENGTH)) ||
+        (rule.reason !== undefined && (typeof rule.reason !== 'string' || rule.reason.length > 512)))) return failClosed;
+    return rules as PermissionRule[];
+  } catch { return failClosed; }
 }
 
 export function savePermissionRules(root: string, rules: PermissionRule[]): void {
