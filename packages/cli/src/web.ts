@@ -525,6 +525,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     }
   } catch { /* no file */ }
 
+  let shutdownServer: (() => void) | undefined;
   const server = http.createServer(async (req, res) => {
     // Apply browser-facing protections before any route can return a response.
     // The UI is self-contained and uses inline scripts/styles, so the policy
@@ -699,7 +700,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // shutdown
       if (pathname === '/api/shutdown' && req.method === 'POST') {
         json(res, 200, { ok: true });
-        setTimeout(() => { try { server.close(); } catch {} }, 50);
+        // Use the same cleanup path as programmatic shutdown so the local
+        // server registry cannot retain a stale entry after UI shutdown.
+        setTimeout(() => { try { shutdownServer?.(); } catch {} }, 50);
         return;
       }
       // tasks
@@ -2599,7 +2602,14 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   try { fs.mkdirSync(regDir, { recursive: true, mode: 0o700 }); const st = fs.lstatSync(regDir); if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('Unsafe server registry directory'); } catch {}
   const regPath = path.join(regDir, crypto.createHash('sha1').update(dir).digest('hex') + '.json');
   try { writeAtomicJsonFile(regPath, { dir, port, token, pid: process.pid }, 4096); } catch {}
-  const close = () => { try { fs.unlinkSync(regPath); } catch {} ; server.close(); };
+  let closeStarted = false;
+  const close = () => {
+    if (closeStarted) return;
+    closeStarted = true;
+    try { fs.unlinkSync(regPath); } catch { /* Registry entry may already be absent. */ }
+    if (server.listening) server.close();
+  };
+  shutdownServer = close;
   const closeAllConnections = () => { try { server.closeAllConnections(); } catch { /* Server may already be closed. */ } };
   return { server, token, port, close, closeAllConnections, runtime };
 }
