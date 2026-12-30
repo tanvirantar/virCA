@@ -463,19 +463,24 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     },
     setVerification(id, report) {
       const rec = load(id);
-      rec.verification = report;
-      rec.verificationReport = report;
-      rec.verificationStatus = (report as any)?.status;
-      rec.checks = (report as any)?.commands ?? (report as any)?.checks;
+      // Detach caller-owned objects before persisting so later mutation cannot
+      // silently change the in-memory RecordStore value without a revision.
+      const snapshot = clone(report);
+      rec.verification = snapshot;
+      rec.verificationReport = clone(snapshot);
+      rec.verificationStatus = (snapshot as any)?.status;
+      rec.checks = clone((snapshot as any)?.commands ?? (snapshot as any)?.checks);
       rec.updatedAt = clock();
       persist(rec);
       return clone(rec);
     },
     setPlan(id, plan) {
       const rec = load(id);
-      rec.plan = plan;
-      rec.planStatus = (plan as any)?.status ?? 'active';
-      rec.goal = (plan as any)?.goal ?? rec.goal;
+      // Plans are durable checkpoints; never retain caller-owned nested objects.
+      const snapshot = clone(plan);
+      rec.plan = snapshot;
+      rec.planStatus = (snapshot as any)?.status ?? 'active';
+      rec.goal = (snapshot as any)?.goal ?? rec.goal;
       rec.updatedAt = clock();
       persist(rec);
       return clone(rec);
