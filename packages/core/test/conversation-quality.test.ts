@@ -403,6 +403,47 @@ describe('conversation quality routing', () => {
     assert.equal(fs.existsSync(path.join(root, 'result.txt')), false);
   });
 
+
+  it('does not treat an opaque write result as successful file evidence', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-opaque-write-result-'));
+    const requests: any[] = [];
+    const provider = {
+      invoke: async (request: any) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          return {
+            modelId: request.modelId,
+            text: '',
+            toolCalls: [{ id: 'write-opaque', name: 'write_file', arguments: JSON.stringify({ path: 'result.txt', content: 'expected' }) }],
+          };
+        }
+        if (requests.length === 2) {
+          return { modelId: request.modelId, text: 'The file was created successfully.' };
+        }
+        return { modelId: request.modelId, text: 'The write operation returned no explicit success confirmation, so file creation is unverified.' };
+      },
+    };
+    const result = await runAgentLoop({
+      provider,
+      root,
+      prompt: 'Create result.txt with the expected content.',
+      tools: [{
+        name: 'write_file',
+        description: 'Write a file',
+        parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } } },
+        handler: () => ({}),
+      }],
+      maxSteps: 5,
+      timeoutMs: 5000,
+    });
+
+    assert.ok(requests.length >= 3);
+    assert.ok(requests[1].messages.some((message: any) =>
+      message.role === 'system' && String(message.content).includes('Complete the task yourself using the tools'),
+    ));
+    assert.match(result.finalText, /unverified/i);
+  });
+
   it('avoids stale hard-coded capability claims and guides natural conversation', () => {
     const prompt = buildAgentPrompt({ root: process.cwd() });
     assert.ok(prompt.includes('Capability accuracy contract:'));
