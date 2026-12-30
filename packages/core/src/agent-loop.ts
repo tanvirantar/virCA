@@ -401,6 +401,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
     restoredSessionMessages = session.messages.map((message) => ({
       role: message.role,
       content: message.content,
+      ...(message.metadata ? { metadata: structuredClone(message.metadata) } : {}),
       ...(message.metadata?.tool_call_id ? { tool_call_id: message.metadata.tool_call_id } : {}),
       ...(message.metadata?.tool_calls ? { tool_calls: message.metadata.tool_calls } : {}),
     }));
@@ -495,7 +496,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         persistedMessageCount++;
         continue;
       }
-      const metadata: Record<string, unknown> = {};
+      const metadata: Record<string, unknown> = message.metadata && typeof message.metadata === 'object'
+        ? structuredClone(message.metadata)
+        : {};
       if (message.tool_call_id) metadata.tool_call_id = message.tool_call_id;
       if (Array.isArray(message.tool_calls)) metadata.tool_calls = message.tool_calls;
       const saved = options.sessionStore.append(options.sessionId, {
