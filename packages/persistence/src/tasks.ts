@@ -231,6 +231,14 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
         fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       }
+      if ((input.status === 'running' || input.status === 'completed') && current.parentTaskId) {
+        const parentValue = options.store.get(COLLECTION, current.parentTaskId);
+        if (parentValue === undefined) fail('TASK_PARENT_NOT_FOUND', 'Child task parent no longer exists', 'not_found');
+        const parent = validateTask(parentValue);
+        if (parent.status !== 'running') {
+          fail('TASK_PARENT_NOT_RUNNING', 'Child tasks can only start or complete while their parent orchestration is running', 'conflict');
+        }
+      }
       if (!TRANSITIONS[current.status].includes(input.status)) {
         fail('INVALID_TRANSITION', `Task cannot transition from ${current.status} to ${input.status}`, 'conflict');
       }
