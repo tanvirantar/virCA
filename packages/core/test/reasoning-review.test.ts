@@ -220,6 +220,27 @@ describe('reasoning quality controller', () => {
     assert.equal(report.dimensions.constraintCoverage, false);
     assert.deepEqual(report.missingConstraints, ['preserve backward compatibility']);
   });
+  it('marks generic completion claims as failed in both quality dimensions after a tool failure', () => {
+    const report = reviewReasoningQuality({
+      draft: 'All work is complete.',
+      toolResults: [{ name: 'run_task', result: { status: 'failed' } }],
+    });
+    assert.equal(report.acceptable, false);
+    assert.equal(report.dimensions.evidenceConsistency, false);
+    assert.equal(report.dimensions.completionClaims, false);
+    assert.equal(report.score, 50);
+  });
+
+  it('keeps completion dimensions passing for explicitly retracted generic claims', () => {
+    const report = reviewReasoningQuality({
+      draft: 'All work is complete — not actually; the task remains unfinished.',
+      toolResults: [{ name: 'run_task', result: { status: 'failed' } }],
+    });
+    assert.equal(report.acceptable, true);
+    assert.equal(report.dimensions.evidenceConsistency, true);
+    assert.equal(report.dimensions.completionClaims, true);
+  });
+
   it('returns a bounded four-dimension quality score', () => {
     const report = reviewReasoningQuality({ draft: 'The requested explanation is complete.' });
     assert.ok(report.score >= 0 && report.score <= 100);
