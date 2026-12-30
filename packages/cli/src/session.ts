@@ -40,13 +40,17 @@ export function readBoundedAuthFile(filePath: string): any | null {
   finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
 }
 
-export function readBoundedJsonFile(filePath: string, maxBytes = 1_048_576): unknown | null {
+export function readBoundedJsonFile(filePath: string, maxBytes = 1_048_576): unknown | null | undefined {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 16 * 1_048_576) return null;
   let descriptor: number | undefined;
   try {
-    const parent = fs.lstatSync(path.dirname(filePath));
+    let parent: fs.Stats;
+    try { parent = fs.lstatSync(path.dirname(filePath)); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
     if (!parent.isDirectory() || parent.isSymbolicLink()) return null;
-    const before = fs.lstatSync(filePath);
+    let before: fs.Stats;
+    try { before = fs.lstatSync(filePath); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null; }
     if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null;
     descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const opened = fs.fstatSync(descriptor);
