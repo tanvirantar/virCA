@@ -103,13 +103,16 @@ function isExplicitlySuccessfulToolResult(result: Record<string, unknown>): bool
 }
 
 function successfulEvidence(toolResults: ReasoningReviewInput['toolResults'], pattern: RegExp): boolean {
-  // Tool results are recorded in execution order. The latest matching result is
-  // authoritative: an earlier success must not mask a later retry/failure.
+  // Tool names come from providers and integrations, so separators vary:
+  // "run_tests", "npm test", "pnpm:build", and "tsc --noEmit" are all common.
+  // Normalize separators before matching while preserving execution order.
   let latestMatchingResult: unknown;
   let found = false;
   for (const call of toolResults ?? []) {
+    const name = String(call?.name ?? '').normalize('NFKC').toLocaleLowerCase();
+    const comparableName = name.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '');
     pattern.lastIndex = 0;
-    if (!pattern.test(String(call?.name ?? ''))) continue;
+    if (!pattern.test(comparableName)) continue;
     latestMatchingResult = call?.result;
     found = true;
   }
@@ -134,9 +137,9 @@ export function reviewReasoningQuality(input: ReasoningQualityInput): ReasoningQ
   const claimsTestsPassed = hasAffirmativeClaim(draft, TEST_PASS_CLAIM);
   const claimsBuildPassed = hasAffirmativeClaim(draft, BUILD_PASS_CLAIM);
   const claimsVerified = hasAffirmativeClaim(draft, VERIFIED_CLAIM);
-  const testsEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:run[_-]?)?(?:test|tests|vitest|jest|pytest|check)(?:s)?(?:$|[_-])/i);
-  const buildEvidence = successfulEvidence(input.toolResults, /(?:^|[_-])(?:build|compile|typecheck)(?:$|[_-])/i);
-  const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build)/i);
+  const testsEvidence = successfulEvidence(input.toolResults, /(?:^|_)(?:run_?)?(?:test|tests|vitest|jest|pytest|check)(?:s)?(?:$|_)/i);
+  const buildEvidence = successfulEvidence(input.toolResults, /(?:^|_)(?:build|compile|typecheck|tsc)(?:$|_)/i);
+  const verificationEvidence = successfulEvidence(input.toolResults, /(?:verify|verification|test|check|lint|build|compile|typecheck|tsc)/i);
   if (claimsTestsPassed && !testsEvidence) issues.push('The response claims tests passed, but no successful test-tool result is recorded.');
   if (claimsBuildPassed && !buildEvidence) issues.push('The response claims the build passed, but no successful build-tool result is recorded.');
   if (claimsVerified && !verificationEvidence) issues.push('The response claims verification, but no successful verification evidence is recorded.');
