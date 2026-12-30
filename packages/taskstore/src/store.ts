@@ -91,6 +91,16 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     return structuredClone(v);
   }
 
+  function isProgressHistoryValid(progress: unknown): progress is TaskProgressEntry[] {
+    return Array.isArray(progress) && progress.every((entry) =>
+      entry !== null &&
+      typeof entry === 'object' &&
+      typeof entry.at === 'number' &&
+      Number.isFinite(entry.at) &&
+      typeof entry.message === 'string' &&
+      entry.message.length <= maxProgressMessageLength);
+  }
+
   function load(id: string): TaskRecord {
     const raw = store.get(collection, id);
     if (raw === undefined) {
@@ -367,8 +377,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxLength: maxProgressMessageLength },
         });
       }
-      if (!Array.isArray(rec.progress) || rec.progress.some((entry) =>
-        !entry || typeof entry !== 'object' || typeof entry.message !== 'string')) {
+      if (!isProgressHistoryValid(rec.progress)) {
         throw new VirError('Stored task progress history is malformed and must be repaired before appending', {
           code: 'TASK_PROGRESS_HISTORY_INVALID', category: 'storage', retryable: false,
           details: { taskId: id },
@@ -551,8 +560,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
             ? clone(rec.resumeState as Record<string, unknown>)
             : {};
           const recoveryMessage = 'recovered on startup; task is blocked pending explicit resume';
-          const validProgress = Array.isArray(rec.progress) && rec.progress.every((entry) =>
-            entry && typeof entry === 'object' && typeof entry.message === 'string');
+          const validProgress = isProgressHistoryValid(rec.progress);
           const progressCharacters = validProgress
             ? rec.progress.reduce((total, entry) => total + entry.message.length, 0)
             : Number.POSITIVE_INFINITY;
