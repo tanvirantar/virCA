@@ -198,6 +198,15 @@ describe('@virca/models-department', () => {
     assert.throws(() => decomposeTask({ taskId: 't', subtasks: [{ id: 'a', dependsOn: ['b'] }, { id: 'b', dependsOn: ['a'] }] } as any), (e: unknown) => e instanceof VirError);
   });
 
+  it('rejects oversized or malformed orchestration input before graph construction', () => {
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: [] } as any), /between 1 and 512/i);
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: Array.from({ length: 513 }, (_, index) => ({ id: 's' + index })) } as any), /between 1 and 512/i);
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: [{ id: 'a', dependsOn: [1] }] } as any), /non-empty strings/i);
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: [{ id: 'a', dependsOn: ['b', 'b'] }, { id: 'b' }] } as any), /duplicate entry/i);
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: [{ id: 'a', role: 'unknown' }] } as any), /unsupported role/i);
+    assert.throws(() => decomposeTask({ taskId: 't', subtasks: [{ id: 'a', title: ' ' }] } as any), /title must be/i);
+  });
+
   it('orchestration produces correct topological order', () => {
     const plan = decomposeTask({ taskId: 't', subtasks: [{ id: 'a', dependsOn: [] }, { id: 'b', dependsOn: ['a'] }] } as any);
     assert.deepEqual(plan.order, ['a', 'b']);
