@@ -31,6 +31,9 @@ describe('reasoning review', () => {
       'The feature is not yet verified successfully.',
       'সব কাজ শেষ হয়নি।',
       'shob kaj sesh hoyni.',
+      'I cannot claim all work is complete.',
+      'I should not say the tests passed.',
+      'We cannot confirm the build succeeded.',
     ]) {
       const review = reviewReasoningDraft({
         draft,
@@ -57,6 +60,20 @@ describe('reasoning review', () => {
       });
       assert.equal(review.acceptable, false, draft);
       assert.deepEqual(review.failedToolNames, ['run_task']);
+    }
+  });
+
+  it('does not treat cautious non-claims as affirmative success after tool failure', () => {
+    for (const draft of [
+      'I cannot claim all work is complete.',
+      'I should not say the tests passed.',
+      'We cannot confirm the build succeeded.',
+    ]) {
+      const review = reviewReasoningDraft({
+        draft,
+        toolResults: [{ name: 'run_task', result: { status: 'failed' } }],
+      });
+      assert.equal(review.acceptable, true, draft);
     }
   });
 
