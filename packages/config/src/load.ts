@@ -31,6 +31,9 @@ const MAX_CONFIG_QUEUE_DEPTH = 100_000;
 const MAX_CONFIG_TIMEOUT_MS = 600_000;
 const MAX_CONFIG_DEPARTMENTS = 64;
 const MAX_CONFIG_EXCLUSIONS = 256;
+const MAX_AGENT_TOOL_CALLS = 1_000;
+const MAX_AGENT_CONTEXT_TOKENS = 200_000;
+const MAX_AGENT_CONTEXT_KEEP_LAST = 200;
 
 function fail(message: string): never {
   throw new VirError(message, {
@@ -71,14 +74,14 @@ function validateString(value: unknown, ctx: string): string {
 }
 
 function validatePositiveInt(value: unknown, ctx: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     fail(`${ctx} must be a positive integer`);
   }
   return value;
 }
 
 function validateNonNegativeInt(value: unknown, ctx: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     fail(`${ctx} must be a non-negative integer`);
   }
   return value;
@@ -218,11 +221,16 @@ function validateConfig(candidate: unknown): AppConfig {
   const maxToolCalls = validateNonNegativeInt(agentRaw['maxToolCalls'], 'Config.agent.maxToolCalls');
   const contextBudgetTokens = validatePositiveInt(agentRaw['contextBudgetTokens'], 'Config.agent.contextBudgetTokens');
   const contextKeepLast = validatePositiveInt(agentRaw['contextKeepLast'], 'Config.agent.contextKeepLast');
+  if (maxToolCalls > MAX_AGENT_TOOL_CALLS || contextBudgetTokens > MAX_AGENT_CONTEXT_TOKENS ||
+      contextKeepLast > MAX_AGENT_CONTEXT_KEEP_LAST) {
+    fail('Config.agent exceeds supported execution and context resource bounds');
+  }
   const agent: AgentConfig = Object.freeze({ maxToolCalls, contextBudgetTokens, contextKeepLast });
 
   let projectRoot: string | undefined;
   if (candidate['projectRoot'] !== undefined) {
     projectRoot = validateString(candidate['projectRoot'], 'Config.projectRoot');
+    if (projectRoot.length > 4096) fail('Config.projectRoot exceeds the supported path length');
   }
 
   let security: SecurityConfig | undefined;
