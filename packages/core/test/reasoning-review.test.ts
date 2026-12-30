@@ -40,6 +40,26 @@ describe('reasoning review', () => {
     }
   });
 
+  it('catches expanded test, build, and completion claims when tools failed', () => {
+    const claims = [
+      'The tests are passing.',
+      'The test suite is green.',
+      'The build completed successfully.',
+      'Compilation succeeded.',
+      'Typecheck passed.',
+      'All work is complete.',
+      'The task is done.',
+    ];
+    for (const draft of claims) {
+      const review = reviewReasoningDraft({
+        draft,
+        toolResults: [{ name: 'run_task', result: { status: 'failed' } }],
+      });
+      assert.equal(review.acceptable, false, draft);
+      assert.deepEqual(review.failedToolNames, ['run_task']);
+    }
+  });
+
   it('allows an honest partial-result report after tool failure', () => {
     const review = reviewReasoningDraft({
       draft: 'The write was denied, so the file was not changed.',
