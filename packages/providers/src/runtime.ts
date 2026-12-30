@@ -88,7 +88,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
 
   const rt: any = {
     usageCallback: undefined,
-    async invoke(request: ProviderRequest) {
+    async invoke(request: ProviderRequest, signal?: AbortSignal) {
       const timeoutMs = request.options?.timeoutMs ?? defaultTimeoutMs;
       const ids = candidateIds(request);
       let lastErr: VirError | undefined;
@@ -109,7 +109,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
         const attemptLimit = index === 0 ? 2 : 1;
         for (let attemptNo = 1; attemptNo <= attemptLimit; attemptNo++) {
           try {
-            const res = await attempt({ ...request, modelId }, target.provider, timeoutMs);
+            const res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
             auditEvent(options.audit, {
               actor: 'provider-runtime', action: 'provider.invoke', target: modelId, outcome: 'success',
               correlationId: request.correlationId || generateId('cor'),
@@ -125,7 +125,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
               details: { providerId: target.model.providerId, attempt: attemptNo, fallbackIndex: index, code: ne.code },
             });
             if (ne.code === 'RATE_LIMIT' && attemptNo < attemptLimit) continue;
-            if (!ne.retryable || index === ids.length - 1) throw ne;
+            if (signal?.aborted || !ne.retryable || index === ids.length - 1) throw ne;
             break;
           }
         }
