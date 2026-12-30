@@ -140,6 +140,7 @@ describe('provider auth file safety', () => {
       assert.deepEqual(readBoundedJsonFile(objectFile), { safe: true });
       assert.deepEqual(readBoundedJsonFile(arrayFile), [1, 2, 3]);
       assert.equal(readBoundedJsonFile(badFile), null);
+      assert.equal(readBoundedJsonFile(path.join(root, 'missing.json')), undefined);
       assert.equal(readBoundedJsonFile(linkFile), null);
       assert.equal(readBoundedJsonFile(objectFile, 4), null);
     } finally {
