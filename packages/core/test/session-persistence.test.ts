@@ -77,6 +77,81 @@ describe('agent session persistence', () => {
     assert.ok(seenMessages.some((m) => m.role === 'assistant' && m.content === 'The project is an agent system.'));
   });
 
+  it('uses durable history when the caller supplies an empty messages array after restart', async () => {
+    const sessions = createTestSessionStore();
+    sessions.records.set('chat-empty-messages', {
+      id: 'chat-empty-messages',
+      status: 'interrupted',
+      revision: 4,
+      messages: [
+        { role: 'user', content: 'Finish the remaining repository implementation' },
+        { role: 'assistant', content: 'The implementation is still in progress.' },
+      ],
+    });
+    let seenMessages: any[] = [];
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async (request: any) => {
+        seenMessages = request.messages;
+        return { text: 'Continuing from the saved request.' };
+      },
+    };
+
+    await runAgentLoop({
+      provider,
+      prompt: 'do',
+      messages: [],
+      sessionStore: sessions,
+      sessionId: 'chat-empty-messages',
+      tools: [{
+        name: 'inspect_state',
+        description: 'Inspect state',
+        parameters: { type: 'object', properties: {} },
+        readOnly: true,
+        handler: () => ({ ok: true }),
+      }],
+    });
+
+    assert.ok(seenMessages.some((message) =>
+      message.role === 'user' && message.content === 'Finish the remaining repository implementation',
+    ));
+    assert.ok(seenMessages.some((message) =>
+      message.role === 'assistant' && message.content === 'The implementation is still in progress.',
+    ));
+    assert.ok(seenMessages.some((message) =>
+      message.role === 'system' && /plan_and_execute/.test(String(message.content)),
+    ));
+    assert.equal(sessions.records.get('chat-empty-messages')!.status, 'active');
+  });
+
+  it('uses transcript history when no non-empty messages or persisted session history exists', async () => {
+    let seenMessages: any[] = [];
+    const provider = {
+      capabilities: ['chat'],
+      invoke: async (request: any) => {
+        seenMessages = request.messages;
+        return { text: 'I have the previous context.' };
+      },
+    };
+
+    await runAgentLoop({
+      provider,
+      prompt: 'What should happen next?',
+      messages: [],
+      transcript: [
+        { role: 'user', content: 'Prepare a safe migration plan.' },
+        { role: 'assistant', content: 'The plan is ready for review.' },
+      ],
+    });
+
+    assert.ok(seenMessages.some((message) =>
+      message.role === 'user' && message.content === 'Prepare a safe migration plan.',
+    ));
+    assert.ok(seenMessages.some((message) =>
+      message.role === 'assistant' && message.content === 'The plan is ready for review.',
+    ));
+  });
+
   it('persists greeting turns instead of bypassing session history', async () => {
     const sessions = createTestSessionStore();
     const provider = {
