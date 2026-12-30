@@ -50,7 +50,18 @@ function readBoundedSkillFile(filePath: string, maxBytes: number): string | null
       const opened = fs.fstatSync(descriptor);
       if (!opened.isFile() || opened.size !== before.size || opened.size > maxBytes ||
           (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return null;
-      return fs.readFileSync(descriptor, 'utf8');
+      const buffer = Buffer.alloc(maxBytes + 1);
+      let total = 0;
+      while (total < buffer.length) {
+        const count = fs.readSync(descriptor, buffer, total, buffer.length - total, null);
+        if (count === 0) break;
+        total += count;
+      }
+      if (total > maxBytes || total !== opened.size) return null;
+      const bytes = buffer.subarray(0, total);
+      const content = bytes.toString('utf8');
+      if (!Buffer.from(content, 'utf8').equals(bytes)) return null;
+      return content;
     } finally { fs.closeSync(descriptor); }
   } catch { return null; }
 }
