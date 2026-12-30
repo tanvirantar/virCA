@@ -73,3 +73,18 @@ describe('recovery memory record validation', () => {
     assert.equal(store.ids('agent_recovery_memory').length, 0);
   });
 });
+
+describe('recovery memory capacity management', () => {
+  it('evicts the oldest record while retaining the newest 500 patterns', () => {
+    const store = createMemoryStore();
+    let now = 1;
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => now++ });
+    for (let i = 0; i < 501; i++) {
+      memory.recordFailure({ projectId: 'project-a', toolName: 'tool-' + i, category: 'unknown', args: { index: i } });
+    }
+    const retained = memory.recall({ projectId: 'project-a', limit: 100 });
+    assert.equal(store.ids('agent_recovery_memory').length, 500);
+    assert.equal(retained.length, 100);
+    assert.equal(retained.some((entry) => entry.toolName === 'tool-0'), false);
+  });
+});
