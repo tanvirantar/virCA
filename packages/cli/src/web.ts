@@ -2292,9 +2292,19 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const { OAUTH_PROVIDERS } = await import('@virca/oauth');
           const provCfg = (OAUTH_PROVIDERS as any[]).find((p: any) => p.id === pid) || { id: pid };
           const flow = (OAUTH_FLOW_REGISTRY as any)[pid];
+          if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pid)) { json(res, 400, { error: 'Invalid provider identifier' }); return; }
+          if (!(OAUTH_PROVIDERS as any[]).some((provider: any) => provider.id === pid)) {
+            json(res, 404, { error: 'provider not found' });
+            return;
+          }
           const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
-          function loadConns(): any { try { return JSON.parse(fs.readFileSync(connFile, 'utf8')); } catch { return {}; } }
-          function saveConns(c: any) { try { fs.mkdirSync(path.dirname(connFile), { recursive: true }); fs.writeFileSync(connFile, JSON.stringify(c, null, 2)); } catch {} }
+          function loadConns(): Record<string, any> {
+            const stored = readBoundedJsonFile(connFile, 1_048_576);
+            return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, any> : {};
+          }
+          function saveConns(connections: Record<string, any>): void {
+            writeAtomicJsonFile(connFile, connections);
+          }
           if (action === 'start') {
             if (!flow) { json(res, 404, { error: 'provider not found' }); return; }
             const result = await flow(provCfg, { action: 'start' });
@@ -2312,7 +2322,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const body = await readBody(req).catch(() => ({}));
             const code = (url.searchParams.get('code') || body?.code || '').trim();
             const callbackUrl = (url.searchParams.get('callbackUrl') || body?.callbackUrl || '').trim();
-            const tokenInput = (body?.token || '').trim();
+            const tokenInput = typeof body?.token === 'string' ? body.token.trim() : '';
             const pendingMap = (global as any).__oauthPending || ((global as any).__oauthPending = {});
             const pending = pendingMap[pid];
             let parsedCode = code;
@@ -2320,6 +2330,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               try { const u = new URL(callbackUrl); parsedCode = u.searchParams.get('code') || ''; } catch { parsedCode = callbackUrl; }
             }
             if (tokenInput) {
+              if (tokenInput.length > 8192) { json(res, 400, { error: 'OAuth token exceeds the 8192-character limit' }); return; }
               const conns = loadConns();
               conns[pid] = { accessToken: tokenInput, refreshToken: null, expiresAt: null, savedAt: Date.now() };
               saveConns(conns);
@@ -2358,7 +2369,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               }
               c.refreshedAt = Date.now();
               saveConns(conns);
-              json(res, 200, { ok: true, accessToken: c.accessToken });
+              json(res, 200, { ok: true, expiresAt: c.expiresAt, refreshedAt: c.refreshedAt });
               return;
             } catch (e: any) {
               json(res, 500, { error: e?.message ?? String(e) });
@@ -2382,9 +2393,15 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       const oauthStatusMatch = pathname.match(/^\/api\/providers\/([^/]+)\/oauth$/);
       if (oauthStatusMatch && req.method === 'GET') {
         const pid = decodeURIComponent(oauthStatusMatch[1] as string);
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pid)) { json(res, 400, { error: 'Invalid provider identifier' }); return; }
         const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
-        function loadConns2(): any { try { return JSON.parse(fs.readFileSync(connFile, 'utf8')); } catch { return {}; } }
-        function saveConns2(c: any) { try { fs.mkdirSync(path.dirname(connFile), { recursive: true }); fs.writeFileSync(connFile, JSON.stringify(c, null, 2)); } catch {} }
+        function loadConns2(): Record<string, any> {
+          const stored = readBoundedJsonFile(connFile, 1_048_576);
+          return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, any> : {};
+        }
+        function saveConns2(connections: Record<string, any>): void {
+          writeAtomicJsonFile(connFile, connections);
+        }
         let cfg: any = { id: pid };
         try { const { OAUTH_PROVIDERS } = await import('@virca/oauth'); cfg = (OAUTH_PROVIDERS as any[]).find((p: any) => p.id === pid) || cfg; } catch {}
         const conns = loadConns2();
@@ -2402,7 +2419,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             saveConns2(conns);
           } catch {}
         }
-        json(res, 200, { mode: cfg?.mode || null, connected: !!c, connection: c || null, provider: cfg });
+        json(res, 200, { mode: cfg?.mode || null, connected: !!c, connection: c ? { expiresAt: c.expiresAt ?? null, savedAt: c.savedAt ?? null, refreshedAt: c.refreshedAt ?? null, hasRefreshToken: !!c.refreshToken } : null, provider: { id: cfg?.id ?? pid, name: cfg?.name ?? pid, mode: cfg?.mode ?? null } });
         return;
       }
       json(res, 404, { error: 'not found' });
