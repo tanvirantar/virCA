@@ -115,6 +115,41 @@ describe('@virca/taskstore - store', () => {
     assert.equal(ts.get('legacy-task')?.revision, 1);
   });
 
+  it('rejects malformed and exhausted task revisions without mutating records', () => {
+    const seed = (revision: number) => ({
+      id: 'revision-task',
+      assignmentId: 'legacy',
+      department: 'engineering',
+      capability: 'build',
+      state: 'queued',
+      correlationId: 'revision-task',
+      createdAt: 1,
+      updatedAt: 1,
+      attempts: 0,
+      progress: [],
+      revision,
+    });
+
+    const malformedBacking = createMemoryStore();
+    malformedBacking.put('tasks', 'revision-task', seed(1.5));
+    const malformedTasks = createTaskStore({ store: malformedBacking });
+    assert.throws(() => malformedTasks.setState('revision-task', 'ready'), (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_REVISION_METADATA_INVALID' &&
+      error.category === 'storage');
+    assert.equal((malformedBacking.get('tasks', 'revision-task') as any).state, 'queued');
+
+    const exhaustedBacking = createMemoryStore();
+    exhaustedBacking.put('tasks', 'revision-task', seed(Number.MAX_SAFE_INTEGER));
+    const exhaustedTasks = createTaskStore({ store: exhaustedBacking });
+    assert.throws(() => exhaustedTasks.setState('revision-task', 'ready'), (error: unknown) =>
+      error instanceof VirError &&
+      error.code === 'TASK_REVISION_EXHAUSTED' &&
+      error.category === 'storage');
+    assert.equal((exhaustedBacking.get('tasks', 'revision-task') as any).state, 'queued');
+    assert.equal((exhaustedBacking.get('tasks', 'revision-task') as any).revision, Number.MAX_SAFE_INTEGER);
+  });
+
   it('returns typed storage errors when persisted task records cannot be cloned', () => {
     const backing = createMemoryStore();
     backing.put('tasks', 'uncloneable-task', {
