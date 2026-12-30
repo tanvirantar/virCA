@@ -98,7 +98,8 @@ describe('run-local recovery learning ledger', () => {
     recordRecoverySuccess(ledger, 'tool', { valid: true });
     assert.equal(ledger.entries.length, 2);
   });
-\n  it('bounds retained failure history', () => {
+
+  it('bounds retained failure history', () => {
     const ledger = createRecoveryLedger();
     for (let i = 0; i < 60; i++) recordRecoveryFailure(ledger, 'tool', { i }, 'unknown');
     assert.equal(ledger.entries.length, 50);
