@@ -877,6 +877,26 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('rejects symlink snapshot imports without reading or changing target data', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-symlink-'));
+    const realPath = join(dir, 'real-snapshot.json');
+    const linkPath = join(dir, 'linked-snapshot.json');
+    try {
+      writeFileSync(realPath, JSON.stringify({ formatVersion: 1, items: { injected: { value: true } } }), 'utf8');
+      symlinkSync(realPath, linkPath);
+      const target = createMemoryStore();
+      target.put('items', 'existing', { value: 'preserved' });
+      assert.throws(
+        () => importSnapshot({ store: target, path: linkPath }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT',
+      );
+      assert.deepEqual(target.get('items', 'existing'), { value: 'preserved' });
+      assert.equal(target.get('items', 'injected'), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('invalid JSON file gives clear VirError', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-'));
     const path = join(dir, 'bad.json');
