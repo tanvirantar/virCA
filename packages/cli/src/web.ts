@@ -1810,6 +1810,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/settings' && req.method === 'POST') {
         const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          json(res, 400, { error: 'Settings must be a JSON object.' }); return;
+        }
         if (body.defaultModel !== undefined && (typeof body.defaultModel !== 'string' || body.defaultModel.length > 256)) {
           json(res, 400, { error: 'Default model must be text of at most 256 characters.' }); return;
         }
@@ -1819,42 +1822,48 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (body.autoCommit !== undefined && typeof body.autoCommit !== 'boolean') {
           json(res, 400, { error: 'autoCommit must be a boolean.' }); return;
         }
-        if (body.activeProviderId !== undefined && (typeof body.activeProviderId !== 'string' || body.activeProviderId.length > 128)) {
+        if (body.activeProviderId !== undefined && (typeof body.activeProviderId !== 'string' || !body.activeProviderId.trim() || body.activeProviderId.length > 128)) {
           json(res, 400, { error: 'Active provider ID is invalid.' }); return;
         }
-        if (body.activeComboId !== undefined && body.activeComboId !== null && (typeof body.activeComboId !== 'string' || body.activeComboId.length > 128)) {
+        if (body.activeComboId !== undefined && body.activeComboId !== null && (typeof body.activeComboId !== 'string' || !body.activeComboId.trim() || body.activeComboId.length > 128)) {
           json(res, 400, { error: 'Active combo ID is invalid.' }); return;
         }
         if (body.preset !== undefined || body.baseUrl !== undefined || body.apiKey !== undefined || body.model !== undefined) {
           const inputError = validateProviderRecordInput(body);
           if (inputError) { json(res, 400, { error: inputError }); return; }
         }
-        const auth = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
-        if (body.activeProviderId && !(auth.providers ?? []).some((p: any) => p.id === body.activeProviderId)) {
+        const current = loadAuth() ?? { providers: [], activeProviderId: null, backupProviderId: null, approvals: 'manual', combos: [], activeComboId: null };
+        const auth = { ...current, providers: (current.providers ?? []).map((provider: any) => ({ ...provider })), combos: [...(current.combos ?? [])] };
+        const selectedProviderId = body.activeProviderId ?? auth.activeProviderId;
+        if (body.activeProviderId !== undefined && !(auth.providers ?? []).some((provider: any) => provider.id === selectedProviderId)) {
           json(res, 404, { error: 'Active provider not found.' }); return;
         }
-        if (body.activeComboId && !(auth.combos ?? []).some((c: any) => c.id === body.activeComboId)) {
+        if (body.activeComboId && !(auth.combos ?? []).some((combo: any) => combo.id === body.activeComboId)) {
           json(res, 404, { error: 'Active combo not found.' }); return;
         }
-        if (body.defaultModel) {
-          const p = (auth.providers ?? []).find((x: any) => x.id === auth.activeProviderId) ?? (auth.providers ?? [])[0];
-          if (p) p.model = body.defaultModel;
-          auth.model = body.defaultModel;
+        const selectedProvider = (auth.providers ?? []).find((provider: any) => provider.id === selectedProviderId) ?? (auth.providers ?? [])[0];
+        const providerChangesRequested = body.preset !== undefined || body.baseUrl !== undefined || body.apiKey !== undefined || body.model !== undefined;
+        if (providerChangesRequested && !selectedProvider) {
+          json(res, 400, { error: 'Add a provider before changing provider settings.' }); return;
         }
-        if (body.approvals) auth.approvals = body.approvals;
-        if (body.autoCommit !== undefined) auth.autoCommit = !!body.autoCommit;
-        if (body.activeProviderId) auth.activeProviderId = body.activeProviderId;
+        if (selectedProvider && (body.defaultModel !== undefined || body.model !== undefined)) {
+          const nextModel = body.defaultModel ?? body.model;
+          const models = Array.isArray(selectedProvider.models) ? [...selectedProvider.models] : [];
+          if (nextModel && !models.includes(nextModel)) models.push(nextModel);
+          if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          selectedProvider.model = nextModel;
+          selectedProvider.models = models;
+        }
+        if (body.approvals !== undefined) auth.approvals = body.approvals;
+        if (body.autoCommit !== undefined) auth.autoCommit = body.autoCommit;
+        if (body.activeProviderId !== undefined) auth.activeProviderId = body.activeProviderId;
         if (body.activeComboId !== undefined) auth.activeComboId = body.activeComboId;
-        if (body.preset || body.baseUrl || body.apiKey) {
-          // update active provider
-          const p = (auth.providers ?? []).find((x: any) => x.id === auth.activeProviderId) ?? (auth.providers ?? [])[0];
-          if (p) {
-            if (body.preset) p.preset = body.preset;
-            if (body.baseUrl) p.baseUrl = body.baseUrl;
-            if (body.apiKey) p.apiKey = body.apiKey;
-            if (body.model) p.model = body.model;
-          }
+        if (selectedProvider) {
+          if (body.preset !== undefined) selectedProvider.preset = body.preset;
+          if (body.baseUrl !== undefined) selectedProvider.baseUrl = body.baseUrl;
+          if (body.apiKey !== undefined && body.apiKey !== '') selectedProvider.apiKey = body.apiKey;
         }
+        if (body.defaultModel !== undefined) auth.model = body.defaultModel;
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true });
