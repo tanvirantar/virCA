@@ -1473,7 +1473,7 @@ export interface DurableOrchestrationReconciliation {
   readonly parent: import('@virca/persistence').TaskRecord;
   readonly status: DurableOrchestrationStatus;
   readonly finalized: boolean;
-  readonly reason: 'waiting_for_workers' | 'completed' | 'failed' | 'interrupted' | 'pending_review';
+  readonly reason: 'waiting_for_workers' | 'completed' | 'failed' | 'interrupted' | 'pending_work';
 }
 
 export function reconcileDurableOrchestration(
@@ -1525,7 +1525,7 @@ export function reconcileDurableOrchestration(
   }
   return freezeCopy({
     parent: initial.parent, status: initial, finalized: false,
-    reason: 'pending_review' as const,
+    reason: 'pending_work' as const,
   }) as DurableOrchestrationReconciliation;
 }
 
