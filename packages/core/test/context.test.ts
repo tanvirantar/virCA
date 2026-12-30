@@ -222,6 +222,19 @@ describe('context manager', () => {
     assert.match(state.decisions[0]!, /atomic write strategy/);
   });
 
+
+  it('drops assistant decisions superseded by a later user correction', () => {
+    const state = trackConversationState([
+      { role: 'user', content: 'Build the export feature.' },
+      { role: 'assistant', content: 'Decision: we will use CSV output.' },
+      { role: 'user', content: 'Correction: use JSON output instead.' },
+      { role: 'assistant', content: 'Decision: we will use a streaming JSON encoder.' },
+    ]);
+    assert.equal(state.decisions.length, 1);
+    assert.match(state.decisions[0]!, /streaming JSON encoder/);
+    assert.doesNotMatch(state.decisions[0]!, /CSV output/);
+  });
+
   it('uses a later explicit correction as the active goal and excludes superseded constraints', () => {
     const state = trackConversationState([
       { role: 'user', content: 'Create a PDF report and use a formal tone.' },
