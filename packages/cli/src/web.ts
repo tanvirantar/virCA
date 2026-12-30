@@ -533,7 +533,15 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     // Never let an untrusted Host header influence URL parsing or redirects.
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    // A malformed request-target must receive a bounded client error rather
+    // than rejecting the async request callback and leaving the socket open.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      json(res, 400, { error: 'Invalid request URL' });
+      return;
+    }
     const pathname = url.pathname;
 
     if (pathname === '/') {
