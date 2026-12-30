@@ -4,26 +4,33 @@ import path from 'node:path';
 import { readConfig } from './io.js';
 
 export const VERSION = '0.3.6';
+const MAX_AUTH_FILE_BYTES = 2 * 1_048_576;
+const MAX_CONFIGURED_PROVIDERS = 32;
+const MAX_CONFIGURED_COMBOS = 64;
+const MAX_COMBO_STEPS = 32;
+const MAX_PROVIDER_MODELS = 100;
 
 function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
 
 function normalizeModel(m: any): string { return String(m ?? '').replace(/^models\//i, '').trim(); }
 
 function normalizeProvider(p: any): any {
-  if (!p || typeof p !== 'object') return null;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   const isGem = p.kind === 'gemini' || p.preset === 'gemini' || /generativelanguage/i.test(String(p.baseUrl ?? ''));
   let baseUrl = p.baseUrl;
   if (isGem && /generativelanguage/i.test(String(baseUrl ?? ''))) baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models';
-  const model = normalizeModel(p.model);
-  const models = Array.isArray(p.models) ? p.models.map(normalizeModel).filter(Boolean) : (model ? [model] : []);
+  const model = normalizeModel(p.model).slice(0, 256);
+  const models = Array.isArray(p.models) ? p.models.slice(0, MAX_PROVIDER_MODELS).map(normalizeModel).filter((value: string) => value.length > 0 && value.length <= 256) : (model ? [model] : []);
   return {
     ...p,
-    id: p.id ?? ('p_' + Math.random().toString(36).slice(2)),
+    id: typeof p.id === 'string' && p.id.trim() && p.id.length <= 128 ? p.id.trim() : ('p_' + Math.random().toString(36).slice(2)),
+    name: typeof p.name === 'string' ? p.name.slice(0, 128) : p.name,
     kind: isGem ? 'gemini' : (p.kind ?? 'openai'),
-    baseUrl,
+    baseUrl: typeof baseUrl === 'string' ? baseUrl.slice(0, 2048) : undefined,
+    apiKey: typeof p.apiKey === 'string' ? p.apiKey.slice(0, 8192) : undefined,
     model,
     models: [...new Set(models)],
-    disabledModels: Array.isArray(p.disabledModels) ? p.disabledModels : [],
+    disabledModels: Array.isArray(p.disabledModels) ? p.disabledModels.slice(0, MAX_PROVIDER_MODELS).filter((value: unknown) => typeof value === 'string').map((value: string) => value.slice(0, 256)) : [],
   };
 }
 
@@ -31,21 +38,28 @@ function normalizeCombo(c: any, auth: any): any {
   if (!c || typeof c !== 'object') return null;
   let steps: any[] = [];
   if (Array.isArray(c.steps) && c.steps.length) {
-    steps = c.steps.map((s: any) => ({
+    steps = c.steps.slice(0, MAX_COMBO_STEPS).map((s: any) => ({
       providerId: String(s?.providerId ?? c.providerId ?? ''),
       model: normalizeModel(s?.model ?? c.model),
-      weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1,
-    })).filter((s: any) => s.providerId && s.model);
+      weight: Number.isFinite(s?.weight) && Number(s.weight) > 0 && Number(s.weight) <= 100 ? Number(s.weight) : 1,
+    })).filter((s: any) => s.providerId && s.model && s.providerId.length <= 128 && s.model.length <= 256);
   } else if (c.providerId && c.model) {
-    steps = [{ providerId: String(c.providerId), model: normalizeModel(c.model), weight: 1 }];
+    steps = [{ providerId: String(c.providerId).slice(0, 128), model: normalizeModel(c.model).slice(0, 256), weight: 1 }];
   }
   if (!steps.length) return null;
-  // keep only steps whose provider still exists
-  steps = steps.filter((s: any) => (auth?.providers ?? []).some((p: any) => p.id === s.providerId));
+  // Keep only unique steps whose provider still exists.
+  const seenSteps = new Set<string>();
+  steps = steps.filter((step: any) => {
+    if (!(auth?.providers ?? []).some((provider: any) => provider.id === step.providerId)) return false;
+    const key = step.providerId + '\\0' + step.model;
+    if (seenSteps.has(key)) return false;
+    seenSteps.add(key);
+    return true;
+  });
   if (!steps.length) return null;
   return {
     id: c.id ?? ('c_' + Math.random().toString(36).slice(2)),
-    name: String(c.name ?? 'combo'),
+    name: String(c.name ?? 'combo').slice(0, 128),
     strategy: ['priority', 'round-robin', 'weighted'].includes(c.strategy) ? c.strategy : 'priority',
     steps,
     enabled: c.enabled !== false,
@@ -54,11 +68,11 @@ function normalizeCombo(c: any, auth: any): any {
   };
 }
 
-function normalizeAuth(auth: any): any {
+export function normalizeAuth(auth: any): any {
   if (!auth) return null;
   if (Array.isArray(auth.providers)) {
-    const providers = auth.providers.map(normalizeProvider).filter(Boolean);
-    const combos = (Array.isArray(auth.combos) ? auth.combos : [])
+    const providers = auth.providers.slice(0, MAX_CONFIGURED_PROVIDERS).map(normalizeProvider).filter(Boolean);
+    const combos = (Array.isArray(auth.combos) ? auth.combos.slice(0, MAX_CONFIGURED_COMBOS) : [])
       .map((c: any) => normalizeCombo(c, { providers }))
       .filter(Boolean);
     const activeComboId = combos.some((c: any) => c.id === auth.activeComboId) ? auth.activeComboId : null;
@@ -185,7 +199,14 @@ export async function createSession(dir: string): Promise<any> {
   seedOrganization({ runtime, departments: depts });
 
   let rawAuth: any = null;
-  try { rawAuth = JSON.parse(fs.readFileSync(authPath(), 'utf8')); } catch { rawAuth = null; }
+  try {
+    const authFile = authPath();
+    const stat = fs.lstatSync(authFile);
+    if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= MAX_AUTH_FILE_BYTES) {
+      const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) rawAuth = parsed;
+    }
+  } catch { rawAuth = null; }
   const auth = normalizeAuth(rawAuth);
   if (auth && auth !== rawAuth) {
     try { fs.mkdirSync(path.dirname(authPath()), { recursive: true }); fs.writeFileSync(authPath(), JSON.stringify(auth, null, 2)); } catch { /* ignore */ }
