@@ -58,6 +58,22 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  it('does not let a spoofed Host header alter the advertised local API origin', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-web-host-header-'));
+    const web = await createWebServer({ port: 0, dir });
+    try {
+      const response = await fetch(`http://127.0.0.1:${web.port}/api/endpoint?token=${web.token}`, {
+        headers: { Host: 'attacker.invalid' },
+      });
+      assert.equal(response.status, 200);
+      const endpoint = await response.json() as any;
+      assert.equal(endpoint.baseUrl, `http://127.0.0.1:${web.port}/?token=${web.token}`);
+      assert.doesNotMatch(endpoint.baseUrl, /attacker\.invalid/);
+    } finally {
+      web.close();
+    }
+  });
+
   it('returns a clear client error for malformed JSON request bodies', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-settings-malformed-json-'));
     const web = await createWebServer({ port: 0, dir });
