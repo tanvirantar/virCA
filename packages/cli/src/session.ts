@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { TextDecoder } from 'node:util';
 import { readConfig } from './io.js';
 
 export const VERSION = '0.3.6';
@@ -11,6 +13,55 @@ const MAX_COMBO_STEPS = 32;
 const MAX_PROVIDER_MODELS = 100;
 
 function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
+
+function readBoundedAuthFile(filePath: string): any | null {
+  let descriptor: number | undefined;
+  try {
+    const before = fs.lstatSync(filePath);
+    if (!before.isFile() || before.isSymbolicLink() || before.size > MAX_AUTH_FILE_BYTES) return null;
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size !== before.size || opened.size > MAX_AUTH_FILE_BYTES ||
+        (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) return null;
+    const bytes = Buffer.alloc(MAX_AUTH_FILE_BYTES + 1);
+    let total = 0;
+    while (total < bytes.length) {
+      const count = fs.readSync(descriptor, bytes, total, bytes.length - total, null);
+      if (count === 0) break;
+      total += count;
+    }
+    if (total > MAX_AUTH_FILE_BYTES || total !== opened.size) return null;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total));
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+  finally { if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} } }
+}
+
+function writeNormalizedAuthFile(filePath: string, value: unknown): void {
+  const directory = path.dirname(filePath);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directoryStat = fs.lstatSync(directory);
+  if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw new Error('Auth directory must be a real directory');
+  const temporary = path.join(directory, '.auth-' + randomUUID() + '.tmp');
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(temporary, 'wx', 0o600);
+    fs.writeFileSync(descriptor, JSON.stringify(value, null, 2) + '\\n', 'utf8');
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    fs.renameSync(temporary, filePath);
+    try {
+      const directoryFd = fs.openSync(directory, fs.constants.O_RDONLY);
+      try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    } catch { /* directory fsync is not supported on every platform */ }
+  } catch (error) {
+    if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} }
+    try { fs.unlinkSync(temporary); } catch {}
+    throw error;
+  }
+}
 
 function normalizeModel(m: any): string { return String(m ?? '').replace(/^models\//i, '').trim(); }
 
@@ -198,18 +249,11 @@ export async function createSession(dir: string): Promise<any> {
   const depts = cfg?.org?.enabledDepartments?.length ? cfg.org.enabledDepartments : ['Engineering'];
   seedOrganization({ runtime, departments: depts });
 
-  let rawAuth: any = null;
-  try {
-    const authFile = authPath();
-    const stat = fs.lstatSync(authFile);
-    if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= MAX_AUTH_FILE_BYTES) {
-      const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) rawAuth = parsed;
-    }
-  } catch { rawAuth = null; }
+  const authFile = authPath();
+  const rawAuth = readBoundedAuthFile(authFile);
   const auth = normalizeAuth(rawAuth);
   if (auth && auth !== rawAuth) {
-    try { fs.mkdirSync(path.dirname(authPath()), { recursive: true }); fs.writeFileSync(authPath(), JSON.stringify(auth, null, 2)); } catch { /* ignore */ }
+    try { writeNormalizedAuthFile(authFile, auth); } catch { /* keep the in-memory normalized settings usable */ }
   }
 
   const providers = Array.isArray(auth?.providers) ? auth.providers : [];
