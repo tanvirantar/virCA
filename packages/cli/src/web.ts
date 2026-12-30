@@ -47,6 +47,45 @@ async function createProviderInstance(p: any) {
 }
 function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignore */ } }
 
+function normalizeOAuthConnections(value: unknown): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const output: Record<string, any> = {};
+  for (const [id, connection] of Object.entries(value as Record<string, unknown>).slice(0, 128)) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || !connection || typeof connection !== 'object' || Array.isArray(connection)) continue;
+    const item = connection as any;
+    if (typeof item.accessToken !== 'string' || !item.accessToken || item.accessToken.length > 8192) continue;
+    if (item.refreshToken !== undefined && item.refreshToken !== null &&
+        (typeof item.refreshToken !== 'string' || item.refreshToken.length > 8192)) continue;
+    const expiresAt = item.expiresAt;
+    if (expiresAt !== null && expiresAt !== undefined && (!Number.isSafeInteger(expiresAt) || expiresAt < 0)) continue;
+    output[id] = {
+      accessToken: item.accessToken,
+      refreshToken: typeof item.refreshToken === 'string' ? item.refreshToken : null,
+      expiresAt: expiresAt ?? null,
+      savedAt: Number.isSafeInteger(item.savedAt) && item.savedAt >= 0 ? item.savedAt : null,
+      ...(Number.isSafeInteger(item.refreshedAt) && item.refreshedAt >= 0 ? { refreshedAt: item.refreshedAt } : {}),
+    };
+  }
+  return output;
+}
+
+function publicOAuthResult(result: any): any {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return { status: 'error', error: 'Invalid OAuth provider response' };
+  const safe: Record<string, unknown> = {};
+  for (const key of ['status', 'connected', 'verificationUri', 'verificationUrl', 'userCode', 'user_code', 'expiresIn', 'interval', 'message', 'error', 'error_description']) {
+    const value = result[key];
+    if (typeof value === 'string') safe[key] = value.slice(0, 2048);
+    else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) safe[key] = value;
+  }
+  if (result.pending && typeof result.pending === 'object') {
+    safe.pending = {
+      deviceCode: !!result.pending.deviceCode,
+      ...(typeof result.pending.userCode === 'string' ? { userCode: result.pending.userCode.slice(0, 256) } : {}),
+    };
+  }
+  return safe;
+}
+
 const PRESETS: Record<string, { baseUrl: string; model: string }> = {
   gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models', model: 'gemini-2.5-flash' },
   groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
@@ -2300,7 +2339,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
           function loadConns(): Record<string, any> {
             const stored = readBoundedJsonFile(connFile, 1_048_576);
-            return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, any> : {};
+            return normalizeOAuthConnections(stored);
           }
           function saveConns(connections: Record<string, any>): void {
             writeAtomicJsonFile(connFile, connections);
@@ -2315,7 +2354,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               conns[pid] = { accessToken: result.tokens.accessToken, refreshToken: result.tokens.refreshToken, expiresAt: result.tokens.expiresIn ? Date.now() + result.tokens.expiresIn * 1000 : null, savedAt: Date.now() };
               saveConns(conns);
             }
-            json(res, 200, result);
+            json(res, 200, publicOAuthResult(result));
             return;
           }
           if (action === 'poll') {
@@ -2349,7 +2388,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
               conns[pid] = { accessToken: result.tokens.accessToken, refreshToken: result.tokens.refreshToken, expiresAt: result.tokens.expiresIn ? Date.now() + result.tokens.expiresIn * 1000 : null, savedAt: Date.now() };
               saveConns(conns);
             }
-            json(res, 200, result);
+            json(res, 200, publicOAuthResult(result));
             return;
           }
           if (action === 'refresh') {
