@@ -1206,7 +1206,9 @@ export async function runDurableOrchestration(
     let reason: RunDurableOrchestrationResult['reason'] = 'completed';
     while (dispatched < maxSubtasks && reason === 'completed') {
       if (options.signal?.aborted) { reason = 'cancelled'; break; }
-      const before = store.children(parentTaskId).map((task) => [task.id, task.status, task.revision].join(':')).join('|');
+      const beforeTasks = store.children(parentTaskId);
+      const before = beforeTasks.map((task) => [task.id, task.status, task.revision].join(':')).join('|');
+      const beforeRevisions = new Map(beforeTasks.map((task) => [task.id, task.revision]));
       const count = Math.min(concurrency, maxSubtasks - dispatched);
       const wave = await Promise.all(Array.from({ length: count }, () =>
         runDurableOrchestration(store, parentTaskId, worker, {
@@ -1217,7 +1219,8 @@ export async function runDurableOrchestration(
           deferParentFinalization: true,
         }),
       ));
-      dispatched += wave.reduce((n, result) => n + (result.completed.length + result.failed.length + result.interrupted.length + result.cancelled.length > 0 ? 1 : 0), 0);
+      const afterTasks = store.children(parentTaskId);
+      dispatched += afterTasks.filter((task) => task.revision !== beforeRevisions.get(task.id)).length;
       if (wave.some((result) => result.reason === 'cancelled')) reason = 'cancelled';
       else if (wave.some((result) => result.reason === 'interrupted')) reason = 'interrupted';
       else if (wave.some((result) => result.reason === 'failed')) reason = 'failed';
