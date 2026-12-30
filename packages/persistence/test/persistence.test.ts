@@ -65,15 +65,19 @@ describe('@virca/persistence - atomic record CAS', () => {
   });
 
   it('rejects unsafe expected and next CAS revisions in both stores', () => {
-    const stores = [createMemoryStore(), createFileStore({ dir: mkdtempSync(join(tmpdir(), 'virca-cas-revision-')) })];
-    for (const store of stores) {
-      assert.throws(() => store.compareAndSwap('cas-safe', 'record', -1, { revision: 0 }),
-        (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
-      assert.throws(() => store.compareAndSwap('cas-safe', 'record', 0.5, { revision: 1.5 }),
-        (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
-      assert.throws(() => store.compareAndSwap('cas-safe', 'record', null, { revision: Number.MAX_SAFE_INTEGER + 1 }),
-        (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
-      assert.equal(store.get('cas-safe', 'record'), undefined);
+    const dir = mkdtempSync(join(tmpdir(), 'virca-cas-revision-'));
+    try {
+      for (const store of [createMemoryStore(), createFileStore({ dir })]) {
+        assert.throws(() => store.compareAndSwap('cas-safe', 'record', -1, { revision: 0 }),
+          (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
+        assert.throws(() => store.compareAndSwap('cas-safe', 'record', 0.5, { revision: 1.5 }),
+          (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
+        assert.throws(() => store.compareAndSwap('cas-safe', 'record', null, { revision: Number.MAX_SAFE_INTEGER + 1 }),
+          (error: unknown) => error instanceof VirError && error.code === 'INVALID_REVISION');
+        assert.equal(store.get('cas-safe', 'record'), undefined);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
