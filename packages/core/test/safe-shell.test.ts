@@ -137,3 +137,20 @@ describe('safe shell approval and resource boundaries', () => {
     );
   });
 });
+
+describe('safe shell rejects inactive approval records', () => {
+  it('does not reuse an already consumed approval', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-shell-reused-'));
+    const file = path.join(root, 'keep.txt');
+    fs.writeFileSync(file, 'keep');
+    const command = `rm ${file}`;
+    const approvals = {
+      list: () => [{ id: 'already-used', action: 'shell.exec', resource: command, requestedBy: { id: 'shell' }, status: 'consumed' }],
+      get: () => ({ status: 'consumed' }),
+      consume: () => ({ status: 'consumed' }),
+    };
+    assert.throws(() => runShellCommand({ command, cwd: root, approvals, requestedBy: { kind: 'system', id: 'shell', capabilities: [] } }),
+      (error: any) => error.code === 'APPROVAL_NOT_ACTIVE');
+    assert.equal(fs.existsSync(file), true);
+  });
+});
