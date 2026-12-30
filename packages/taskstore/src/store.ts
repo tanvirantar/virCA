@@ -169,7 +169,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         });
       }
       visited.add(parentTaskId);
-      const parent = store.get(collection, parentTaskId) as TaskRecord | undefined;
+      const rawParent = store.get(collection, parentTaskId);
+      const parent = rawParent === undefined ? undefined : cloneStoredTask(rawParent, parentTaskId);
       if (!parent) {
         throw new VirError(`Task parent not found: ${parentTaskId}`, {
           code: 'TASK_PARENT_NOT_FOUND', category: 'not_found' as never, retryable: false,
@@ -202,7 +203,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         });
       }
       visited.add(currentId);
-      const parent = store.get(collection, currentId) as TaskRecord | undefined;
+      const rawParent = store.get(collection, currentId);
+      const parent = rawParent === undefined ? undefined : cloneStoredTask(rawParent, currentId);
       if (!parent) {
         throw new VirError(`Task parent not found: ${currentId}`, {
           code: 'TASK_PARENT_NOT_FOUND', category: 'not_found' as never, retryable: false,
@@ -242,7 +244,8 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxDepth: 256 },
         });
       }
-      const task = store.get(collection, taskId) as TaskRecord | undefined;
+      const rawTask = store.get(collection, taskId);
+      const task = rawTask === undefined ? undefined : cloneStoredTask(rawTask, taskId);
       if (!task) {
         throw new VirError(`Task dependency not found: ${taskId}`, {
           code: 'TASK_DEPENDENCY_NOT_FOUND', category: 'validation', retryable: false,
@@ -365,7 +368,11 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
             details: { taskId: id, maxDependencies: 256 },
           });
         }
-        const pending = dependencyIds.filter((dependencyId) => store.get(collection, dependencyId)?.state !== 'completed');
+        const pending = dependencyIds.filter((dependencyId) => {
+          const rawDependency = store.get(collection, dependencyId);
+          if (rawDependency === undefined) return true;
+          return cloneStoredTask(rawDependency, dependencyId).state !== 'completed';
+        });
         if (pending.length) {
           throw new VirError(`Task dependencies are not complete: ${pending.join(', ')}`, { code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false });
         }
@@ -378,7 +385,10 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       }
       if (next === 'completed') {
         const pendingChildren = store.list(collection)
-          .map((item) => item as TaskRecord)
+          .map((item) => {
+            const candidateId = (item as { id?: unknown } | null)?.id;
+            return cloneStoredTask(item, typeof candidateId === 'string' ? candidateId : '<unknown>');
+          })
           .filter((child) => child.parentTaskId === id && child.state !== 'completed');
         if (pendingChildren.length) {
           throw new VirError(`Cannot complete parent task while child tasks remain unfinished: ${pendingChildren.map((child) => child.id).join(', ')}`, { code: 'TASK_CHILDREN_NOT_COMPLETE', category: 'validation', retryable: false });
