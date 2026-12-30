@@ -333,7 +333,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     releaseExecutionLease(id, workerId, token, expectedRevision) {
       const task = read(id);
       const lease = task.executionLease;
-      if (!lease || lease.workerId !== workerId || lease.token !== token) fail('TASK_LEASE_LOST', 'Worker does not own this execution lease', 'conflict');
+      if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= now()) fail('TASK_LEASE_LOST', 'Worker does not own an active execution lease', 'conflict');
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       const next = { ...task, executionLease: undefined };
       return save(next, task.revision);
