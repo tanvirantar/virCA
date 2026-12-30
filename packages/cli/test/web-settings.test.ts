@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWebServer, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
+import { createWebServer, normalizeLegacyWebSession, normalizeOAuthConnections, publicOAuthResult } from '../src/web.js';
 
 describe('@virca/cli - agent settings API', () => {
   it('reads the default tool budget and persists custom and unlimited selections', async () => {
@@ -263,6 +263,19 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+
+  it('validates legacy session snapshots before loading or migration', () => {
+    const valid = normalizeLegacyWebSession({
+      id: 'session_1', title: 'Earlier work', created: 1234,
+      messages: [{ role: 'user', text: 'hello', ts: 1234 }, { role: 'assistant', content: 'hi' }],
+    }, 'session_1');
+    assert.equal(valid?.messages.length, 2);
+    assert.equal(normalizeLegacyWebSession({ id: '../escape', messages: [] }), null);
+    assert.equal(normalizeLegacyWebSession({ id: 'session_1', messages: [{ role: 'admin', text: 'bad' }] }), null);
+    assert.equal(normalizeLegacyWebSession({ id: 'session_1', messages: [{ role: 'user', text: 'x'.repeat(1_048_577) }] }), null);
+    assert.equal(normalizeLegacyWebSession({ id: 'session_1', messages: Array.from({ length: 10_001 }, () => ({ role: 'user', text: 'x' })) }), null);
+    assert.equal(normalizeLegacyWebSession({ id: 'session_1', messages: [{ role: 'user', text: 'ok', toolCalls: new Array(129).fill({}) }] }), null);
+  });
 
   it('keeps OAuth credentials private in API results and validates stored connection records', () => {
     const result = publicOAuthResult({
