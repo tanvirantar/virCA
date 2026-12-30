@@ -236,8 +236,6 @@ export function createPersistentMemoryStore(options: {
       source: input.source,
       supersedes: input.supersedes,
     });
-    if (options.store.get(COLLECTION, memory.id) !== undefined) bad('MEMORY_CONFLICT', 'Memory already exists');
-
     let previous: MemoryRecord | undefined;
     if (memory.supersedes) {
       previous = get(memory.supersedes);
@@ -252,7 +250,11 @@ export function createPersistentMemoryStore(options: {
       }
     }
 
-    options.store.put(COLLECTION, memory.id, memory);
+    // Create through the store's atomic absent-record CAS. A preflight get
+    // followed by put would leave duplicate-ID races to backend-specific errors.
+    if (!options.store.compareAndSwap(COLLECTION, memory.id, null, memory)) {
+      bad('MEMORY_CONFLICT', 'Memory already exists or was created concurrently');
+    }
     if (previous) {
       try {
         saveRevision(previous, { ...previous, supersededBy: memory.id, updatedAt: timestamp });
