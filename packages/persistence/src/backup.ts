@@ -30,6 +30,11 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     snapshot['formatVersion'] = FORMAT_VERSION;
     for (const collection of store.collections()) {
+      // formatVersion is the v1 snapshot envelope marker and cannot safely
+      // represent a user collection with the same name.
+      if (collection === 'formatVersion') {
+        throw new Error("Collection name 'formatVersion' is reserved by snapshot format v1");
+      }
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const id of store.ids(collection)) records[id] = store.get(collection, id);
       snapshot[collection] = records;
