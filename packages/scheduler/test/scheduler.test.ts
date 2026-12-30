@@ -365,3 +365,29 @@ describe('@virca/scheduler - scheduler', () => {
   });
 
 });
+describe('@virca/scheduler - graph input bounds', () => {
+  it('rejects malformed, duplicate, and oversized dependency input', () => {
+    const graph = createGraph();
+    assert.throws(() => graph.addNode({ id: ' ' }), /Node id/);
+    assert.throws(() => graph.addNode({ id: 'a', dependsOn: ['b', 'b'] }), (error: any) => error.code === 'DUPLICATE_DEPENDENCY');
+    assert.throws(() => graph.addNode({ id: 'b', dependsOn: [42] as any }), /Dependency ids/);
+    assert.throws(() => graph.addNode({ id: 'c', dependsOn: Array.from({ length: 129 }, (_, i) => 'd' + i) }), /at most 128/);
+  });
+
+  it('detects deep dependency cycles without recursive stack growth', () => {
+    const graph = createGraph();
+    const count = 3000;
+    graph.addNode({ id: 'n0', dependsOn: ['n1'] });
+    for (let index = 1; index < count - 1; index++) {
+      graph.addNode({ id: 'n' + index, dependsOn: ['n' + (index + 1)] });
+    }
+    graph.addNode({ id: 'n' + (count - 1), dependsOn: ['n0'] });
+    assert.throws(() => graph.validate(), (error: any) => error.code === 'CYCLE');
+  });
+
+  it('rejects graph node count beyond the resource budget', () => {
+    const graph = createGraph();
+    for (let index = 0; index < 10_000; index++) graph.addNode({ id: 'n' + index });
+    assert.throws(() => graph.addNode({ id: 'overflow' }), (error: any) => error.code === 'GRAPH_LIMIT_EXCEEDED');
+  });
+});
