@@ -210,3 +210,19 @@ describe('@virca/policy - approvals', () => {
     assert.ok(events.length >= 1);
   });
 });
+
+describe('approval input and storage bounds', () => {
+  it('rejects malformed, oversized and excessive approval requests', () => {
+    const store = createApprovalStore({ clock: () => 1000 });
+    const base = { action: 'write', resource: 'doc', requestedBy: { kind: 'user', id: 'u1', capabilities: [] }, requiredApproverKind: 'ceo' as const };
+    assert.throws(() => store.request({ ...base, action: 'x'.repeat(257), ttlMs: 1000 }), (error: any) => error instanceof VirError);
+    assert.throws(() => store.request({ ...base, ttlMs: Number.POSITIVE_INFINITY }), (error: any) => error instanceof VirError);
+    assert.throws(() => store.request({ ...base, ttlMs: 30 * 24 * 60 * 60 * 1000 + 1 }), (error: any) => error instanceof VirError);
+    assert.throws(() => store.request({ ...base, resource: 'r'.repeat(2049), ttlMs: 1000 }), (error: any) => error instanceof VirError);
+  });
+
+  it('rejects invalid approval list filters', () => {
+    const store = createApprovalStore();
+    assert.throws(() => store.list({ status: 'unknown' as any }), (error: any) => error instanceof VirError);
+  });
+});
