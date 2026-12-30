@@ -1484,6 +1484,7 @@ export function resumeDurableOrchestration(
     if (!child || (child.status !== 'failed' && child.status !== 'interrupted')) {
       fail('reviewed retry list contains a child that is not failed or interrupted');
     }
+    if (child.attempts >= child.maxAttempts) fail('reviewed child retry budget is exhausted');
     const dependencies = child.metadata?.dependsOn;
     if (Array.isArray(dependencies) && !dependencies.every((dependency) =>
       typeof dependency === 'string' && completedSubtasks.has(dependency))) {
