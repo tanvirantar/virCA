@@ -37,6 +37,16 @@ describe('@virca/unit', () => {
     assert.notEqual(first.childId, second.childId);
   });
 
+  it('round-robins equal-load Unit Leaders without starving a registered peer', () => {
+    const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1', defaultCapacity: 4 });
+    unit.registerUL('ul1', 4);
+    unit.registerUL('ul2', 4);
+    assert.deepEqual(
+      [unit.delegateWork('w1').childId, unit.delegateWork('w2').childId, unit.delegateWork('w3').childId, unit.delegateWork('w4').childId],
+      ['ul1', 'ul2', 'ul1', 'ul2'],
+    );
+  });
+
   it('reassigns work between Unit Leaders', () => {
     const unit = createUnit({ id: 'u1', name: 'Unit', dhId: 'dh1' });
     unit.registerUL('ul1');
