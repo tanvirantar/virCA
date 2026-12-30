@@ -223,6 +223,19 @@ describe('context manager', () => {
   });
 
 
+
+  it('does not treat injected references or tool-call payloads as assistant decisions', () => {
+    const state = trackConversationState([
+      { role: 'user', content: 'Build a safe file exporter.' },
+      { role: 'assistant', content: 'Decision: we will use atomic writes.', metadata: { contextualReference: true } },
+      { role: 'assistant', content: 'Decision: we will use an unsafe overwrite strategy.', tool_calls: [{ id: 'call-1', type: 'function' }] },
+      { role: 'assistant', content: 'Decision: we will preserve existing files with atomic replacement.' },
+    ]);
+    assert.equal(state.decisions.length, 1);
+    assert.match(state.decisions[0]!, /atomic replacement/);
+    assert.doesNotMatch(state.decisions[0]!, /unsafe overwrite/);
+  });
+
   it('drops assistant decisions superseded by a later user correction', () => {
     const state = trackConversationState([
       { role: 'user', content: 'Build the export feature.' },
