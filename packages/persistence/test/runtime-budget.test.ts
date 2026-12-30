@@ -138,3 +138,13 @@ describe('persistent runtime budget', () => {
     }
   });
 });
+
+
+describe('runtime budget resource limits', () => {
+  it('rejects oversized reservation identifiers and prevents unbounded reservation growth', () => {
+    const monitor = createPersistentRuntimeBudgetMonitor({ store: createMemoryStore(), runId: 'bounded', totalBudgetMs: 1_000_000, totalBudgetTokens: 1_000_000 });
+    assert.throws(() => monitor.reserve('x'.repeat(257), 1, 1), /unique ID/i);
+    for (let i = 0; i < 1_000; i++) assert.equal(monitor.reserve('job-' + i, 0, 0), true);
+    assert.throws(() => monitor.reserve('overflow', 0, 0), /unique ID/i);
+  });
+});
