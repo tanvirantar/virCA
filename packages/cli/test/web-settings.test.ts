@@ -371,6 +371,9 @@ describe('@virca/cli - agent settings API', () => {
       assert.match(ui, /8 \* 1024 \* 1024/);
       assert.match(ui, /Image upload failed because the server could not be reached/);
       assert.match(ui, /The browser could not start reading this image/);
+      assert.match(ui, /async function processOne\(p, imageIdForRun\)/);
+      assert.match(ui, /__msgQueue\.push\(\{ prompt: p, imageId: imageIdForMessage \}\)/);
+      assert.match(ui, /await processOne\(next\.prompt, next\.imageId\)/);
       assert.match(ui, /try \{\s*reader\.readAsDataURL\(f\);\s*\} catch/);
 
       const malformedBase64 = await fetch(`${base}/api/attach/image?token=${web.token}`, {
