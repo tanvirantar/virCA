@@ -230,6 +230,41 @@ function validateProviderSetupInput(body: any): string | null {
 
 const MAX_REQUEST_BODY_BYTES = 24 * 1024 * 1024;
 
+const WEB_OAUTH_PENDING_TTL_MS = 10 * 60_000;
+const WEB_OAUTH_PENDING_MAX = 64;
+
+function getWebOAuthPendingMap(): Record<string, { value: any; createdAt: number }> {
+  const root = global as any;
+  const current = root.__oauthPending;
+  const pendingMap: Record<string, { value: any; createdAt: number }> =
+    current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+  root.__oauthPending = pendingMap;
+  const now = Date.now();
+  for (const [providerId, entry] of Object.entries(pendingMap)) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(providerId) || !entry || typeof entry !== 'object' ||
+        !Number.isFinite(entry.createdAt) || entry.createdAt > now + 60_000 || now - entry.createdAt > WEB_OAUTH_PENDING_TTL_MS) {
+      delete pendingMap[providerId];
+    }
+  }
+  while (Object.keys(pendingMap).length > WEB_OAUTH_PENDING_MAX) {
+    const oldestProviderId = Object.keys(pendingMap)[0];
+    if (!oldestProviderId) break;
+    delete pendingMap[oldestProviderId];
+  }
+  return pendingMap;
+}
+
+function setWebOAuthPending(providerId: string, value: any): void {
+  const pendingMap = getWebOAuthPendingMap();
+  delete pendingMap[providerId];
+  pendingMap[providerId] = { value, createdAt: Date.now() };
+  getWebOAuthPendingMap();
+}
+
+function getWebOAuthPending(providerId: string): any {
+  return getWebOAuthPendingMap()[providerId]?.value;
+}
+
 function decodeRouteParam(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -2846,8 +2881,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           if (action === 'start') {
             if (!flow) { json(res, 404, { error: 'provider not found' }); return; }
             const result = await flow(provCfg, { action: 'start' });
-            const pendingMap = (global as any).__oauthPending || ((global as any).__oauthPending = {});
-            if (result?.pending) pendingMap[pid] = result.pending;
+            if (result?.pending) setWebOAuthPending(pid, result.pending);
             if (result?.status === 'ok' && result?.tokens) {
               const conns = loadConns();
               conns[pid] = { accessToken: result.tokens.accessToken, refreshToken: result.tokens.refreshToken, expiresAt: result.tokens.expiresIn ? Date.now() + result.tokens.expiresIn * 1000 : null, savedAt: Date.now() };
@@ -2861,8 +2895,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const code = (url.searchParams.get('code') || body?.code || '').trim();
             const callbackUrl = (url.searchParams.get('callbackUrl') || body?.callbackUrl || '').trim();
             const tokenInput = typeof body?.token === 'string' ? body.token.trim() : '';
-            const pendingMap = (global as any).__oauthPending || ((global as any).__oauthPending = {});
-            const pending = pendingMap[pid];
+            const pending = getWebOAuthPending(pid);
             let parsedCode = code;
             if (!parsedCode && callbackUrl) {
               try { const u = new URL(callbackUrl); parsedCode = u.searchParams.get('code') || ''; } catch { parsedCode = callbackUrl; }
@@ -2918,8 +2951,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             const conns = loadConns();
             delete conns[pid];
             saveConns(conns);
-            const pendingMap = (global as any).__oauthPending || ((global as any).__oauthPending = {});
-            delete pendingMap[pid];
+            delete getWebOAuthPendingMap()[pid];
             json(res, 200, { ok: true });
             return;
           }
