@@ -255,6 +255,14 @@ describe('configuration input isolation and diagnostic safety', () => {
   function expectConfigInputError(fn: () => void, phrase: string): void {
     assert.throws(fn, (error: unknown) => error instanceof VirError && error.message.includes(phrase));
   }
+  it('rejects malformed options and option getters without invoking them', () => {
+    expectConfigInputError(() => loadConfig(null as unknown as import('../src/index.js').LoadConfigOptions), 'options must be a plain object');
+    let invoked = false;
+    const options = Object.defineProperty({}, 'file', { enumerable: true, get: () => { invoked = true; return {}; } });
+    expectConfigInputError(() => loadConfig(options as import('../src/index.js').LoadConfigOptions), 'accessor');
+    assert.equal(invoked, false);
+  });
+
   it('rejects accessor properties without invoking them', () => {
     let invoked = false;
     const file = Object.defineProperty({ profile: 'test' }, 'logging', {
