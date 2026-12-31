@@ -1742,3 +1742,97 @@ describe('@virca/persistence - durable task input and history bounds', () => {
     assert.equal(store.get(task.id)?.status, 'queued');
   });
 });
+
+
+describe('@virca/persistence - snapshot restore safety', () => {
+  it('rejects unsafe record ids before changing the target store', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-id-'));
+    const file = join(dir, 'snapshot.json');
+    try {
+      const store = createMemoryStore();
+      store.put('items', 'keep', { value: 'original' });
+      writeFileSync(file, JSON.stringify({ formatVersion: 1, items: { '../escape': { value: 'bad' } } }));
+      assert.throws(() => importSnapshot({ store, path: file }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT');
+      assert.deepEqual(store.get('items', 'keep'), { value: 'original' });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects control characters and oversized record ids during restore', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-id-bounds-'));
+    const file = join(dir, 'snapshot.json');
+    try {
+      const store = createMemoryStore();
+      for (const id of ['bad\\u0001id', 'x'.repeat(513)]) {
+        writeFileSync(file, JSON.stringify({ formatVersion: 1, items: { [id]: { value: 1 } } }));
+        assert.throws(() => importSnapshot({ store, path: file }),
+          (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT');
+      }
+      assert.deepEqual(store.collections(), []);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects a snapshot record with an unsafe array-form id', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-array-id-'));
+    const file = join(dir, 'snapshot.json');
+    try {
+      const store = createMemoryStore();
+      writeFileSync(file, JSON.stringify({ formatVersion: 1, items: [{ id: 'a/b', value: 1 }] }));
+      assert.throws(() => importSnapshot({ store, path: file }),
+        (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT');
+      assert.deepEqual(store.collections(), []);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('fails preflight before writes when an existing record cannot be captured', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-preflight-'));
+    const file = join(dir, 'snapshot.json');
+    try {
+      const backing = createMemoryStore();
+      backing.put('items', 'existing', { value: 'before' });
+      const store = {
+        ...backing,
+        get(collection: string, id: string) {
+          if (collection === 'items' && id === 'existing') return undefined;
+          return backing.get(collection, id);
+        },
+      };
+      writeFileSync(file, JSON.stringify({ formatVersion: 1, items: { added: { value: 'new' } } }));
+      assert.throws(() => importSnapshot({ store, path: file }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_IMPORT_PREFLIGHT_FAILED');
+      assert.deepEqual(backing.get('items', 'existing'), { value: 'before' });
+      assert.equal(backing.get('items', 'added'), undefined);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects rollback snapshots that exceed the shared value budget before mutation', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-budget-'));
+    const file = join(dir, 'snapshot.json');
+    try {
+      const backing = createMemoryStore();
+      backing.put('items', 'existing', { value: 'before' });
+      const store = {
+        ...backing,
+        ids(collection: string) {
+          return collection === 'items' ? ['existing', 'existing'] : backing.ids(collection);
+        },
+      };
+      writeFileSync(file, JSON.stringify({ formatVersion: 1, items: { added: { value: 'new' } } }));
+      assert.throws(() => importSnapshot({ store, path: file }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_IMPORT_PREFLIGHT_FAILED');
+      assert.deepEqual(backing.get('items', 'existing'), { value: 'before' });
+      assert.equal(backing.get('items', 'added'), undefined);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects exported stores with unsafe record ids instead of creating unrestorable backups', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-export-id-'));
+    try {
+      const backing = createMemoryStore();
+      backing.put('items', 'bad/id', { value: 1 });
+      assert.throws(() => exportSnapshot({ store: backing, path: join(dir, 'backup.json') }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED');
+      assert.equal(existsSync(join(dir, 'backup.json')), false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
