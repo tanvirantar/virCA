@@ -97,7 +97,7 @@ describe('web ui inline scripts and buttons (jsdom)', () => {
 
   after(() => {
     try { dom?.window?.close?.(); } catch {}
-    server?.close?.();
+    server?.closeAllConnections?.(); server?.close?.();
   });
 
   it('every sidebar nav item switches screens without errors', async () => {

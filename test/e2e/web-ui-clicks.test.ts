@@ -67,7 +67,7 @@ describe('web ui clicks (jsdom)', () => {
 
   after(() => {
     try { dom?.window?.close?.(); } catch {}
-    server?.close?.();
+    server?.closeAllConnections?.(); server?.close?.();
   });
 
   it('hamburger opens drawer', () => {

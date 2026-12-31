@@ -92,8 +92,8 @@ describe('web ui catalog (jsdom)', () => {
 
   after(() => {
     try { dom?.window?.close?.(); } catch {}
-    server?.close?.();
-    fakeServer?.close?.();
+    server?.closeAllConnections?.(); server?.close?.();
+    fakeServer?.closeAllConnections?.(); fakeServer?.close?.();
   });
 
   it('catalog shows first 40 cards', () => {

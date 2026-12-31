@@ -58,7 +58,7 @@ describe('web ui visibility (jsdom)', () => {
 
   after(() => {
     try { dom?.window?.close?.(); } catch {}
-    server?.close?.();
+    server?.closeAllConnections?.(); server?.close?.();
   });
 
   it('all screens are inside .app', () => {
