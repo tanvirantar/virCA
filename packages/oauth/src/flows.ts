@@ -1,7 +1,37 @@
 import crypto from 'node:crypto';
 
-function fetchWithDeadline(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1] = {}): Promise<Response> {
-  return fetch(input, { ...init, signal: AbortSignal.timeout(15_000) });
+async function fetchWithDeadline(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1] = {}): Promise<Response> {
+  const response = await fetch(input, { ...init, signal: AbortSignal.timeout(15_000) });
+  if (!(response instanceof Response) || !response.body) return response;
+  const maxBytes = 2 * 1_048_576;
+  const declaredBytes = Number(response.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+    try { await response.body.cancel('OAuth response size limit exceeded'); } catch { /* preserve size error */ }
+    throw new Error('OAuth provider response exceeds the 2 MiB safety limit.');
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try { await reader.cancel('OAuth response size limit exceeded'); } catch { /* preserve size error */ }
+        throw new Error('OAuth provider response exceeds the 2 MiB safety limit.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* stream already released */ }
+  }
+  return new Response(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 export interface ProviderConfig {
   id: string;
