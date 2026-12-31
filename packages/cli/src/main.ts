@@ -28,6 +28,13 @@ async function createAgentSessionStore(dir: string, config: any) {
   return persistence.createSessionStore({ store });
 }
 
+function diagnosticMessage(error: unknown, maxChars = 500): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const safe = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!safe) return 'unknown error';
+  return safe.length > maxChars ? `${safe.slice(0, maxChars - 1)}…` : safe;
+}
+
 function failUsage(msg: string): never {
   process.stderr.write(msg + '\n' + usage() + '\n');
   process.exit(64);
@@ -392,7 +399,7 @@ async function cmdDoctor(argv: string[]) {
   try {
     config = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
   } catch (error) {
-    process.stderr.write(`config: fail (${error instanceof Error ? error.message : 'invalid configuration'})\\n`);
+    process.stderr.write(`config: fail (${diagnosticMessage(error)})\\n`);
     process.exit(1);
   }
   const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
@@ -400,23 +407,36 @@ async function cmdDoctor(argv: string[]) {
 
   // Use an exclusive, unique probe and always attempt cleanup.
   let probePath: string | undefined;
+  let probeIdentity: { dev: number; ino: number } | undefined;
   try {
     fs.mkdirSync(storeDir, { recursive: true });
     probePath = path.join(storeDir, `.virca_write_test_${randomUUID()}`);
     const descriptor = fs.openSync(probePath, 'wx', 0o600);
     try {
+      const created = fs.fstatSync(descriptor);
+      if (!created.isFile()) throw new Error('write probe is not a regular file');
+      probeIdentity = { dev: created.dev, ino: created.ino };
       fs.writeFileSync(descriptor, 'ok');
       fs.fsyncSync(descriptor);
     } finally {
       fs.closeSync(descriptor);
     }
     process.stdout.write('store dir writable: ok\\n');
-  } catch {
-    process.stdout.write('store dir writable: fail\\n');
+  } catch (error) {
+    process.stdout.write(`store dir writable: fail (${diagnosticMessage(error)})\\n`);
     ok = false;
   } finally {
-    if (probePath) {
-      try { fs.unlinkSync(probePath); } catch { ok = false; }
+    if (probePath && probeIdentity) {
+      try {
+        const current = fs.lstatSync(probePath);
+        if (!current.isFile() || current.isSymbolicLink() || current.dev !== probeIdentity.dev || current.ino !== probeIdentity.ino) {
+          throw new Error('write probe path changed before cleanup');
+        }
+        fs.unlinkSync(probePath);
+      } catch (error) {
+        process.stderr.write(`write probe cleanup: fail (${diagnosticMessage(error)})\\n`);
+        ok = false;
+      }
     }
   }
 
@@ -448,7 +468,7 @@ async function cmdDoctor(argv: string[]) {
       process.stdout.write('provider: not configured (capability seeding skipped)\\n');
     }
   } catch (error) {
-    process.stderr.write(`runtime bootstrap: fail (${error instanceof Error ? error.message : 'unknown error'})\\n`);
+    process.stderr.write(`runtime bootstrap: fail (${diagnosticMessage(error)})\\n`);
     process.exit(1);
   }
 
