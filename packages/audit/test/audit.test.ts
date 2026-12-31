@@ -195,3 +195,87 @@ describe('@virca/audit - Audit Log', () => {
     });
   });
 });
+
+describe('@virca/audit - bounded audit and safe logging regressions', () => {
+  it('rejects sensitive keys nested inside arrays and objects', () => {
+    const log = createAuditLog();
+    expectValidationError(() => log.record(validAuditInput({ details: { nested: [{ accessToken: 'secret' }] } })), 'sensitive');
+  });
+
+  it('copies details before freezing so caller-owned objects stay mutable', () => {
+    const log = createAuditLog();
+    const source = { nested: { value: 1 } };
+    const event = log.record(validAuditInput({ details: source }));
+    source.nested.value = 2;
+    assert.equal((event.details!.nested as { value: number }).value, 1);
+    assert.equal(source.nested.value, 2);
+  });
+
+  it('rejects circular, oversized, and accessor-based details', () => {
+    const log = createAuditLog();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expectValidationError(() => log.record(validAuditInput({ details: circular })), 'circular');
+    expectValidationError(() => log.record(validAuditInput({ details: { text: 'x'.repeat(4097) } })), 'oversized string');
+    const accessor = Object.defineProperty({}, 'secret', { enumerable: true, get: () => 'value' });
+    expectValidationError(() => log.record(validAuditInput({ details: accessor })), 'accessor');
+  });
+
+  it('bounds retained events and returns the newest entries', () => {
+    const log = createAuditLog({ maxEvents: 2 });
+    log.record(validAuditInput({ target: 'one' }));
+    log.record(validAuditInput({ target: 'two' }));
+    log.record(validAuditInput({ target: 'three' }));
+    assert.deepEqual(log.list().map((event) => event.target), ['two', 'three']);
+    assert.equal(log.list({ limit: 1 })[0]!.target, 'three');
+  });
+
+  it('does not consume sequence or retain an event when sink fails', () => {
+    let failSink = true;
+    const log = createAuditLog({ sink: () => { if (failSink) throw new Error('sink unavailable'); } });
+    assert.throws(() => log.record(validAuditInput()));
+    assert.equal(log.list().length, 0);
+    failSink = false;
+    assert.equal(log.record(validAuditInput()).sequence, 1);
+  });
+
+  it('validates clock and configuration before recording', () => {
+    assert.throws(() => createAuditLog({ maxEvents: 0 }));
+    const log = createAuditLog({ clock: () => Number.NaN });
+    assert.throws(() => log.record(validAuditInput()), /clock/);
+    assert.equal(log.list().length, 0);
+  });
+
+  it('rejects control characters and oversized identity fields', () => {
+    const log = createAuditLog();
+    expectValidationError(() => log.record(validAuditInput({ actor: 'user' + String.fromCharCode(10) + 'x' })), 'control characters');
+    expectValidationError(() => log.record(validAuditInput({ target: 'x'.repeat(1025) })), 'control characters');
+  });
+
+  it('redacts credentials in log messages and bounds nested log values', () => {
+    const secret = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghij';
+    const sink: Record<string, unknown>[] = [];
+    const logger = createLogger({ sink: (record) => sink.push(record) });
+    logger.info('provider failed: ' + secret, { nested: { values: ['x'.repeat(9000)] } });
+    assert.equal(JSON.stringify(sink).includes(secret), false);
+    assert.equal(sink[0]!.message, '[REDACTED]');
+    const nested = sink[0]!.nested as { values: string[] };
+    assert.ok(nested.values[0]!.length < 8200);
+  });
+
+  it('handles cyclic log fields without crashing or leaking raw values', () => {
+    const sink: Record<string, unknown>[] = [];
+    const logger = createLogger({ sink: (record) => sink.push(record) });
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    logger.info('safe', cyclic);
+    assert.equal((sink[0]!.self as Record<string, unknown>).self, '[CIRCULAR]');
+  });
+});
+
+function validAuditInput(overrides: Record<string, unknown> = {}): import('../src/audit.js').AuditRecordInput {
+  return {
+    actor: 'user-1', action: 'read', target: 'doc-1', outcome: 'success',
+    correlationId: 'cor_1234567890', ...overrides,
+  };
+}
