@@ -230,6 +230,14 @@ function validateProviderSetupInput(body: any): string | null {
 
 const MAX_REQUEST_BODY_BYTES = 24 * 1024 * 1024;
 
+function decodeRouteParam(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new RequestBodyError('Invalid URL path parameter encoding', 400);
+  }
+}
+
 class RequestBodyError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -312,6 +320,33 @@ function sse(res: http.ServerResponse, event: string, data: any) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+async function readResponseTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try { await reader.cancel('response size limit exceeded'); } catch { /* preserve size error */ }
+        throw new Error(`Provider model response exceeds the ${maxBytes / 1_048_576} MiB safety limit.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* stream already released */ }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes));
+  } catch {
+    throw new Error('Provider returned invalid UTF-8 while listing models.');
+  }
+}
+
 async function fetchProviderModels(p: any): Promise<string[]> {
   if (p.kind === 'fake' || p.preset === 'fake') return [...new Set([p.model, ...(p.models ?? [])].filter(Boolean))];
   const base = String(p.baseUrl ?? '').replace(/\/+$/, '');
@@ -326,9 +361,11 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
   if (!r.ok) throw new Error(`Provider model request failed (HTTP ${r.status}).`);
   const declaredBytes = Number(r.headers.get('content-length') ?? 0);
-  if (Number.isFinite(declaredBytes) && declaredBytes > 2 * 1_048_576) throw new Error('Provider model response exceeds the 2 MiB safety limit.');
-  const responseText = await r.text();
-  if (Buffer.byteLength(responseText, 'utf8') > 2 * 1_048_576) throw new Error('Provider model response exceeds the 2 MiB safety limit.');
+  if (Number.isFinite(declaredBytes) && declaredBytes > 2 * 1_048_576) {
+    try { await r.body?.cancel('response size limit exceeded'); } catch { /* preserve size error */ }
+    throw new Error('Provider model response exceeds the 2 MiB safety limit.');
+  }
+  const responseText = await readResponseTextWithLimit(r, 2 * 1_048_576);
   let j: any;
   try { j = JSON.parse(responseText); } catch { throw new Error('Provider returned invalid JSON while listing models.'); }
   let ids: string[] = [];
@@ -1474,7 +1511,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _pm = pathname.match(/^\/api\/providers\/([^/]+)$/);
       if (_pm && req.method === 'GET' && _pm[1] !== 'active' && _pm[1] !== 'backup' && _pm[1] !== 'combos') {
-        const id = decodeURIComponent(_pm[1] ?? '');
+        const id = decodeRouteParam(_pm[1] ?? '');
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
@@ -1482,7 +1519,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (_pm && req.method === 'POST' && _pm[1] !== 'active' && _pm[1] !== 'backup' && _pm[1] !== 'combos') {
-        const id = decodeURIComponent(_pm[1] ?? '');
+        const id = decodeRouteParam(_pm[1] ?? '');
         const body = await readBody(req);
         const inputError = validateProviderRecordInput(body);
         if (inputError) { json(res, 400, { error: inputError }); return; }
@@ -1511,7 +1548,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (_pm && req.method === 'DELETE' && _pm[1] !== 'active' && _pm[1] !== 'backup' && _pm[1] !== 'combos') {
-        const id = decodeURIComponent(_pm[1] ?? '');
+        const id = decodeRouteParam(_pm[1] ?? '');
         const current = loadAuth();
         const auth = { ...current, providers: [...(current?.providers ?? [])], combos: [...(current?.combos ?? [])] };
         const providerExists = auth.providers.some((provider: any) => provider.id === id);
@@ -1528,7 +1565,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _pt = pathname.match(/^\/api\/providers\/([^/]+)\/test$/);
       if (_pt && req.method === 'POST') {
-        const id = decodeURIComponent(_pt[1] ?? '');
+        const id = decodeRouteParam(_pt[1] ?? '');
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
@@ -1556,7 +1593,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _ppg = pathname.match(/^\/api\/providers\/([^/]+)\/playground$/);
       if (_ppg && req.method === 'POST') {
-        const id = decodeURIComponent(_ppg[1] ?? '');
+        const id = decodeRouteParam(_ppg[1] ?? '');
         const body = await readBody(req);
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
@@ -1579,7 +1616,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       // provider models endpoints
       const _pmodels = pathname.match(/^\/api\/providers\/([^/]+)\/models(\/fetch|\/toggle)?$/);
       if (_pmodels) {
-        const id = decodeURIComponent(_pmodels[1] ?? '');
+        const id = decodeRouteParam(_pmodels[1] ?? '');
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
@@ -1812,7 +1849,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _cm = pathname.match(/^\/api\/combos\/([^/]+)$/);
       if (_cm && req.method === 'GET') {
-        const id = decodeURIComponent(_cm[1] ?? '');
+        const id = decodeRouteParam(_cm[1] ?? '');
         const auth = loadAuth();
         const c = (auth?.combos ?? []).find((x: any) => x.id === id);
         if (!c) { json(res, 404, { error: 'not found' }); return; }
@@ -1820,7 +1857,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (_cm && (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH')) {
-        const id = decodeURIComponent(_cm[1] ?? '');
+        const id = decodeRouteParam(_cm[1] ?? '');
         const body = await readBody(req);
         const auth = loadAuth();
         const c = (auth?.combos ?? []).find((x: any) => x.id === id);
@@ -1852,7 +1889,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (_cm && req.method === 'DELETE') {
-        const id = decodeURIComponent(_cm[1] ?? '');
+        const id = decodeRouteParam(_cm[1] ?? '');
         const auth = loadAuth();
         auth.combos = (auth?.combos ?? []).filter((x: any) => x.id !== id);
         if (auth.activeComboId === id) auth.activeComboId = null;
@@ -1862,7 +1899,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _ca = pathname.match(/^\/api\/combos\/([^/]+)\/activate$/);
       if (_ca && req.method === 'POST') {
-        const id = decodeURIComponent(_ca[1] ?? '');
+        const id = decodeRouteParam(_ca[1] ?? '');
         const current = loadAuth();
         const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })), combos: (current?.combos ?? []).map((item: any) => ({ ...item })) };
         const combo = auth.combos.find((x: any) => x.id === id);
@@ -2527,7 +2564,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const _sm = pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (_sm && req.method === 'GET') {
-        const id = decodeURIComponent(_sm[1]!);
+        const id = decodeRouteParam(_sm[1]!);
         try {
           const sessionStore = await ensureDurableWebSession(false);
           let s = sessionStore.get(id);
@@ -2643,7 +2680,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       if (_sm && req.method === 'DELETE') {
-        const id = decodeURIComponent(_sm[1]!);
+        const id = decodeRouteParam(_sm[1]!);
         try {
           const sessionStore = await ensureDurableWebSession(false);
           const deleted = sessionStore.delete(id);
@@ -2767,7 +2804,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const oauthMatch = pathname.match(/^\/api\/providers\/([^/]+)\/oauth\/(start|poll|refresh|revoke)$/);
       if (oauthMatch) {
-        const pid = decodeURIComponent(oauthMatch[1] as string);
+        const pid = decodeRouteParam(oauthMatch[1] as string);
         const action = oauthMatch[2] as string;
         try {
           const { OAUTH_FLOW_REGISTRY } = await import('@virca/oauth');
@@ -2875,7 +2912,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       const oauthStatusMatch = pathname.match(/^\/api\/providers\/([^/]+)\/oauth$/);
       if (oauthStatusMatch && req.method === 'GET') {
-        const pid = decodeURIComponent(oauthStatusMatch[1] as string);
+        const pid = decodeRouteParam(oauthStatusMatch[1] as string);
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pid)) { json(res, 400, { error: 'Invalid provider identifier' }); return; }
         const connFile = path.join(os.homedir(), '.virCA', 'oauth-connections.json');
         function loadConns2(): Record<string, any> {
