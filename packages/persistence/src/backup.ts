@@ -101,7 +101,11 @@ function validateCollectionName(collection: string): void {
     collection === '..' ||
     collection.includes('/') ||
     collection.includes(String.fromCharCode(92)) ||
-    collection.includes(String.fromCharCode(0))
+    collection.includes(String.fromCharCode(0)) ||
+    [...collection].some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
   ) {
     fail(`Snapshot collection name is invalid: ${collection}`);
   }
