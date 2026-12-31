@@ -3898,7 +3898,7 @@ function renderMarkdown(el,text){
 }
 function showPermissionCard(d){
   if(!d||typeof d.id!=='string'||!d.id) return;
-  if(chatEl.querySelector('[data-permid="'+CSS.escape(d.id)+'"]')) return;
+  if(Array.from(chatEl.querySelectorAll('[data-permid]')).some(card=>card.dataset.permid===d.id)) return;
   const card=document.createElement('div'); card.className='card'; card.dataset.permid=d.id;
   const title=document.createElement('div'); title.style.fontWeight='bold'; title.textContent='Permission required'; card.appendChild(title);
   const info=document.createElement('div'); info.style.fontSize='13px'; info.style.marginTop='4px'; info.textContent=(d.tool||'tool')+' '+(d.command||d.path||''); card.appendChild(info);
