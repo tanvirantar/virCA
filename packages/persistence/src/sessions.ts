@@ -70,7 +70,8 @@ function safeTimestamp(value: unknown): value is number {
 }
 
 function safeIdentifier(value: string): boolean {
-  return value.length > 0 && value.trim().length > 0 && value.length <= MAX_SESSION_ID_LENGTH && !/[\\/\\0-\\x1f\\x7f]/u.test(value);
+  return value.length > 0 && value.trim().length > 0 && value.length <= MAX_SESSION_ID_LENGTH &&
+    !value.includes('/') && !value.includes('\\\\') && !/[\\u0000-\\u001f\\u007f]/u.test(value);
 }
 
 function timestamp(now: () => number): number {
@@ -134,7 +135,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
   const idFactory = options.idFactory ?? ((prefix: string) => `${prefix}_${randomUUID()}`);
 
   function read(id: string): SessionRecord {
-    if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
+    if (typeof id !== 'string' || !safeIdentifier(id)) fail('INVALID_ID', 'Session id is invalid');
     const value = store.get(COLLECTION, id);
     if (!value) fail('SESSION_NOT_FOUND', `Session not found: ${id}`, 'not_found');
     return validateSession(value);
@@ -188,11 +189,13 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       return structuredClone(imported);
     },
     get(id) {
+      if (typeof id !== 'string' || !safeIdentifier(id)) fail('INVALID_ID', 'Session id is invalid');
       const value = store.get(COLLECTION, id);
       return value === undefined ? undefined : validateSession(value);
     },
     list: listSessions,
     delete(id) {
+      if (typeof id !== 'string' || !safeIdentifier(id)) fail('INVALID_ID', 'Session id is invalid');
       const current = store.get(COLLECTION, id);
       if (current === undefined) return false;
       const session = validateSession(current);
