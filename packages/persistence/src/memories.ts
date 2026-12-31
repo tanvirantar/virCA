@@ -68,6 +68,15 @@ function hasNegation(value: string): boolean {
   return false;
 }
 
+function validMemoryId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
+    !value.includes('/') && !value.includes(String.fromCharCode(92)) && !/[\\u0000-\\u001f\\u007f]/u.test(value);
+}
+
+function validTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 function bad(code: string, message: string): never {
   throw new VirError(message, { code, category: 'validation', retryable: false });
 }
@@ -77,6 +86,7 @@ function validateCreateInput(input: unknown): asserts input is CreateMemoryInput
     bad('INVALID_MEMORY', 'Memory input must be an object');
   }
   const value = input as Record<string, unknown>;
+  if (value.id !== undefined && !validMemoryId(value.id)) bad('INVALID_MEMORY', 'Memory id contains invalid characters or exceeds 256 characters');
   if (typeof value.content !== 'string' || Buffer.byteLength(value.content, 'utf8') > MAX_MEMORY_CONTENT_BYTES) {
     bad('INVALID_MEMORY', 'Memory content must be a string');
   }
@@ -94,7 +104,7 @@ function validateCreateInput(input: unknown): asserts input is CreateMemoryInput
 function check(value: unknown): MemoryRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) bad('INVALID_MEMORY', 'Memory must be an object');
   const memory = value as Record<string, unknown>;
-  if (typeof memory.id !== 'string' || !memory.id.trim() || memory.id.length > 256 || typeof memory.content !== 'string' || !memory.content.trim() || Buffer.byteLength(memory.content, 'utf8') > MAX_MEMORY_CONTENT_BYTES) {
+  if (!validMemoryId(memory.id) || typeof memory.content !== 'string' || !memory.content.trim() || Buffer.byteLength(memory.content, 'utf8') > MAX_MEMORY_CONTENT_BYTES) {
     bad('INVALID_MEMORY', 'Memory id and content are required');
   }
   if (!KINDS.includes(memory.kind as MemoryKind) || !SCOPES.includes(memory.scope as MemoryScope)) {
@@ -108,7 +118,7 @@ function check(value: unknown): MemoryRecord {
     bad('INVALID_MEMORY', 'Importance and confidence must be between 0 and 1');
   }
   if (!Array.isArray(memory.tags) || memory.tags.length > MAX_MEMORY_TAGS || !memory.tags.every((tag) => typeof tag === 'string' && tag.trim().length > 0 && tag.length <= MAX_MEMORY_TAG_LENGTH) ||
-      !Number.isFinite(memory.createdAt) || !Number.isFinite(memory.updatedAt) || !Number.isInteger(memory.accessCount)) {
+      !validTimestamp(memory.createdAt) || !validTimestamp(memory.updatedAt) || memory.updatedAt < memory.createdAt || !Number.isSafeInteger(memory.accessCount)) {
     bad('INVALID_MEMORY', 'Invalid memory metadata');
   }
   if (memory.supersedes !== undefined && (typeof memory.supersedes !== 'string' || !memory.supersedes.trim())) {
@@ -117,16 +127,16 @@ function check(value: unknown): MemoryRecord {
   if (memory.supersededBy !== undefined && (typeof memory.supersededBy !== 'string' || !memory.supersededBy.trim())) {
     bad('INVALID_MEMORY', 'supersededBy must be a non-blank memory id');
   }
-  if (memory.expiresAt !== undefined && (typeof memory.expiresAt !== 'number' || !Number.isFinite(memory.expiresAt))) {
+  if (memory.expiresAt !== undefined && !validTimestamp(memory.expiresAt)) {
     bad('INVALID_MEMORY', 'expiresAt must be a finite timestamp');
   }
   if (memory.revision !== undefined && (!Number.isSafeInteger(memory.revision) || Number(memory.revision) < 1)) {
     bad('INVALID_MEMORY', 'Memory revision must be a positive safe integer');
   }
-  if (memory.forgottenAt !== undefined && (typeof memory.forgottenAt !== 'number' || !Number.isFinite(memory.forgottenAt))) {
+  if (memory.forgottenAt !== undefined && !validTimestamp(memory.forgottenAt)) {
     bad('INVALID_MEMORY', 'forgottenAt must be a finite timestamp');
   }
-  if (typeof memory.accessCount !== 'number' || memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && (typeof memory.lastAccessedAt !== 'number' || !Number.isFinite(memory.lastAccessedAt)))) {
+  if (typeof memory.accessCount !== 'number' || memory.accessCount < 0 || (memory.lastAccessedAt !== undefined && (!validTimestamp(memory.lastAccessedAt) || memory.lastAccessedAt < memory.createdAt))) {
     bad('INVALID_MEMORY', 'Invalid memory access metadata');
   }
   return structuredClone({ ...memory, revision: memory.revision ?? 1 }) as unknown as MemoryRecord;
@@ -194,6 +204,11 @@ export function createPersistentMemoryStore(options: {
 }): MemoryStore {
   const now = options.now ?? Date.now;
   const makeId = options.idFactory ?? (() => `memory_${randomUUID()}`);
+  const readClock = (): number => {
+    const value = now();
+    if (!validTimestamp(value)) bad('INVALID_MEMORY_TIME', 'Memory clock must return a non-negative safe-integer timestamp');
+    return value;
+  };
   const get = (id: string): MemoryRecord | undefined => {
     const value = options.store.get(COLLECTION, id);
     return value === undefined ? undefined : check(value);
@@ -215,18 +230,21 @@ export function createPersistentMemoryStore(options: {
   const update = (id: string, patch: Parameters<MemoryStore['update']>[1]): MemoryRecord => {
     const previous = get(id);
     if (!previous) bad('MEMORY_NOT_FOUND', 'Memory not found');
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) bad('INVALID_MEMORY_PATCH', 'Memory update must be an object');
+    const allowed = new Set(['content', 'kind', 'scope', 'scopeId', 'importance', 'confidence', 'tags', 'expiresAt', 'source']);
+    if (Object.keys(patch).some((key) => !allowed.has(key))) bad('INVALID_MEMORY_PATCH', 'Memory update contains unsupported fields');
     if (previous.supersededBy) bad('MEMORY_SUPERSEDED', 'A superseded memory is immutable');
     if ((patch.scope !== undefined && patch.scope !== previous.scope) ||
         (patch.scopeId !== undefined && patch.scopeId !== previous.scopeId)) {
       bad('MEMORY_SCOPE_IMMUTABLE', 'Memory scope cannot be changed after creation');
     }
-    return saveRevision(previous, { ...previous, ...patch, updatedAt: now() });
+    return saveRevision(previous, { ...previous, ...patch, updatedAt: Math.max(previous.updatedAt, readClock()) });
   };
 
   const create = (input: CreateMemoryInput): MemoryRecord => {
     validateCreateInput(input);
     if (options.store.list(COLLECTION).length >= MAX_MEMORY_RECORDS) bad('MEMORY_STORE_LIMIT', 'Memory store has reached the supported record limit');
-    const timestamp = now();
+    const timestamp = readClock();
     const memory = check({
       id: input.id ?? makeId(),
       content: input.content?.trim(),
@@ -287,7 +305,7 @@ export function createPersistentMemoryStore(options: {
   };
 
   const list = (listOptions: Parameters<MemoryStore['list']>[0] = {}): readonly MemoryRecord[] => {
-    const timestamp = now();
+    const timestamp = readClock();
     const limit = listOptions.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_MEMORY_LIST_LIMIT) bad('INVALID_LIMIT', 'Memory limit must be an integer between 1 and 1000');
     const records = options.store.list(COLLECTION);
@@ -306,7 +324,7 @@ export function createPersistentMemoryStore(options: {
       validateCreateInput(input);
       const content = input.content.trim();
       const scope = input.scope ?? 'global';
-      const timestamp = now();
+      const timestamp = readClock();
       const incomingTerms = terms(content);
       const incomingNegated = hasNegation(content);
       const records = options.store.list(COLLECTION);
@@ -360,7 +378,7 @@ export function createPersistentMemoryStore(options: {
     forget(id) {
       const memory = get(id);
       if (!memory || memory.forgottenAt !== undefined) return false;
-      const timestamp = now();
+      const timestamp = readClock();
       saveRevision(memory, { ...memory, forgottenAt: timestamp, updatedAt: timestamp });
       return true;
     },
@@ -421,13 +439,14 @@ export function createPersistentMemoryStore(options: {
         .filter((memory) => memory.importance >= (recallOptions.minImportance ?? 0))
         .map((memory) => ({ memory, score: relevance(query, memory, timestamp, recencyHalfLifeMs) }))
         .filter((entry) => entry.score > 0.08)
-        .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt)
+        .sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt || a.memory.id.localeCompare(b.memory.id))
         .slice(0, limit)
         .map(({ memory }) => {
           const raw = options.store.get(COLLECTION, memory.id) as Record<string, unknown> | undefined;
           if (!raw) return structuredClone(memory);
           const expectedRevision = raw.revision === undefined ? 0 : memory.revision;
-          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: timestamp, revision: expectedRevision + 1 });
+          if (!Number.isSafeInteger(memory.accessCount + 1)) return structuredClone(memory);
+          const accessed = check({ ...memory, accessCount: memory.accessCount + 1, lastAccessedAt: Math.max(memory.lastAccessedAt ?? memory.createdAt, timestamp), revision: expectedRevision + 1 });
           if (options.store.compareAndSwap(COLLECTION, memory.id, expectedRevision, accessed)) return structuredClone(accessed);
           return structuredClone(memory);
         });
