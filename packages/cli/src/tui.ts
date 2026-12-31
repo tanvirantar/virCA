@@ -233,7 +233,7 @@ export function reduce(state: TuiState, action: any): TuiState {
       s.help = !s.help; return s;
     case 'setConnection':
       if (typeof action.url === 'string' && action.url.length <= 2_048) s.url = sanitizeTerminalText(action.url, 2_048);
-      if (typeof action.token === 'string' && action.token.length <= 4_096 && !/[\\u0000-\\u001f\\u007f]/.test(action.token)) s.token = action.token;
+      if (typeof action.token === 'string' && action.token.length <= 4_096 && !hasTuiControlCharacters(action.token)) s.token = action.token;
       return s;
     case 'setTheme':
       if (typeof action.theme === 'string' && THEMES.includes(action.theme as any)) s.theme = action.theme;
