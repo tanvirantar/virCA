@@ -401,7 +401,11 @@ export interface LoadConfigOptions {
 }
 
 export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
-  const raw = options as LoadConfigOptions;\n  const env = raw.env === undefined ? undefined : snapshotConfigInput(raw.env, 'env') as Record<string, string | undefined>;\n  const file = raw.file === undefined ? undefined : snapshotConfigInput(raw.file, 'file config');\n  const overrides = raw.overrides === undefined ? undefined : snapshotConfigInput(raw.overrides, 'overrides') as Partial<AppConfig>;
+  if (!isPlainObject(options)) fail('options must be a plain object');
+  const raw = snapshotConfigInput(options, 'options') as LoadConfigOptions;
+  const env = raw.env === undefined ? undefined : snapshotConfigInput(raw.env, 'env') as Record<string, string | undefined>;
+  const file = raw.file === undefined ? undefined : snapshotConfigInput(raw.file, 'file config');
+  const overrides = raw.overrides === undefined ? undefined : snapshotConfigInput(raw.overrides, 'overrides') as Partial<AppConfig>;
 
   // Validate env shape
   if (env !== undefined) {
