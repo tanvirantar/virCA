@@ -793,11 +793,11 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   let inputQueue: Promise<void> = Promise.resolve();
   process.stdin.on('data', (d) => {
     const chunk = String(d);
-    if (chunk.includes('\\u0003')) {
+    if (chunk.includes('\u0003')) {
       if (activeRunController) activeRunController.abort();
       else if (!current.running) { process.exit(0); return; }
     }
-    const input = chunk.replaceAll('\\u0003', '');
+    const input = chunk.replaceAll('\u0003', '');
     if (!input) return;
     inputQueue = inputQueue.then(() => onData(input)).catch(() => {});
   });
