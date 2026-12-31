@@ -648,4 +648,13 @@ describe('@virca/cli - agent settings API', () => {
     assert.doesNotMatch(webSource, /const responseText = await r\.text\(\)/);
   });
 
+  test('request body reader applies an idle timeout and clears it on every settled path', () => {
+    assert.match(webSource, /let bodyIdleTimer: ReturnType<typeof setTimeout>/);
+    assert.match(webSource, /setTimeout\(\(\) => \{/);
+    assert.match(webSource, /Request body was idle for too long', 408/);
+    assert.match(webSource, /\}, 30_000\)/);
+    assert.match(webSource, /armBodyIdleTimer\(\);\s*req\.on\('data'/);
+    assert.equal((webSource.match(/clearBodyIdleTimer\(\);/g) ?? []).length >= 4, true);
+  });
+
 });
