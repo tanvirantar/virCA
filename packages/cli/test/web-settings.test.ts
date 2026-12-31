@@ -595,4 +595,14 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal((webSource.match(/resolveActivatableCombo\(combo\)/g) ?? []).length, 3);
   });
 
+  test('provider model refresh is time- and size-bounded and preserves the existing catalog on overflow', () => {
+    assert.match(webSource, /AbortSignal\.timeout\(15_000\)/);
+    assert.match(webSource, /declaredBytes > 2 \* 1_048_576/);
+    assert.match(webSource, /Buffer\.byteLength\(responseText, 'utf8'\) > 2 \* 1_048_576/);
+    assert.match(webSource, /Provider returned invalid JSON while listing models/);
+    assert.match(webSource, /uniqueIds\.length > 100/);
+    assert.match(webSource, /mergedModels\.length > 100/);
+    assert.ok(webSource.indexOf('mergedModels.length > 100') < webSource.indexOf('p.models = mergedModels'));
+  });
+
 });
