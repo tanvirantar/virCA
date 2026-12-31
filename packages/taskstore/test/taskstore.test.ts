@@ -881,7 +881,7 @@ describe('@virca/taskstore - store', () => {
 describe('@virca/taskstore - durable input and recovery integrity', () => {
   it('rejects unsafe task identifiers before storage lookup', () => {
     const tasks = createTaskStore({ store: createMemoryStore() });
-    for (const id of ['../escape', 'nested\\task', 'bad\\u0000id', 'x'.repeat(257)]) {
+    for (const id of ['../escape', 'nested\\task', 'bad\u0000id', 'x'.repeat(257)]) {
       assert.throws(() => tasks.get(id), (error: unknown) =>
         error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
     }
