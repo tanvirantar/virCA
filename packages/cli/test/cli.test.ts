@@ -281,6 +281,26 @@ describe('TUI bounded state ingestion', () => {
   });
 });
 
+describe('TUI bounded rendering and malformed-state resilience', () => {
+  it('keeps terminal output bounded by safe dimensions and viewport size', async () => {
+    const { createTuiState, reduce, render } = await import('../src/tui.js');
+    let state = createTuiState({ cols: 500, rows: 200 });
+    state = reduce(state, { type: 'setMessages', messages: Array.from({ length: 200 }, (_, i) => ({ role: 'assistant', text: String(i) + 'x'.repeat(20_000) })) });
+    state = reduce(state, { type: 'setActivity', activity: Array.from({ length: 100 }, (_, i) => 'activity ' + i) });
+    const output = render(state);
+    assert.equal(output.split('\\n').length, 200);
+    assert.ok(output.length <= 200 * 501 + 32);
+  });
+
+  it('renders safely when state dimensions and collections are malformed', async () => {
+    const { render } = await import('../src/tui.js');
+    const output = render({ cols: Number.NaN, rows: Number.POSITIVE_INFINITY, messages: [null, { role: 'assistant', text: 'safe' }], activity: [null, 1], tasks: [], diffs: [], input: 'ok', cursor: 999, dir: '', url: '', status: '', help: false } as any);
+    assert.ok(output.startsWith('\\x1b[2J\\x1b[H'));
+    assert.equal(output.split('\\n').length, 24);
+    assert.ok(output.includes('safe'));
+  });
+});
+
 describe('TUI task, approval, connection and diff ingestion', () => {
   it('sanitizes bounded task, approval and activity snapshots', async () => {
     const { createTuiState, reduce } = await import('../src/tui.js');
