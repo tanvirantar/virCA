@@ -431,24 +431,29 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   let current = state;
   const write = (s: string) => { process.stdout.write(s); };
 
+  let refreshInFlight = false;
   const refresh = async () => {
+    if (refreshInFlight) return;
+    refreshInFlight = true;
     try {
-      const r = await fetch(`${current.url}/api/state?token=${current.token}`);
+      const requestOptions = { signal: AbortSignal.timeout(5_000) };
+      const r = await fetch(`${current.url}/api/state?token=${current.token}`, requestOptions);
       if (r.ok) {
         const j: any = await r.json();
         current = reduce(current, { type: 'setTasks', tasks: j.tasks ?? [] });
       }
-      const ar = await fetch(`${current.url}/api/approvals?token=${current.token}`);
+      const ar = await fetch(`${current.url}/api/approvals?token=${current.token}`, requestOptions);
       if (ar.ok) {
         const j: any = await ar.json();
         current = reduce(current, { type: 'setApprovals', approvals: j.approvals ?? [] });
       }
-      const mr = await fetch(`${current.url}/api/messages?token=${current.token}`);
+      const mr = await fetch(`${current.url}/api/messages?token=${current.token}`, requestOptions);
       if (mr.ok) {
         const j: any = await mr.json();
         current = reduce(current, { type: 'setMessages', messages: j.messages ?? [] });
       }
-    } catch { /* ignore */ }
+    } catch { /* transient refresh failure; retain the last valid UI snapshot */ }
+    finally { refreshInFlight = false; }
     write(render(current));
   };
 
@@ -766,7 +771,10 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
     }
   };
 
-  process.stdin.on('data', (d) => { onData(String(d)).catch(() => {}); });
+  let inputQueue: Promise<void> = Promise.resolve();
+  process.stdin.on('data', (d) => {
+    inputQueue = inputQueue.then(() => onData(String(d))).catch(() => {});
+  });
 
   process.stdout.on('resize', () => {
     current = reduce(current, { type: 'resize', cols: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 });
@@ -778,7 +786,8 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   write(render(current));
 
   // poll
-  setInterval(() => { refresh().catch(() => {}); }, 1500);
+  const pollTimer = setInterval(() => { refresh().catch(() => {}); }, 1500);
+  pollTimer.unref?.();
   await refresh();
 }
 
