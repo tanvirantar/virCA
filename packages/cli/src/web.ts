@@ -342,6 +342,31 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   return uniqueIds;
 }
 
+function providerOperationTimeoutMs(): number {
+  const configured = Number(process.env.VIRCA_PROVIDER_TEST_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured >= 1
+    ? Math.min(120_000, Math.floor(configured))
+    : 30_000;
+}
+
+async function invokeProviderWithDeadline(provider: any, request: any, timeoutMs: number): Promise<any> {
+  const controller = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      provider.invoke(request, controller.signal),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Provider request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
 export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:(callback?: (error?: Error) => void)=>void;closeAllConnections:()=>void;runtime:any}> {
   const token = crypto.randomBytes(16).toString('hex');
   const dir = path.resolve(opts.dir ?? process.cwd());
@@ -1495,21 +1520,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
         const prov = await createProviderInstance(p);
-        const timeoutMs = Math.max(1, Number(process.env.VIRCA_PROVIDER_TEST_TIMEOUT_MS) || 30_000);
-        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const timeoutMs = providerOperationTimeoutMs();
         try {
-          await Promise.race([
-            prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'c' }),
-            new Promise<never>((_, reject) => {
-              timeout = setTimeout(() => reject(new Error(`Provider test timed out after ${timeoutMs}ms`)), timeoutMs);
-              timeout.unref?.();
-            }),
-          ]);
+          await invokeProviderWithDeadline(prov, { modelId: p.model, prompt: 'ping', correlationId: 'c' }, timeoutMs);
           json(res, 200, { ok: true });
         } catch (e: any) {
           json(res, 200, { ok: false, error: e?.message ?? String(e) });
-        } finally {
-          if (timeout) clearTimeout(timeout);
         }
         return;
       }
@@ -1520,7 +1536,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         for (const p of providers) {
           const start = Date.now();
           let ok = false; let error = null;
-          try { const prov = await createProviderInstance(p); await prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'h' }); ok = true; } catch (e: any) { error = e?.message ?? String(e); }
+          try { const prov = await createProviderInstance(p); await invokeProviderWithDeadline(prov, { modelId: p.model, prompt: 'ping', correlationId: 'h' }, Math.min(providerOperationTimeoutMs(), 10_000)); ok = true; } catch (e: any) { error = e?.message ?? String(e); }
           results.push({ id: p.id, name: p.name, kind: p.kind, ok, latencyMs: Date.now() - start, error });
         }
         json(res, 200, { providers: results });
@@ -1533,12 +1549,16 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = loadAuth();
         const p = (auth?.providers ?? []).find((x: any) => x.id === id);
         if (!p) { json(res, 404, { error: 'not found' }); return; }
-        const model = String(body?.model ?? p.model ?? '').replace(/^models\//i, '');
+        if (body?.model !== undefined && (typeof body.model !== 'string' || body.model.length > 256)) { json(res, 400, { error: 'Model name must be text of at most 256 characters.' }); return; }
+        if (body?.message !== undefined && typeof body.message !== 'string') { json(res, 400, { error: 'Playground message must be text.' }); return; }
+        const model = String(body?.model ?? p.model ?? '').replace(/^models\//i, '').trim();
         const message = String(body?.message ?? '');
+        if (!model || model.length > 256) { json(res, 400, { error: 'Model name must be 1–256 characters.' }); return; }
         if (!message) { json(res, 400, { error: 'message required' }); return; }
+        if (message.length > 1_000_000) { json(res, 413, { error: 'Playground message exceeds the 1,000,000 character limit.' }); return; }
         const prov = await createProviderInstance({ ...p, model });
         try {
-          const r: any = await prov.invoke({ modelId: model, prompt: message, correlationId: 'pg' });
+          const r: any = await invokeProviderWithDeadline(prov, { modelId: model, prompt: message, correlationId: 'pg' }, providerOperationTimeoutMs());
           const reply = r?.text ?? r?.content ?? r?.message ?? (typeof r === 'string' ? r : '');
           json(res, 200, { ok: true, reply: String(reply ?? '') });
         } catch (e: any) { json(res, 200, { ok: false, error: e?.message ?? String(e) }); }
