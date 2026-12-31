@@ -80,7 +80,9 @@ describe('web chat hi regression', () => {
           if (j.message) errors.push(String(j.message));
           if (typeof j.text === 'string' && j.text.trim()) hasReply = true;
           // assistant event may be in 'assistant' event; check raw for assistant text
-        } catch {}
+        } catch {
+          continue;
+        }
       }
       // also check assistant events
       assert.equal(errors.length, 0, errors.join('; '));
