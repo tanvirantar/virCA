@@ -479,9 +479,9 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
           receivedBytes += value.byteLength;
           if (receivedBytes > 16 * 1024 * 1024) throw new Error('stream exceeded 16 MiB safety limit');
           buffer += decoder.decode(value, { stream: true });
-          if (buffer.length > 1_048_576 && !buffer.includes('\\n\\n')) throw new Error('stream event exceeded 1 MiB safety limit');
+          if (buffer.length > 1_048_576 && !buffer.includes('\n\n')) throw new Error('stream event exceeded 1 MiB safety limit');
           let idx: number;
-          while ((idx = buffer.indexOf('\\n\\n')) !== -1) {
+          while ((idx = buffer.indexOf('\n\n')) !== -1) {
             const chunk = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 2);
             if (chunk.length > 1_048_576) throw new Error('stream event exceeded 1 MiB safety limit');
