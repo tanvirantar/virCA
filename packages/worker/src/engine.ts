@@ -84,13 +84,89 @@ function freezeResult(r: WorkerExecutionResult): WorkerExecutionResult {
   return Object.freeze({ ...r }) as WorkerExecutionResult;
 }
 
-function deepFreeze(value: unknown): void {
-  if (value && typeof value === 'object') {
-    Object.freeze(value);
-    for (const k of Object.keys(value as Record<string, unknown>)) {
-      deepFreeze((value as Record<string, unknown>)[k]);
+const MAX_OUTPUT_NODES = 10_000;
+const MAX_OUTPUT_DEPTH = 16;
+const MAX_OUTPUT_ARRAY = 1_000;
+const MAX_OUTPUT_KEYS = 256;
+const MAX_OUTPUT_STRING = 1_048_576;
+
+function snapshotOutput(value: unknown): unknown {
+  const seen = new Set<object>();
+  let nodes = 0;
+  function visit(input: unknown, depth: number): unknown {
+    if (++nodes > MAX_OUTPUT_NODES || depth > MAX_OUTPUT_DEPTH) {
+      throw new VirError('Worker output exceeds the supported structure limit', {
+        code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
+      });
     }
-    if (Array.isArray(value)) for (const item of value) deepFreeze(item);
+    if (input === null || typeof input === 'boolean') return input;
+    if (typeof input === 'string') {
+      if (input.length > MAX_OUTPUT_STRING) throw new VirError('Worker output contains an oversized string', {
+        code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
+      });
+      return input;
+    }
+    if (typeof input === 'number') {
+      if (!Number.isFinite(input)) throw new VirError('Worker output contains a non-finite number', {
+        code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+      });
+      return input;
+    }
+    if (typeof input !== 'object') throw new VirError('Worker output must contain JSON-safe values', {
+      code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+    });
+    if (seen.has(input)) throw new VirError('Worker output cannot contain circular references', {
+      code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+    });
+    seen.add(input);
+    try {
+      if (Array.isArray(input)) {
+        if (input.length > MAX_OUTPUT_ARRAY) throw new VirError('Worker output array is oversized', {
+          code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
+        });
+        const descriptors = Object.getOwnPropertyDescriptors(input);
+        const keys = Object.keys(descriptors).filter((key) => key !== 'length');
+        if (keys.length !== input.length) throw new VirError('Worker output cannot contain sparse or extended arrays', {
+          code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+        });
+        const result: unknown[] = [];
+        for (let i = 0; i < input.length; i++) {
+          const descriptor = descriptors[String(i)];
+          if (!descriptor || !('value' in descriptor)) throw new VirError('Worker output cannot contain accessors', {
+            code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+          });
+          result.push(visit(descriptor.value, depth + 1));
+        }
+        return Object.freeze(result);
+      }
+      const prototype = Object.getPrototypeOf(input);
+      if (prototype !== Object.prototype && prototype !== null) throw new VirError('Worker output must use plain objects', {
+        code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+      });
+      const descriptors = Object.getOwnPropertyDescriptors(input);
+      const keys = Reflect.ownKeys(descriptors);
+      if (keys.length > MAX_OUTPUT_KEYS || keys.some((key) => typeof key !== 'string')) {
+        throw new VirError('Worker output contains unsupported or excessive fields', {
+          code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
+        });
+      }
+      const result: Record<string, unknown> = {};
+      for (const key of keys as string[]) {
+        const descriptor = descriptors[key]!;
+        if (!descriptor.enumerable || !('value' in descriptor)) throw new VirError('Worker output cannot contain accessors or hidden fields', {
+          code: 'INVALID_OUTPUT', category: 'validation', retryable: false,
+        });
+        result[key] = visit(descriptor.value, depth + 1);
+      }
+      return Object.freeze(result);
+    } finally { seen.delete(input); }
+  }
+  try { return visit(value, 0); }
+  catch (error) {
+    if (error instanceof VirError) throw error;
+    throw new VirError('Worker output could not be safely inspected', {
+      code: 'INVALID_OUTPUT', category: 'validation', retryable: false, cause: error,
+    });
   }
 }
 
@@ -238,7 +314,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): { run: (input:
                 if (input.signal?.aborted || controller.signal.aborted) {
                   throw Object.assign(new Error('Worker cancelled before result publication'), { name: 'AbortError' });
                 }
-                if (status === 'success') output = res;
+                if (status === 'success') {\n                  try { output = snapshotOutput(res); }\n                  catch (err) {\n                    status = 'failure';\n                    error = err instanceof VirError ? err : new VirError('Worker output could not be safely copied', { code: 'INVALID_OUTPUT', category: 'validation', retryable: false, cause: err });\n                  }\n                }
               }
             } catch (err) {
               if (timedOut) {
