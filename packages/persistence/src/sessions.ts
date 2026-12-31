@@ -71,7 +71,7 @@ function safeTimestamp(value: unknown): value is number {
 
 function safeIdentifier(value: string): boolean {
   return value.length > 0 && value.trim().length > 0 && value.length <= MAX_SESSION_ID_LENGTH &&
-    !value.includes('/') && !value.includes('\\\\') && !/[\\u0000-\\u001f\\u007f]/u.test(value);
+    !value.includes('/') && !value.includes(String.fromCharCode(92)) && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 
 function timestamp(now: () => number): number {
