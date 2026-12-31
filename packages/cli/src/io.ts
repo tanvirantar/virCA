@@ -105,3 +105,34 @@ export function writeConfigIfAbsent(dir: string): { path: string; written: boole
   }
   return { path: p, written: true };
 }
+
+export function readBoundedFileBase64(filePath: string, maxBytes = 10 * 1_048_576): string {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 64 * 1_048_576) {
+    throw new Error('Invalid file read limit');
+  }
+  const before = fs.lstatSync(filePath);
+  if (!before.isFile() || before.isSymbolicLink() || before.size < 1 || before.size > maxBytes) {
+    throw new Error(`Input must be a regular, non-symlink file between 1 byte and ${maxBytes} bytes`);
+  }
+  const descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.size !== before.size || opened.size < 1 || opened.size > maxBytes ||
+        (before.ino !== 0 && opened.ino !== 0 && (before.dev !== opened.dev || before.ino !== opened.ino))) {
+      throw new Error('Input file changed or exceeded its size limit');
+    }
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let total = 0;
+    while (total < bytes.length) {
+      const count = fs.readSync(descriptor, bytes, total, bytes.length - total, null);
+      if (count === 0) break;
+      total += count;
+    }
+    if (total > maxBytes || total !== opened.size) {
+      throw new Error('Input file changed or exceeded its size limit');
+    }
+    return bytes.subarray(0, total).toString('base64');
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
