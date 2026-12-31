@@ -54,7 +54,7 @@ describe('web chat pdf pipeline', () => {
     assert.ok(buf.length > 0, 'pdf should be non-empty');
     assert.ok(buf.toString('latin1').startsWith('%PDF'), 'should be a valid PDF');
 
-    info.close();
-    fake.close();
+    info.closeAllConnections?.(); info.close();
+    fake.closeAllConnections?.(); fake.close();
   });
 });
