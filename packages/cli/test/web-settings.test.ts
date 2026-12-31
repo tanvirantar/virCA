@@ -657,4 +657,14 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal((webSource.match(/clearBodyIdleTimer\(\);/g) ?? []).length >= 4, true);
   });
 
+  test('web OAuth pending state is provider-scoped, time-bounded and capacity-limited', () => {
+    assert.match(webSource, /WEB_OAUTH_PENDING_TTL_MS = 10 \* 60_000/);
+    assert.match(webSource, /WEB_OAUTH_PENDING_MAX = 64/);
+    assert.match(webSource, /function setWebOAuthPending\(providerId: string, value: any\)/);
+    assert.match(webSource, /function getWebOAuthPending\(providerId: string\)/);
+    assert.match(webSource, /now - entry\.createdAt > WEB_OAUTH_PENDING_TTL_MS/);
+    assert.match(webSource, /delete getWebOAuthPendingMap\(\)\[pid\]/);
+    assert.doesNotMatch(webSource, /pendingMap\[pid\] = result\.pending/);
+  });
+
 });
