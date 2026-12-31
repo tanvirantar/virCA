@@ -170,6 +170,32 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
       }
       snapshot[collection] = records;
     }
+    // Re-read the complete source identity and values before committing the file.
+    // RecordStore exposes synchronous reads but does not promise a transaction;
+    // this detects concurrent changes during export instead of publishing a mixed-time backup.
+    const latestCollections = store.collections();
+    if (!Array.isArray(latestCollections) || latestCollections.length !== collections.length ||
+        new Set(latestCollections).size !== latestCollections.length ||
+        [...latestCollections].sort().some((name, index) => name !== [...collections].sort()[index])) {
+      throw new Error('Snapshot source collections changed during export');
+    }
+    for (const collection of collections) {
+      const latestIds = store.ids(collection);
+      const originalIds = [...(snapshot[collection] as Record<string, unknown>).keys()];
+      if (!Array.isArray(latestIds) || latestIds.length !== originalIds.length ||
+          new Set(latestIds).size !== latestIds.length ||
+          [...latestIds].sort().some((id, index) => id !== [...originalIds].sort()[index])) {
+        throw new Error(`Snapshot source record ids changed during export: ${collection}`);
+      }
+      const records = snapshot[collection] as Record<string, unknown>;
+      for (const id of originalIds) {
+        const latestValue = store.get(collection, id);
+        assertSnapshotValue(latestValue, `verify/${collection}/${id}`);
+        if (JSON.stringify(latestValue) !== JSON.stringify(records[id])) {
+          throw new Error(`Snapshot source record changed during export: ${collection}/${id}`);
+        }
+      }
+    }
     const serialized = JSON.stringify(snapshot);
     if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > MAX_SNAPSHOT_BYTES) throw new Error('Snapshot exceeds the maximum supported size');
     if (serialized === undefined) throw new Error('Snapshot serialization produced no data');
