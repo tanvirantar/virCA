@@ -428,8 +428,8 @@ describe('CLI doctor safe diagnostics', () => {
     const configRead = doctor.indexOf('config = readConfig(dir)');
     const directoryCreate = doctor.indexOf('fs.mkdirSync(storeDir');
     assert.ok(configRead >= 0 && directoryCreate > configRead);
-    assert.match(doctor, /openSync\(probePath, 'wx', 0o600\)/);
-    assert.match(doctor, /finally \{[\s\S]*?fs\.unlinkSync\(probePath\)/);
-    assert.doesNotMatch(doctor, /catch \{\s*\/\/ ignore/);
+    assert.match(doctor, /openSync\\(probePath, 'wx', 0o600\\)/);
+    assert.match(doctor, /finally \\[\\s\\S]*?fs\\.unlinkSync\\(probePath\\)/);
+    assert.doesNotMatch(doctor, /catch \\{\\s*\\/\\/ ignore/);
   });
 });
