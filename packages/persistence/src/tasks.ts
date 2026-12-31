@@ -200,10 +200,11 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         fail('INVALID_TASK', 'Task title is required');
       }
       const id = input.id ?? idFactory();
-      if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
+      validateIdentifier(id, 'Task id');
       if (input.title.length > MAX_TASK_TITLE_LENGTH) fail('INVALID_TASK', `Task title must be at most ${MAX_TASK_TITLE_LENGTH} characters`);
       if (options.store.get(COLLECTION, id) !== undefined) fail('TASK_CONFLICT', `Task already exists: ${id}`, 'conflict');
       if (input.parentTaskId !== undefined) {
+        validateIdentifier(input.parentTaskId, 'Parent task id');
         if (input.parentTaskId === id) fail('TASK_HIERARCHY_CYCLE', 'A task cannot be its own parent');
         const parentValue = options.store.get(COLLECTION, input.parentTaskId);
         if (parentValue === undefined) fail('TASK_PARENT_NOT_FOUND', `Parent task not found: ${input.parentTaskId}`, 'not_found');
@@ -224,6 +225,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       return structuredClone(task);
     },
     get(id) {
+      validateIdentifier(id, 'Task id');
       const value = options.store.get(COLLECTION, id);
       return value === undefined ? undefined : validateTask(value);
     },
@@ -279,7 +281,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       }
       if (current.status === 'running' && current.executionLease) {
         const lease = current.executionLease;
-        if (lease.expiresAt <= now() || input.workerId !== lease.workerId || input.leaseToken !== lease.token) {
+        if (lease.expiresAt <= readClock(now) || input.workerId !== lease.workerId || input.leaseToken !== lease.token) {
           fail('TASK_LEASE_LOST', 'A valid worker lease is required for every worker-owned terminal transition', 'conflict');
         }
       }
@@ -383,7 +385,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       assertRunningAncestors(task);
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       if (task.executionLease) {
-        if (task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
+        if (task.executionLease.expiresAt > readClock(now)) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
         fail('TASK_LEASE_EXPIRED_REQUIRES_REVIEW', 'Expired worker leases must be reaped and explicitly reviewed before reassignment', 'conflict');
       }
       const timestamp = readClock(now, task.updatedAt);
@@ -393,10 +395,10 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 24 * 60 * 60 * 1000) fail('INVALID_LEASE_TTL', 'Lease TTL must be between 1 second and 24 hours');
       const task = read(id);
       const lease = task.executionLease;
-      if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= now()) fail('TASK_LEASE_LOST', 'Worker no longer owns an active execution lease', 'conflict');
+      if (task.status !== 'running' || !lease || lease.workerId !== workerId || lease.token !== token || lease.expiresAt <= readClock(now)) fail('TASK_LEASE_LOST', 'Worker no longer owns an active execution lease', 'conflict');
       assertRunningAncestors(task);
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
-      return save({ ...task, executionLease: { ...lease, expiresAt: now() + ttlMs } }, task.revision);
+      return save({ ...task, executionLease: { ...lease, expiresAt: readClock(now, task.updatedAt) + ttlMs } }, task.revision);
     },
     releaseExecutionLease(id, workerId, token, expectedRevision) {
       const task = read(id);
@@ -448,8 +450,8 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     },
     reapExpiredExecutionLeases() {
       const expired: TaskRecord[] = [];
-      const timestamp = now();
       for (const task of options.store.list(COLLECTION).map(validateTask)) {
+        const timestamp = readClock(now, task.updatedAt);
         if (task.status !== 'running' || !task.executionLease || task.executionLease.expiresAt > timestamp) continue;
         const next: TaskRecord = {
           ...task,
