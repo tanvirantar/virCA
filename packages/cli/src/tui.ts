@@ -448,15 +448,19 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       }
     };
     try {
-      const state = await loadSnapshot('/api/state');
+      // Fetch independent sections concurrently: total refresh latency is bounded by
+      // the slowest endpoint rather than the sum of three endpoint deadlines.
+      const [state, approvals, messages] = await Promise.all([
+        loadSnapshot('/api/state'),
+        loadSnapshot('/api/approvals'),
+        loadSnapshot('/api/messages'),
+      ]);
       if (state && Array.isArray(state.tasks)) {
         current = reduce(current, { type: 'setTasks', tasks: state.tasks });
       }
-      const approvals = await loadSnapshot('/api/approvals');
       if (approvals && Array.isArray(approvals.approvals)) {
         current = reduce(current, { type: 'setApprovals', approvals: approvals.approvals });
       }
-      const messages = await loadSnapshot('/api/messages');
       if (messages && Array.isArray(messages.messages)) {
         current = reduce(current, { type: 'setMessages', messages: messages.messages });
       }
@@ -575,7 +579,10 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
 
   const commandFetch = async (url: string, init: RequestInit = {}) => {
     const response = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(10_000) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${response.status}`);
+    }
     return response;
   };
 
