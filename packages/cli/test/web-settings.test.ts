@@ -683,4 +683,31 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /Connected, but automatic refresh failed:/);
   });
 
+  test('browser API helper preserves caller options and provides bounded timeout and structured errors', () => {
+    assert.match(webSource, /const options=opts\|\|\{\}/);
+    assert.match(webSource, /:30000/);
+    assert.match(webSource, /Math\.min\(120000/);
+    assert.match(webSource, /const fetchOptions=\{\.\.\.options/);
+    assert.match(webSource, /delete fetchOptions\.timeoutMs/);
+    assert.match(webSource, /Request timed out or was interrupted/);
+    assert.match(webSource, /_status:0,_ok:false,_error:message,error:message/);
+    assert.match(webSource, /data\._ok=response\.ok/);
+  });
+
+  test('permission resolution validates identifiers and decisions and reports stale requests', () => {
+    assert.match(webSource, /id\.length > 128/);
+    assert.match(webSource, /\['allow', 'always', 'deny'\]\.includes\(decision\)/);
+    assert.match(webSource, /json\(res, ok \? 200 : 409/);
+    assert.match(webSource, /This permission request is no longer pending/);
+  });
+
+  test('permission UI retains failed requests and prevents duplicate decisions', () => {
+    assert.match(webSource, /if\(buttons\.some\(x=>x\.disabled\)\) return/);
+    assert.match(webSource, /buttons\.forEach\(x=>x\.disabled=true\)/);
+    assert.match(webSource, /result\._ok&&result\.ok===true/);
+    assert.match(webSource, /Permission decision was not confirmed/);
+    assert.match(webSource, /role','status'/);
+    assert.match(webSource, /if\(chatEl\.querySelector\('\[data-permid=/);
+  });
+
 });
