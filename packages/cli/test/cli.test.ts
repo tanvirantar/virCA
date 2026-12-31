@@ -410,6 +410,15 @@ describe('CLI resume failure reporting', () => {
 
 
 describe('CLI doctor safe diagnostics', () => {
+  it('bounds and sanitizes diagnostic errors and verifies probe identity before cleanup', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'src', 'main.ts'), 'utf8');
+    assert.match(source, /function diagnosticMessage\\(error: unknown, maxChars = 500\\)/);
+    assert.match(source, /raw\\.replace\\(\\/\\[\\\\u0000-\\\\u001f\\\\u007f\\]\\/g, ' '\\)/);
+    assert.match(source, /current\\.dev !== probeIdentity\\.dev \\|\\| current\\.ino !== probeIdentity\\.ino/);
+    assert.match(source, /write probe path changed before cleanup/);
+    assert.match(source, /store dir writable: fail \\(/);
+  });
+
   it('loads and validates configuration before filesystem probes', () => {
     const source = fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'src', 'main.ts'), 'utf8');
     const start = source.indexOf('async function cmdDoctor');
