@@ -188,6 +188,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   }
 
   function load(id: string): TaskRecord {
+    validateIdentifier(id, 'id');
     const raw = store.get(collection, id);
     if (raw === undefined) {
       throw new VirError(`Task not found: ${id}`, { code: 'NOT_FOUND', category: 'not_found' as never, retryable: false });
@@ -429,6 +430,9 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       return cloneStoredTask(raw, id);
     },
     list(filter) {
+      if (filter?.state !== undefined && !['queued', 'ready', 'running', 'blocked', 'completed', 'failed', 'cancelled'].includes(filter.state)) {
+        throw new VirError('Task list state filter is invalid', { code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false });
+      }
       const all = store.list(collection).map((r) => {
         let taskId = '<unknown>';
         try {
@@ -500,7 +504,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       if (rec.state !== 'ready' && rec.state !== 'running') {
         rec.state = 'ready';
       }
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -535,8 +539,9 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxCharacters: maxProgressTotalCharacters, currentCharacters: existingCharacters },
         });
       }
-      rec.progress.push({ at: clock(), message });
-      rec.updatedAt = clock();
+      const timestamp = nextTimestamp(rec.updatedAt);
+      rec.progress.push({ at: timestamp, message });
+      rec.updatedAt = timestamp;
       persist(rec);
       return clone(rec);
     },
@@ -700,6 +705,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           code: 'TASK_DEPENDENCIES_NOT_MET', category: 'validation', retryable: false,
         });
       }
+      const authorizedAt = nextTimestamp(rec.updatedAt);
       resumeState.recovery = {
         ...(recovery ?? {}),
         status: failed ? 'failed' : 'interrupted',
