@@ -49,15 +49,17 @@ function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignor
 
 export function redactSensitiveText(value: unknown): string {
   return String(value)
-    // Named secret fields in JSON, logs and URL query strings.
-    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|authorization|secret)\\s*["']?\\s*[:=]\\s*["']?)([^&\\s"',;}]+)/gi, '$1[REDACTED]')
-    // Authorization headers and common provider/platform credential formats.
+    // Authorization headers must be handled before generic named-field values.
     .replace(/\\bBearer\\s+[^\\s,;]+/gi, 'Bearer [REDACTED]')
     .replace(/\\bBasic\\s+[A-Za-z0-9+/=_-]+/gi, 'Basic [REDACTED]')
+    // Named secret fields in JSON, logs and URL query strings.
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|authorization|secret)\\s*["']?\\s*[:=]\\s*["']?)([^&\\s"',;}]+)/gi, '$1[REDACTED]')
+    // Common provider and platform credential formats.
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
     .replace(/\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{10,}/g, '[REDACTED]')
     .replace(/\\bgh[pousr]_[A-Za-z0-9]{20,}\\b/g, '[REDACTED]')
     .replace(/\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b/g, '[REDACTED]')
+    // Compact JWT-like credentials and PEM private-key blocks.
     .replace(/\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b/g, '[REDACTED]')
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]');
 }
