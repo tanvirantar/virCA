@@ -2379,7 +2379,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           }
           const core = await import('@virca/core');
           (core as any).setPermissionNotifier((req: any) => {
-            try { sse(res, 'permission', { id: req.id, tool: req.tool, path: req.path, command: req.command, reason: req.reason }); } catch {}
+            try { sse(res, 'permission', redactSensitiveValue({ id: req.id, tool: req.tool, path: req.path, command: req.command, reason: req.reason })); } catch {}
           });
           (core as any).setPermissionLogger((msg: string) => { try { pushLog('info', msg); } catch {} });
           if (!direct) {
@@ -2573,7 +2573,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             messages.push({ id: crypto.randomUUID(), role: 'assistant', text: friendly, source: 'system', ts: Date.now() });
             const auth2 = loadAuth();
             appendRequestLog({ id: crypto.randomUUID(), ts: Date.now(), status: runStatus, model: runtime.activeModel, provider: runtime.activeProviderName, comboId: auth2?.activeComboId ?? null, tokensIn: sessionTokens.input, tokensOut: sessionTokens.output, durationMs: Date.now() - runStart, prompt, reply: null, error: combined });
-            sse(res, 'result', { status: runStatus, summary: String(result?.summary ?? ''), tasks, artifacts: [], diffs: [], provider: runtime.activeProviderName, model: runtime.activeModel, comboId: auth2?.activeComboId ?? null, cwd: dir, inputTokens: sessionTokens.input, outputTokens: sessionTokens.output, contextPercent: sessionMemory.contextPercent || 0 });
+            sse(res, 'result', redactSensitiveValue({ status: runStatus, summary: String(result?.summary ?? ''), tasks, artifacts: [], diffs: [], provider: runtime.activeProviderName, model: runtime.activeModel, comboId: auth2?.activeComboId ?? null, cwd: dir, inputTokens: sessionTokens.input, outputTokens: sessionTokens.output, contextPercent: sessionMemory.contextPercent || 0 }));
           } else {
             const askedForFile = !direct && /\b(create|make|write|generate|draft)\b/i.test(prompt) && (/\b(file|pdf)\b/i.test(prompt) || /\.\w{1,8}\b/.test(prompt) || /markdown|\bmd\b/i.test(prompt));
             const _ar = (runtime as any)._agentResult;
@@ -2596,7 +2596,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             if (!direct) sse(res, 'status', { text: 'Completed' });
             const auth2 = loadAuth();
             appendRequestLog({ id: crypto.randomUUID(), ts: Date.now(), status: result.status, model: runtime.activeModel, provider: runtime.activeProviderName, comboId: auth2?.activeComboId ?? null, tokensIn: sessionTokens.input, tokensOut: sessionTokens.output, durationMs: Date.now() - runStart, prompt, reply: result?.summary ?? null, error: null });
-            sse(res, 'result', { status: result.status, summary: String(result?.summary ?? ''), tasks, artifacts: lastArtifacts, diffs, provider: runtime.activeProviderName, model: runtime.activeModel, comboId: auth2?.activeComboId ?? null, cwd: dir, inputTokens: sessionTokens.input, outputTokens: sessionTokens.output, contextPercent: sessionMemory.contextPercent || 0 });
+            sse(res, 'result', redactSensitiveValue({ status: result.status, summary: String(result?.summary ?? ''), tasks, artifacts: lastArtifacts, diffs, provider: runtime.activeProviderName, model: runtime.activeModel, comboId: auth2?.activeComboId ?? null, cwd: dir, inputTokens: sessionTokens.input, outputTokens: sessionTokens.output, contextPercent: sessionMemory.contextPercent || 0 }));
           }
         } catch (e: any) {
           const rawMsg = (e?.message ?? String(e));
