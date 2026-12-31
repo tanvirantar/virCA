@@ -2993,6 +2993,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const conns = loadConns2();
         let c = conns[pid];
         // auto-refresh before use if expired
+        let refreshError: string | null = null;
         if (c && c.expiresAt && c.expiresAt < Date.now() && c.refreshToken) {
           try {
             const { refreshToken } = await import('@virca/oauth');
@@ -3003,9 +3004,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             c.refreshedAt = Date.now();
             conns[pid] = c;
             saveConns2(conns);
-          } catch {}
+          } catch (error: any) {
+            refreshError = redactText(error?.message ?? String(error)).slice(0, 300);
+          }
         }
-        json(res, 200, { mode: cfg?.mode || null, connected: !!c, connection: c ? { expiresAt: c.expiresAt ?? null, savedAt: c.savedAt ?? null, refreshedAt: c.refreshedAt ?? null, hasRefreshToken: !!c.refreshToken } : null, provider: { id: cfg?.id ?? pid, name: cfg?.name ?? pid, mode: cfg?.mode ?? null } });
+        json(res, 200, { mode: cfg?.mode || null, connected: !!c, refreshError, connection: c ? { expiresAt: c.expiresAt ?? null, savedAt: c.savedAt ?? null, refreshedAt: c.refreshedAt ?? null, hasRefreshToken: !!c.refreshToken } : null, provider: { id: cfg?.id ?? pid, name: cfg?.name ?? pid, mode: cfg?.mode ?? null } });
         return;
       }
       json(res, 404, { error: 'not found' });
@@ -4352,7 +4355,7 @@ async function loadOAuthForProvider(id){
     if(pkceBlock) pkceBlock.style.display='none';
     if(devBlock) devBlock.style.display='none';
     const info=document.getElementById('oauthConnInfo');
-    if(info) info.textContent='Connected. Expires: '+(st.connection?.expiresAt?new Date(st.connection.expiresAt).toLocaleString():'n/a');
+    if(info) info.textContent=st.refreshError?'Connected, but automatic refresh failed: '+st.refreshError:'Connected. Expires: '+(st.connection?.expiresAt?new Date(st.connection.expiresAt).toLocaleString():'n/a');
   } else {
     if(connBlock) connBlock.style.display='none';
   }
