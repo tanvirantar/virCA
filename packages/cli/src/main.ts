@@ -399,7 +399,7 @@ async function cmdDoctor(argv: string[]) {
   try {
     config = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
   } catch (error) {
-    process.stderr.write(`config: fail (${diagnosticMessage(error)})\\n`);
+    process.stderr.write(`config: fail (${diagnosticMessage(error)})\n`);
     process.exit(1);
   }
   const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
@@ -421,9 +421,9 @@ async function cmdDoctor(argv: string[]) {
     } finally {
       fs.closeSync(descriptor);
     }
-    process.stdout.write('store dir writable: ok\\n');
+    process.stdout.write('store dir writable: ok\n');
   } catch (error) {
-    process.stdout.write(`store dir writable: fail (${diagnosticMessage(error)})\\n`);
+    process.stdout.write(`store dir writable: fail (${diagnosticMessage(error)})\n`);
     ok = false;
   } finally {
     if (probePath && probeIdentity) {
@@ -434,7 +434,7 @@ async function cmdDoctor(argv: string[]) {
         }
         fs.unlinkSync(probePath);
       } catch (error) {
-        process.stderr.write(`write probe cleanup: fail (${diagnosticMessage(error)})\\n`);
+        process.stderr.write(`write probe cleanup: fail (${diagnosticMessage(error)})\n`);
         ok = false;
       }
     }
@@ -465,18 +465,18 @@ async function cmdDoctor(argv: string[]) {
         seedDemoCapability({ runtime, department: dept, capability, worker: `w-${String(dept).toLowerCase()}`, model: 'm', provider: providerCfg.kind, providerInstance });
       }
     } else {
-      process.stdout.write('provider: not configured (capability seeding skipped)\\n');
+      process.stdout.write('provider: not configured (capability seeding skipped)\n');
     }
   } catch (error) {
-    process.stderr.write(`runtime bootstrap: fail (${diagnosticMessage(error)})\\n`);
+    process.stderr.write(`runtime bootstrap: fail (${diagnosticMessage(error)})\n`);
     process.exit(1);
   }
 
   try {
     runtime.org.validate();
-    process.stdout.write('org tree validates: ok\\n');
+    process.stdout.write('org tree validates: ok\n');
   } catch {
-    process.stdout.write('org tree validates: fail\\n');
+    process.stdout.write('org tree validates: fail\n');
     ok = false;
   }
   try {
@@ -486,10 +486,10 @@ async function cmdDoctor(argv: string[]) {
       const workers = runtime.workerRegistry.find(cap.capability ?? cap.name);
       if (!workers || workers.length === 0) allOk = false;
     }
-    if (allOk) process.stdout.write('capabilities map to active workers: ok\\n');
-    else { process.stdout.write('capabilities map to active workers: fail\\n'); ok = false; }
+    if (allOk) process.stdout.write('capabilities map to active workers: ok\n');
+    else { process.stdout.write('capabilities map to active workers: fail\n'); ok = false; }
   } catch {
-    process.stdout.write('capabilities map to active workers: fail\\n');
+    process.stdout.write('capabilities map to active workers: fail\n');
     ok = false;
   }
   process.exit(ok ? 0 : 1);
