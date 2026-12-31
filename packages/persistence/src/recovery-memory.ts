@@ -16,6 +16,13 @@ export interface RecoveryMemoryStore {
   recordSuccess(input: { projectId: string; toolName: string; args: unknown }): void;
   recall(input: { projectId: string; limit?: number }): readonly RecoveryMemoryEntry[];
 }
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 function validText(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\\u0000-\\u001f\\u007f]/.test(value)) throw new Error(field + ' must be a safe non-blank string up to 200 characters');
   return value.trim();
