@@ -63,6 +63,21 @@ const MAX_SESSION_TOTAL_BYTES = 16 * 1_048_576;
 const MAX_SESSION_ID_LENGTH = 256;
 const MAX_SESSION_TITLE_LENGTH = 512;
 const MAX_SESSION_METADATA_BYTES = 65_536;
+const MAX_SESSION_LIST_LIMIT = 1_000;
+
+function safeTimestamp(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 0;
+}
+
+function safeIdentifier(value: string): boolean {
+  return value.length > 0 && value.trim().length > 0 && value.length <= MAX_SESSION_ID_LENGTH && !/[\\/\\0-\\x1f\\x7f]/u.test(value);
+}
+
+function timestamp(now: () => number): number {
+  const value = now();
+  if (!safeTimestamp(value)) fail('INVALID_SESSION_TIME', 'Session clock must return a non-negative safe-integer timestamp');
+  return value;
+}
 
 function fail(code: string, message: string, category: 'validation' | 'not_found' | 'conflict' = 'validation'): never {
   throw new VirError(message, { code, category, retryable: false });
@@ -71,12 +86,11 @@ function fail(code: string, message: string, category: 'validation' | 'not_found
 function validateSession(value: unknown): SessionRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('INVALID_SESSION', 'Session must be an object');
   const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || !v.id.trim() || v.id.length > MAX_SESSION_ID_LENGTH) fail('INVALID_SESSION', 'Session id must be non-blank and at most 256 characters');
+  if (typeof v.id !== 'string' || !safeIdentifier(v.id)) fail('INVALID_SESSION', 'Session id contains invalid characters or exceeds 256 characters');
   if (!['active', 'interrupted', 'completed'].includes(String(v.status))) fail('INVALID_SESSION', 'Session status is invalid');
   if (!Array.isArray(v.messages) || v.messages.length > MAX_SESSION_MESSAGES) fail('INVALID_SESSION', `Session messages must contain at most ${MAX_SESSION_MESSAGES} entries`);
   if (!Number.isSafeInteger(v.revision) || Number(v.revision) < 1) fail('INVALID_SESSION', 'Session revision is invalid');
-  if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt) ||
-      typeof v.updatedAt !== 'number' || !Number.isFinite(v.updatedAt) || v.updatedAt < v.createdAt) {
+  if (!safeTimestamp(v.createdAt) || !safeTimestamp(v.updatedAt) || v.updatedAt < v.createdAt) {
     fail('INVALID_SESSION', 'Session timestamps are invalid');
   }
   if (v.title !== undefined && (typeof v.title !== 'string' || v.title.length > MAX_SESSION_TITLE_LENGTH)) fail('INVALID_SESSION', 'Session title is invalid');
@@ -100,8 +114,8 @@ function validateSession(value: unknown): SessionRecord {
   for (const message of v.messages) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) fail('INVALID_SESSION', 'Session message is invalid');
     const m = message as Record<string, unknown>;
-    if (typeof m.id !== 'string' || !m.id.trim() || m.id.length > 256 || typeof m.role !== 'string' || !m.role.trim() || m.role.length > 128 ||
-        typeof m.content !== 'string' || Buffer.byteLength(m.content, 'utf8') > MAX_SESSION_MESSAGE_BYTES || typeof m.createdAt !== 'number' || !Number.isFinite(m.createdAt) ||
+    if (typeof m.id !== 'string' || !safeIdentifier(m.id) || typeof m.role !== 'string' || !m.role.trim() || m.role.length > 128 ||
+        typeof m.content !== 'string' || Buffer.byteLength(m.content, 'utf8') > MAX_SESSION_MESSAGE_BYTES || !safeTimestamp(m.createdAt) ||
         m.createdAt < v.createdAt || m.createdAt > v.updatedAt) {
       fail('INVALID_SESSION', 'Session message fields are invalid');
     }
@@ -135,7 +149,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         expectedRevision >= Number.MAX_SAFE_INTEGER) {
       fail('SESSION_REVISION_EXHAUSTED', 'Session revision cannot be safely incremented', 'conflict');
     }
-    const next = validateSession({ ...session, revision: expectedRevision + 1, updatedAt: now() });
+    const next = validateSession({ ...session, revision: expectedRevision + 1, updatedAt: Math.max(session.updatedAt, timestamp(now)) });
     if (!store.compareAndSwap(COLLECTION, next.id, expectedRevision, next)) {
       fail('SESSION_CONFLICT', 'Session changed during update; reload before retrying', 'conflict');
     }
@@ -144,7 +158,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
 
   function listSessions(listOptions: { status?: SessionStatus; limit?: number } = {}): readonly SessionRecord[] {
     const limit = listOptions.limit ?? 100;
-    if (!Number.isInteger(limit) || limit < 1) fail('INVALID_LIMIT', 'Session list limit must be a positive integer');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SESSION_LIST_LIMIT) fail('INVALID_LIMIT', `Session list limit must be between 1 and ${MAX_SESSION_LIST_LIMIT}`);
     return store.list(COLLECTION)
       .map(validateSession)
       .filter((session) => !listOptions.status || session.status === listOptions.status)
@@ -155,22 +169,22 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
   return {
     create(input = {}) {
       const id = input.id ?? idFactory('session');
-      if (typeof id !== 'string' || !id.trim() || id.length > MAX_SESSION_ID_LENGTH) fail('INVALID_ID', 'Session id must be non-blank and at most 256 characters');
-      if (store.get(COLLECTION, id)) fail('SESSION_CONFLICT', `Session already exists: ${id}`, 'conflict');
-      const timestamp = now();
+      if (typeof id !== 'string' || !safeIdentifier(id)) fail('INVALID_ID', 'Session id contains invalid characters or exceeds 256 characters');
+      const createdAt = timestamp(now);
       const session = validateSession({
         id, title: input.title, metadata: input.metadata, status: 'active',
-        messages: [], createdAt: timestamp, updatedAt: timestamp, revision: 1,
+        messages: [], createdAt, updatedAt: createdAt, revision: 1,
       });
-      store.put(COLLECTION, id, session);
+      if (!store.compareAndSwap(COLLECTION, id, null, session)) {
+        fail('SESSION_CONFLICT', `Session already exists or was created concurrently: ${id}`, 'conflict');
+      }
       return structuredClone(session);
     },
     import(session) {
       const imported = validateSession(session);
-      if (store.get(COLLECTION, imported.id) !== undefined) {
-        fail('SESSION_CONFLICT', `Session already exists: ${imported.id}`, 'conflict');
+      if (!store.compareAndSwap(COLLECTION, imported.id, null, imported)) {
+        fail('SESSION_CONFLICT', `Session already exists or was imported concurrently: ${imported.id}`, 'conflict');
       }
-      store.put(COLLECTION, imported.id, imported);
       return structuredClone(imported);
     },
     get(id) {
@@ -203,7 +217,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         id: input.id ?? idFactory('message'),
         role: input.role,
         content: input.content,
-        createdAt: now(),
+        createdAt: Math.max(current.updatedAt, timestamp(now)),
         ...(input.metadata ? { metadata: structuredClone(input.metadata) } : {}),
       };
       if (!message.id.trim()) fail('INVALID_MESSAGE', 'Message id must be a non-blank string');
@@ -230,7 +244,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
       return save({ ...current, status: 'completed' }, current.revision);
     },
     recoverable() {
-      return listSessions().filter((session) => session.status === 'active' || session.status === 'interrupted');
+      return listSessions({ limit: MAX_SESSION_LIST_LIMIT }).filter((session) => session.status === 'active' || session.status === 'interrupted');
     },
   };
 }
