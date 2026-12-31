@@ -4437,9 +4437,9 @@ async function loadCombos(){
   list.innerHTML=(j.combos||[]).map((c,i)=>'<div class="card"><div style="display:flex;align-items:center;gap:8px;"><b>'+esc(c.name)+'</b> <span class="badge">'+esc((c.strategy||'priority').toUpperCase())+'</span> <label style="margin-left:auto;"><input type="checkbox" '+(c.enabled!==false?'checked':'')+' onchange="toggleComboEnabledIdx('+i+',this.checked)"> enabled</label></div><div style="margin:6px 0;">'+(c.steps||[]).map(s=>'<span class="badge" style="'+(s.enabled===false?'opacity:.5;text-decoration:line-through;':'')+'">'+esc(s.providerId)+' / '+esc(s.model)+(s.enabled===false?' (off)':'')+'</span>').join(' ')+'</div><div class="kv"><span>Targets</span><span>'+ (c.steps||[]).map(s=>esc(s.providerId)+' / '+esc(s.model)).join(', ') +'</span></div><div class="row"><button onclick="activateComboIdx('+i+')">Use</button> <button class="secondary" onclick="editComboIdx('+i+')">Edit</button> <button class="danger" onclick="deleteComboIdx('+i+')">Delete</button></div></div>').join('')||'<div class="empty">No combos</div>';
 }
 function toggleComboEnabledIdx(i,checked){ toggleComboEnabled(window._comboIds[i], checked); }
-async function activateCombo(id){ await api('/api/combos/'+id+'/activate?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); refreshState(); }
-async function deleteCombo(id){ await api('/api/combos/'+id+'?token='+TOKEN,{method:'DELETE',headers:{'X-Virca-Token':TOKEN}}); await loadCombos(); refreshState(); }
-async function toggleComboEnabled(id,enabled){ await api('/api/combos/'+id+'?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({enabled})}); loadCombos(); refreshState(); }
+async function activateCombo(id){ const r=await api('/api/combos/'+id+'/activate?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); if(!r || r._status>=400 || r.ok===false){ alert(friendlyError(r)); return; } refreshState(); }
+async function deleteCombo(id){ const r=await api('/api/combos/'+id+'?token='+TOKEN,{method:'DELETE',headers:{'X-Virca-Token':TOKEN}}); if(!r || r._status>=400 || r.ok===false){ alert(friendlyError(r)); return; } await loadCombos(); refreshState(); }
+async function toggleComboEnabled(id,enabled){ const r=await api('/api/combos/'+id+'?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({enabled})}); if(!r || r._status>=400 || r.ok===false){ alert(friendlyError(r)); return; } await loadCombos(); refreshState(); }
 function activateComboIdx(i){ activateCombo(window._comboIds[i]); }
 function editComboIdx(i){ editCombo(window._comboIds[i]); }
 function deleteComboIdx(i){ deleteCombo(window._comboIds[i]); }
@@ -4542,7 +4542,7 @@ async function openModelPicker(){
 }
 function closeModelPicker(){ const m=document.getElementById('modelPickerModal'); if(m) m.style.display='none'; }
 async function chooseModel(pid,model){ await api('/api/providers/active?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({activeProviderId:pid,activeModel:model})}); closeModelPicker(); refreshState(); }
-async function chooseCombo(id){ await api('/api/combos/'+id+'/activate?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); closeModelPicker(); refreshState(); }
+async function chooseCombo(id){ const r=await api('/api/combos/'+id+'/activate?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN}}); if(!r || r._status>=400 || r.ok===false){ alert(friendlyError(r)); return; } closeModelPicker(); refreshState(); }
 
 // jobs
 async function loadTasks(){
