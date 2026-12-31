@@ -768,6 +768,9 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal(valid?.messages.length, 1);
     assert.equal(valid?.messages[0].content, 'Recovered safely');
     assert.equal(normalizeWebSessionImport({ id: '../escape', messages: [] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'same', parent: 'same', messages: [] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ id: 'dup', role: 'user', content: 'a' }, { id: 'dup', role: 'assistant', content: 'b' }] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'বাংলা'.repeat(200_000) }] }), null);
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'admin', content: 'x' }] }), null);
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', ts: -1 }] }), null);
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', toolCalls: new Array(129).fill({}) }] }), null);
