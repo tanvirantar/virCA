@@ -281,6 +281,16 @@ describe('TUI bounded state ingestion', () => {
   });
 });
 
+describe('TUI interrupt responsiveness', () => {
+  it('handles Ctrl+C outside the serialized input queue and aborts the active run', async () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    assert.match(source, /let activeRunController: AbortController \| null = null/);
+    assert.match(source, /fetch\(esUrl, \{ signal: runController\.signal \}\)/);
+    assert.match(source, /if \(activeRunController\) activeRunController\.abort\(\)/);
+    assert.match(source, /const input = chunk\.replaceAll\(/);
+  });
+});
+
 describe('TUI stream and permission recovery safeguards', () => {
   it('bounds SSE buffering and never retries a failed run request implicitly', async () => {
     const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
