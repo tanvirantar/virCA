@@ -571,6 +571,42 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
     return response;
   };
 
+  const commandJson = async (response: Response): Promise<any> => {
+    const declaredLength = response.headers.get('content-length');
+    if (declaredLength !== null) {
+      const length = Number(declaredLength);
+      if (!Number.isSafeInteger(length) || length < 0 || length > 1_048_576) {
+        await response.body?.cancel();
+        throw new Error('Command response exceeded 1 MiB limit');
+      }
+    }
+    if (!response.body) throw new Error('Command response body is empty');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let total = 0;
+    let body = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > 1_048_576) {
+          await reader.cancel();
+          throw new Error('Command response exceeded 1 MiB limit');
+        }
+        body += decoder.decode(value, { stream: true });
+      }
+      body += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); }
+    catch { throw new Error('Command returned invalid JSON'); }
+    if (parsed === null || typeof parsed !== 'object') throw new Error('Command returned an invalid response');
+    return parsed;
+  };
+
   const handleCommand = async (cmd: string) => {
     const parts = cmd.trim().split(/\s+/);
     const c = parts[0];
@@ -584,23 +620,23 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       current = reduce(current, { type: 'addActivity', text: 'build mode on' });
     } else if (c === '/undo') {
       const r = await commandFetch(`${current.url}/api/undo?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       if (j.error) current = reduce(current, { type: 'addActivity', text: 'undo failed: ' + j.error });
       else current = reduce(current, { type: 'addActivity', text: 'undone: ' + (j.files || []).join(', ') });
     } else if (c === '/redo') {
       const r = await commandFetch(`${current.url}/api/redo?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       if (j.error) current = reduce(current, { type: 'addActivity', text: 'redo failed: ' + j.error });
       else current = reduce(current, { type: 'addActivity', text: 'redone: ' + (j.files || []).join(', ') });
     } else if (c === '/tree') {
       const r = await commandFetch(`${current.url}/api/session/branch`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       if (j.error) current = reduce(current, { type: 'addActivity', text: 'branch failed: ' + j.error });
       else current = reduce(current, { type: 'addActivity', text: 'branched session: ' + j.id });
     } else if (c === '/fork') {
       const name = parts[1] || ('fork_' + Date.now());
       const r = await commandFetch(`${current.url}/api/session/fork`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       if (j.error) current = reduce(current, { type: 'addActivity', text: 'fork failed: ' + j.error });
       else current = reduce(current, { type: 'addActivity', text: 'forked session: ' + j.id });
     } else if (typeof c === 'string' && c.startsWith('/') && !['/clear','/undo','/redo','/plan','/build'].includes(c.split(' ')[0] || '')) {
@@ -645,36 +681,36 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       const id = parts[1];
       if (id) {
         const r = await commandFetch(`${current.url}/api/verify/${id}?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-        const j: any = await r.json();
+        const j: any = await commandJson(r);
         current = reduce(current, { type: 'addActivity', text: 'verify: ' + JSON.stringify(j.result ?? j) });
       }
     } else if (c === '/rollback') {
       const id = parts[1];
       if (id) {
         const r = await commandFetch(`${current.url}/api/rollback/${id}?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-        const j: any = await r.json();
+        const j: any = await commandJson(r);
         current = reduce(current, { type: 'addActivity', text: 'rollback: ' + JSON.stringify(j.result ?? j) });
       }
     } else if (c === '/resume') {
       const id = parts[1];
       if (id) {
         const r = await commandFetch(`${current.url}/api/tasks/${id}/resume?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-        const j: any = await r.json();
+        const j: any = await commandJson(r);
         current = reduce(current, { type: 'addActivity', text: 'resume: ' + JSON.stringify(j.result ?? j.state ?? j) });
       }
     } else if (c === '/model') {
       const r = await commandFetch(`${current.url}/api/models?token=${current.token}`);
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       const models = j.models ?? [];
       if (parts[1]) {
-        await commandFetch(`${current.url}/api/providers/active?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ activeProviderId: ((await (await commandFetch(`${current.url}/api/providers?token=${current.token}`)).json()) as any).activeProviderId, activeModel: parts[1] }) });
+        await commandFetch(`${current.url}/api/providers/active?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ activeProviderId: ((await commandJson(await commandFetch(`${current.url}/api/providers?token=${current.token}`))) as any).activeProviderId, activeModel: parts[1] }) });
         current = reduce(current, { type: 'addActivity', text: 'model set: ' + parts[1] });
       } else {
         current = reduce(current, { type: 'addActivity', text: 'models: ' + models.join(', ') });
       }
     } else if (c === '/providers') {
       const r = await commandFetch(`${current.url}/api/providers?token=${current.token}`);
-      const j: any = await r.json();
+      const j: any = await commandJson(r);
       current = reduce(current, { type: 'addActivity', text: 'active: ' + (j.activeProviderId ?? 'none') + ' backup: ' + (j.backupProviderId ?? 'none') });
       for (const p of (j.providers ?? [])) current = reduce(current, { type: 'addActivity', text: `${p.id} ${p.name} ${p.model} key=${p.hasKey}` });
     } else if (c === '/provider') {
@@ -685,7 +721,7 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
         const apiKey = parts[4] ?? '';
         const model = parts[5] ?? '';
         const r = await commandFetch(`${current.url}/api/providers?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token), body: JSON.stringify({ name, baseUrl, apiKey, model, kind: 'openai' }) });
-        const j: any = await r.json();
+        const j: any = await commandJson(r);
         current = reduce(current, { type: 'addActivity', text: 'added: ' + (j.provider?.id ?? 'error') });
       } else if (sub === 'use') {
         const id = parts[2];
@@ -695,7 +731,7 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       } else if (sub === 'test') {
         const id = parts[2];
         const r = await commandFetch(`${current.url}/api/providers/${id}/test?token=${current.token}`, { method: 'POST', headers: authHeaders(current.token) });
-        const j: any = await r.json();
+        const j: any = await commandJson(r);
         current = reduce(current, { type: 'addActivity', text: 'test ' + id + ': ' + (j.ok ? 'ok' : (j.error ?? 'fail')) });
       } else if (sub === 'backup') {
         const id = parts[2] === 'none' ? null : parts[2];
