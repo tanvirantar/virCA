@@ -470,15 +470,21 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let receivedBytes = 0;
       let sawResult = false;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx: number;
-        while ((idx = buffer.indexOf('\n\n')) !== -1) {
-          const chunk = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          receivedBytes += value.byteLength;
+          if (receivedBytes > 16 * 1024 * 1024) throw new Error('stream exceeded 16 MiB safety limit');
+          buffer += decoder.decode(value, { stream: true });
+          if (buffer.length > 1_048_576 && !buffer.includes('\\n\\n')) throw new Error('stream event exceeded 1 MiB safety limit');
+          let idx: number;
+          while ((idx = buffer.indexOf('\\n\\n')) !== -1) {
+            const chunk = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            if (chunk.length > 1_048_576) throw new Error('stream event exceeded 1 MiB safety limit');
           let event = 'message';
           const dataLines: string[] = [];
           for (const line of chunk.split('\n')) {
@@ -525,9 +531,12 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
               else answer = 'deny';
             } catch { answer = 'deny'; }
             try {
-              await fetch(`${current.url}/api/permission/resolve?token=${current.token}`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pid, decision: answer }) });
-            } catch {}
-            current = reduce(current, { type: 'addActivity', text: 'Permission answer: ' + answer });
+              const permissionResponse = await fetch(`${current.url}/api/permission/resolve?token=${current.token}`, { method: 'POST', headers: { ...authHeaders(current.token), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pid, decision: answer }), signal: AbortSignal.timeout(5_000) });
+              if (!permissionResponse.ok) throw new Error(`HTTP ${permissionResponse.status}`);
+              current = reduce(current, { type: 'addActivity', text: 'Permission answer submitted: ' + answer });
+            } catch (permissionError) {
+              current = reduce(current, { type: 'addActivity', text: 'Permission response failed; approval state may be unchanged: ' + (permissionError instanceof Error ? permissionError.message : 'unknown error') });
+            }
             write(render(current));
           } else if (event === 'error') {
             current = reduce(current, { type: 'addActivity', text: 'Error: ' + ((data && data.message) ? data.message : String(data)) });
@@ -535,15 +544,21 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
           }
         }
       }
+      buffer += decoder.decode();
+      if (buffer.trim()) current = reduce(current, { type: 'addActivity', text: 'Stream ended with an incomplete event; partial event ignored.' });
+      } finally {
+        reader.releaseLock();
+      }
       if (!sawResult) await refresh();
     } catch (e: any) {
-      try { await fetch(esUrl); } catch {}
-      current = reduce(current, { type: 'addActivity', text: 'Streaming unavailable; showing final reply.' });
+      current = reduce(current, { type: 'addActivity', text: 'Run stream failed: ' + (e instanceof Error ? e.message : 'unknown error') });
+      await refresh();
+    } finally {
+      current = reduce(current, { type: 'endStream' });
+      current = reduce(current, { type: 'setRunning', running: false });
+      current = reduce(current, { type: 'setStatus', status: 'idle' });
       await refresh();
     }
-    current = reduce(current, { type: 'setRunning', running: false });
-    current = reduce(current, { type: 'setStatus', status: 'idle' });
-    await refresh();
   };
 
   const handleCommand = async (cmd: string) => {
