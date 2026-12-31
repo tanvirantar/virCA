@@ -587,6 +587,30 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  test('redacts provider, OAuth, platform, structured-field and private-key secrets from logs', async () => {
+    const { redactSensitiveText } = await import('../src/web.js');
+    const samples = [
+      'api_key=secret-provider-value',
+      'access_token:oauth-access-value',
+      'refresh_token=oauth-refresh-value',
+      'client_secret:client-secret-value',
+      'Authorization: Bearer header-token-value',
+      'Basic dXNlcjpwYXNzd29yZA==',
+      'AIza1234567890abcdefghijkl',
+      'sk-proj-1234567890abcdefghijkl',
+      'ghp_123456789012345678901234567890123456',
+      'xoxb-1234567890-abcdefghijkl',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue',
+      '-----BEGIN PRIVATE KEY-----\\nprivate-material\\n-----END PRIVATE KEY-----',
+    ];
+    for (const sample of samples) {
+      const redacted = redactSensitiveText(sample);
+      assert.doesNotMatch(redacted, /secret-provider-value|oauth-access-value|oauth-refresh-value|client-secret-value|header-token-value|dXNlcjpwYXNzd29yZA==|AIza123|sk-proj-123|ghp_123|xoxb-123|eyJhbGci|private-material/);
+      assert.match(redacted, /REDACTED/);
+    }
+    assert.equal(redactSensitiveText('ordinary diagnostic message'), 'ordinary diagnostic message');
+  });
+
   test('combo activation rejects disabled combos and resolves the first enabled step consistently', () => {
     assert.match(webSource, /function resolveActivatableCombo\(combo: any\)/);
     assert.match(webSource, /if \(combo\.enabled === false\)/);
