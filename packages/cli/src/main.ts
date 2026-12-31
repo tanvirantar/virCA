@@ -386,30 +386,42 @@ async function cmdDoctor(argv: string[]) {
   const { positional, flags } = parseArgs(argv);
   if (positional.length > 0) failUsage('Unexpected argument');
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
-  let ok = true;
-  // resolve store dir from config
-  let storeDir = dir;
+
+  // Validate configuration before creating directories or writing probe files.
+  let config: any;
   try {
-    const cfg: any = readConfig(dir);
-    if (cfg?.persistence?.dir) storeDir = path.resolve(dir, cfg.persistence.dir);
-  } catch {
-    // ignore
+    config = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
+  } catch (error) {
+    process.stderr.write(`config: fail (${error instanceof Error ? error.message : 'invalid configuration'})\\n`);
+    process.exit(1);
   }
-  // check 1: store dir writable
+  const storeDir = path.resolve(dir, config?.persistence?.dir || '.virca');
+  let ok = true;
+
+  // Use an exclusive, unique probe and always attempt cleanup.
+  let probePath: string | undefined;
   try {
     fs.mkdirSync(storeDir, { recursive: true });
-    const testFile = path.join(storeDir, '.virca_write_test');
-    fs.writeFileSync(testFile, 'ok');
-    fs.unlinkSync(testFile);
-    process.stdout.write('store dir writable: ok\n');
+    probePath = path.join(storeDir, `.virca_write_test_${randomUUID()}`);
+    const descriptor = fs.openSync(probePath, 'wx', 0o600);
+    try {
+      fs.writeFileSync(descriptor, 'ok');
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    process.stdout.write('store dir writable: ok\\n');
   } catch {
-    process.stdout.write('store dir writable: fail\n');
+    process.stdout.write('store dir writable: fail\\n');
     ok = false;
+  } finally {
+    if (probePath) {
+      try { fs.unlinkSync(probePath); } catch { ok = false; }
+    }
   }
-  // load config + runtime
+
   let runtime: any;
   try {
-    let config: any = readConfig(dir) ?? (await import("@virca/config")).DEFAULT_CONFIG;
     if (!config.org?.enabledDepartments || config.org.enabledDepartments.length === 0) {
       config = { ...config, org: { enabledDepartments: [...CANONICAL_DEPARTMENTS] } };
     }
@@ -424,11 +436,8 @@ async function cmdDoctor(argv: string[]) {
       } else {
         const { createOpenAIChatProvider } = await import('@virca/providers');
         providerInstance = createOpenAIChatProvider({
-          id: 'provider',
-          name: 'provider',
-          baseUrl: providerCfg.baseUrl,
-          apiKeyEnv: providerCfg.apiKeyEnv,
-          modelDefaults: { model: providerCfg.model },
+          id: 'provider', name: 'provider', baseUrl: providerCfg.baseUrl,
+          apiKeyEnv: providerCfg.apiKeyEnv, modelDefaults: { model: providerCfg.model },
         });
       }
       for (const dept of config.org.enabledDepartments) {
@@ -436,21 +445,20 @@ async function cmdDoctor(argv: string[]) {
         seedDemoCapability({ runtime, department: dept, capability, worker: `w-${String(dept).toLowerCase()}`, model: 'm', provider: providerCfg.kind, providerInstance });
       }
     } else {
-      process.stdout.write('provider: not configured (capability seeding skipped)\n');
+      process.stdout.write('provider: not configured (capability seeding skipped)\\n');
     }
-  } catch {
-    process.stdout.write('runtime bootstrap: fail\n');
+  } catch (error) {
+    process.stderr.write(`runtime bootstrap: fail (${error instanceof Error ? error.message : 'unknown error'})\\n`);
     process.exit(1);
   }
-  // check org validates
+
   try {
     runtime.org.validate();
-    process.stdout.write('org tree validates: ok\n');
+    process.stdout.write('org tree validates: ok\\n');
   } catch {
-    process.stdout.write('org tree validates: fail\n');
+    process.stdout.write('org tree validates: fail\\n');
     ok = false;
   }
-  // check capabilities map to active workers
   try {
     const caps = runtime.store.list('capabilities') as any[];
     let allOk = true;
@@ -458,11 +466,10 @@ async function cmdDoctor(argv: string[]) {
       const workers = runtime.workerRegistry.find(cap.capability ?? cap.name);
       if (!workers || workers.length === 0) allOk = false;
     }
-    // also check org departments have capabilities
-    if (allOk) process.stdout.write('capabilities map to active workers: ok\n');
-    else { process.stdout.write('capabilities map to active workers: fail\n'); ok = false; }
+    if (allOk) process.stdout.write('capabilities map to active workers: ok\\n');
+    else { process.stdout.write('capabilities map to active workers: fail\\n'); ok = false; }
   } catch {
-    process.stdout.write('capabilities map to active workers: fail\n');
+    process.stdout.write('capabilities map to active workers: fail\\n');
     ok = false;
   }
   process.exit(ok ? 0 : 1);
