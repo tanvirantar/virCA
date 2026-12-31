@@ -358,3 +358,21 @@ test('workbuddy flow', async () => {
   assert.equal(poll.status, 'ok');
   assert.equal(poll.tokens.accessToken, 'wbtok');
 });
+
+
+test('OAuth provider network requests carry a bounded abort signal', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedSignal;
+  globalThis.fetch = async (_input, init) => {
+    capturedSignal = init?.signal;
+    return new Response(JSON.stringify({ device_code: 'dc' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const cfg = { id: 'deadline-test', name: 'deadline-test', mode: 'device', tokenUrl: 'https://example.com/token', deviceCodeUrl: 'https://example.com/device', clientId: 'cid', scopes: '', redirectUri: '' };
+    await startDeviceCode(cfg);
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
