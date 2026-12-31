@@ -82,6 +82,23 @@ export interface TaskStoreOptions {
 }
 
 const COLLECTION = 'agent_tasks';
+const MAX_TASK_ID_LENGTH = 256;
+const MAX_TASK_TITLE_LENGTH = 500;
+const MAX_TASK_EVENTS = 1_000;
+const MAX_TASK_REASON_LENGTH = 2_000;
+const MAX_TASK_LIST_LIMIT = 1_000;
+
+function validateIdentifier(value: unknown, label: string): asserts value is string {
+  if (typeof value !== 'string' || !value.trim() || value.length > MAX_TASK_ID_LENGTH || /[\\/\\x00-\\x1f\\x7f]/.test(value)) {
+    fail('INVALID_ID', `${label} must be a safe non-blank identifier of at most ${MAX_TASK_ID_LENGTH} characters`);
+  }
+}
+
+function readClock(now: () => number, minimum = 0): number {
+  const value = now();
+  if (!Number.isSafeInteger(value) || value < 0) fail('INVALID_CLOCK', 'Task clock must return a non-negative safe integer');
+  return Math.max(value, minimum);
+}
 const STATUSES = new Set<TaskStatus>(['queued', 'running', 'completed', 'failed', 'interrupted', 'cancelled']);
 
 function fail(code: string, message: string, category: 'validation' | 'not_found' | 'conflict' = 'validation'): never {
@@ -91,7 +108,7 @@ function fail(code: string, message: string, category: 'validation' | 'not_found
 function validateTask(value: unknown): TaskRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('INVALID_TASK', 'Task must be an object');
   const task = value as Record<string, any>;
-  if (typeof task.id !== 'string' || !task.id.trim() || typeof task.title !== 'string' || !task.title.trim()) {
+  if (typeof task.id !== 'string' || !task.id.trim() || task.id.length > MAX_TASK_ID_LENGTH || /[\\/\\x00-\\x1f\\x7f]/.test(task.id) || typeof task.title !== 'string' || !task.title.trim() || task.title.length > MAX_TASK_TITLE_LENGTH) {
     fail('INVALID_TASK', 'Task id and title are required');
   }
   if (!STATUSES.has(task.status)) fail('INVALID_TASK', 'Task status is invalid');
@@ -99,32 +116,32 @@ function validateTask(value: unknown): TaskRecord {
     fail('INVALID_TASK', 'Task attempt limits are invalid');
   }
   if (!Number.isInteger(task.revision) || task.revision < 1 ||
-      !Number.isFinite(task.createdAt) || !Number.isFinite(task.updatedAt) || task.updatedAt < task.createdAt) {
+      !Number.isSafeInteger(task.createdAt) || task.createdAt < 0 || !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt) {
     fail('INVALID_TASK', 'Task revision or timestamps are invalid');
   }
-  if (!Array.isArray(task.events)) fail('INVALID_TASK', 'Task events must be an array');
+  if (!Array.isArray(task.events) || task.events.length < 1 || task.events.length > MAX_TASK_EVENTS) fail('INVALID_TASK', 'Task events must contain between 1 and 1000 entries');
   if (task.error !== undefined && (!task.error || typeof task.error.message !== 'string')) {
     fail('INVALID_TASK', 'Task error must include a message');
   }
   for (const key of ['parentTaskId', 'sessionId']) {
-    if (task[key] !== undefined && (typeof task[key] !== 'string' || !task[key].trim())) {
+    if (task[key] !== undefined && (typeof task[key] !== 'string' || !task[key].trim() || task[key].length > MAX_TASK_ID_LENGTH || /[\\/\\x00-\\x1f\\x7f]/.test(task[key]))) {
       fail('INVALID_TASK', `Task ${key} must be a non-blank string`);
     }
   }
   for (const key of ['startedAt', 'finishedAt']) {
-    if (task[key] !== undefined && (!Number.isFinite(task[key]) || task[key] < task.createdAt || task[key] > task.updatedAt)) {
+    if (task[key] !== undefined && (!Number.isSafeInteger(task[key]) || task[key] < task.createdAt || task[key] > task.updatedAt)) {
       fail('INVALID_TASK', `Task ${key} timestamp is invalid`);
     }
   }
   for (const event of task.events) {
-    if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id.trim() ||
+    if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id.trim() || event.id.length > 256 ||
         !STATUSES.has(event.to) || (event.from !== null && !STATUSES.has(event.from)) ||
-        !Number.isFinite(event.at) || event.at < task.createdAt || event.at > task.updatedAt ||
-        (event.reason !== undefined && typeof event.reason !== 'string')) {
+        !Number.isSafeInteger(event.at) || event.at < task.createdAt || event.at > task.updatedAt ||
+        (event.reason !== undefined && (typeof event.reason !== 'string' || event.reason.length > MAX_TASK_REASON_LENGTH))) {
       fail('INVALID_TASK', 'Task lifecycle event is invalid');
     }
   }
-  if (task.executionLease !== undefined && (!task.executionLease || typeof task.executionLease.workerId !== 'string' || !task.executionLease.workerId.trim() || typeof task.executionLease.token !== 'string' || !task.executionLease.token.trim() || !Number.isFinite(task.executionLease.expiresAt) || task.executionLease.expiresAt < task.createdAt)) fail('INVALID_TASK', 'Task execution lease is invalid');
+  if (task.executionLease !== undefined && (!task.executionLease || typeof task.executionLease.workerId !== 'string' || !task.executionLease.workerId.trim() || typeof task.executionLease.token !== 'string' || !task.executionLease.token.trim() || !Number.isSafeInteger(task.executionLease.expiresAt) || task.executionLease.expiresAt < task.createdAt)) fail('INVALID_TASK', 'Task execution lease is invalid');
   if (task.metadata !== undefined && (!task.metadata || typeof task.metadata !== 'object' || Array.isArray(task.metadata))) {
     fail('INVALID_TASK', 'Task metadata must be an object');
   }
@@ -145,7 +162,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
   const idFactory = options.idFactory ?? (() => `task_${randomUUID()}`);
 
   function read(id: string): TaskRecord {
-    if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
+    validateIdentifier(id, 'Task id');
     const value = options.store.get(COLLECTION, id);
     if (value === undefined) fail('TASK_NOT_FOUND', `Task not found: ${id}`, 'not_found');
     return validateTask(value);
@@ -156,7 +173,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     if (!current || current.revision !== expectedRevision) {
       fail('TASK_CONFLICT', 'Task changed since it was read; reload before updating', 'conflict');
     }
-    const saved = validateTask({ ...next, revision: expectedRevision + 1, updatedAt: now() });
+    const saved = validateTask({ ...next, revision: expectedRevision + 1, updatedAt: readClock(now, current.updatedAt) });
     if (!options.store.compareAndSwap(COLLECTION, saved.id, expectedRevision, saved)) fail('TASK_CONFLICT', 'Task changed during update; reload before retrying', 'conflict');
     return structuredClone(saved);
   }
@@ -184,6 +201,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       }
       const id = input.id ?? idFactory();
       if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Task id must be non-blank');
+      if (input.title.length > MAX_TASK_TITLE_LENGTH) fail('INVALID_TASK', `Task title must be at most ${MAX_TASK_TITLE_LENGTH} characters`);
       if (options.store.get(COLLECTION, id) !== undefined) fail('TASK_CONFLICT', `Task already exists: ${id}`, 'conflict');
       if (input.parentTaskId !== undefined) {
         if (input.parentTaskId === id) fail('TASK_HIERARCHY_CYCLE', 'A task cannot be its own parent');
@@ -192,7 +210,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         const parent = validateTask(parentValue);
         if (['completed', 'failed', 'cancelled'].includes(parent.status)) fail('TASK_PARENT_TERMINAL', 'Cannot add a child to a terminal parent task', 'conflict');
       }
-      const timestamp = now();
+      const timestamp = readClock(now);
       const maxAttempts = input.maxAttempts ?? 2;
       if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) fail('INVALID_ATTEMPTS', 'maxAttempts must be an integer from 1 to 100');
       const task = validateTask({
@@ -211,7 +229,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     },
     list(listOptions = {}) {
       const limit = listOptions.limit ?? 100;
-      if (!Number.isInteger(limit) || limit < 1) fail('INVALID_LIMIT', 'Task list limit must be positive');
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_TASK_LIST_LIMIT) fail('INVALID_LIMIT', `Task list limit must be between 1 and ${MAX_TASK_LIST_LIMIT}`);
       return options.store.list(COLLECTION).map(validateTask)
         .filter((task) => !listOptions.status || task.status === listOptions.status)
         .filter((task) => !listOptions.parentTaskId || task.parentTaskId === listOptions.parentTaskId)
@@ -219,7 +237,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
     },
     children(parentTaskId) {
-      if (!parentTaskId || !parentTaskId.trim()) fail('INVALID_ID', 'Parent task id must be non-blank');
+      validateIdentifier(parentTaskId, 'Parent task id');
       if (options.store.get(COLLECTION, parentTaskId) === undefined) fail('TASK_NOT_FOUND', `Task not found: ${parentTaskId}`, 'not_found');
       return options.store.list(COLLECTION).map(validateTask)
         .filter((task) => task.parentTaskId === parentTaskId)
@@ -276,10 +294,12 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
           fail('TASK_CHILDREN_INCOMPLETE', 'Cannot complete a parent task until every child has completed successfully', 'conflict');
         }
       }
-      if (input.status === 'failed' && (!input.error || typeof input.error.message !== 'string' || !input.error.message.trim())) {
+      if (input.reason !== undefined && (typeof input.reason !== 'string' || input.reason.length > MAX_TASK_REASON_LENGTH)) fail('INVALID_TASK_REASON', `Task reason must be at most ${MAX_TASK_REASON_LENGTH} characters`);
+      if (current.events.length >= MAX_TASK_EVENTS) fail('TASK_EVENT_LIMIT_REACHED', 'Task lifecycle history is full; export the task and start a new task rather than losing audit history', 'conflict');
+      if (input.status === 'failed' && (!input.error || typeof input.error.message !== 'string' || !input.error.message.trim() || input.error.message.length > MAX_TASK_REASON_LENGTH)) {
         fail('INVALID_TASK_ERROR', 'Failed tasks require an error message');
       }
-      const timestamp = now();
+      const timestamp = readClock(now, current.updatedAt);
       const next: TaskRecord = {
         ...current,
         status: input.status,
@@ -343,7 +363,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       if (expectedRevision !== undefined && expectedRevision !== task.revision) fail('TASK_CONFLICT', 'Task revision does not match', 'conflict');
       if (task.attempts >= task.maxAttempts) fail('ATTEMPTS_EXHAUSTED', 'Task has reached its maximum attempt count', 'conflict');
       assertRunningAncestors(task);
-      const timestamp = now();
+      const timestamp = readClock(now, task.updatedAt);
       return save({
         ...task,
         status: 'running',
@@ -366,7 +386,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         if (task.executionLease.expiresAt > now()) fail('TASK_LEASE_HELD', 'Task already has an active execution lease', 'conflict');
         fail('TASK_LEASE_EXPIRED_REQUIRES_REVIEW', 'Expired worker leases must be reaped and explicitly reviewed before reassignment', 'conflict');
       }
-      const timestamp = now();
+      const timestamp = readClock(now, task.updatedAt);
       return save({ ...task, executionLease: { workerId: workerId.trim(), token: randomUUID(), expiresAt: timestamp + ttlMs } }, task.revision);
     },
     renewExecutionLease(id, workerId, token, ttlMs, expectedRevision) {
@@ -390,7 +410,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         // ownership must also make the child recoverable instead of leaving an
         // unleased task stuck in running until another process restart.
         if (!(error instanceof VirError) || error.code !== 'TASK_PARENT_NOT_RUNNING') throw error;
-        const timestamp = now();
+        const timestamp = readClock(now, task.updatedAt);
         return save({
           ...task,
           status: 'interrupted',
@@ -412,7 +432,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
         if (!(error instanceof VirError) || error.code !== 'TASK_PARENT_NOT_RUNNING') throw error;
         const latest = read(id);
         if (latest.status !== 'running' || latest.executionLease) return latest;
-        const timestamp = now();
+        const timestamp = readClock(now, task.updatedAt);
         return save({
           ...latest,
           status: 'interrupted',
