@@ -632,7 +632,8 @@ describe('@virca/cli - agent settings API', () => {
   test('route parameters reject malformed percent encoding as a controlled client error', () => {
     assert.match(webSource, /function decodeRouteParam\(raw: string\): string/);
     assert.match(webSource, /Invalid URL path parameter encoding', 400/);
-    assert.doesNotMatch(webSource, /decodeURIComponent\(/);
+    assert.equal((webSource.match(/decodeURIComponent\(/g) ?? []).length, 1);
+    assert.match(webSource, /return decodeURIComponent\(raw\)/);
     assert.match(webSource, /decodeRouteParam\(oauthMatch\[1\] as string\)/);
     assert.match(webSource, /decodeRouteParam\(_sm\[1\]!\)/);
   });
