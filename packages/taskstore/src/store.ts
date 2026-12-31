@@ -176,7 +176,11 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         });
       }
     }
-    if (record.parentTaskId !== undefined) validateIdentifier(record.parentTaskId, 'parentTaskId');
+    if (record.parentTaskId !== undefined && (typeof record.parentTaskId !== 'string' || !record.parentTaskId.trim() || record.parentTaskId.length > maxTaskIdLength || /[\\/\\x00-\\x1f\\x7f]/.test(record.parentTaskId))) {
+      throw new VirError('Stored task parent identifier is invalid', {
+        code: 'TASK_RECORD_INVALID', category: 'storage', retryable: false, details: { taskId },
+      });
+    }
     if (record.dependsOnTaskIds !== undefined && (!Array.isArray(record.dependsOnTaskIds) || record.dependsOnTaskIds.length > 256 ||
         record.dependsOnTaskIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || /[\\/\\x00-\\x1f\\x7f]/.test(id)) ||
         new Set(record.dependsOnTaskIds).size !== record.dependsOnTaskIds.length)) {
@@ -552,7 +556,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         throw new VirError('Result can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
       rec.result = clone(result);
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -563,7 +567,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         throw new VirError('Error can only be set while running', { code: 'INVALID_STATE', category: 'validation', retryable: false });
       }
       rec.error = clone(error);
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -580,7 +584,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         rec.projectRoot = projectRoot;
         rec.cwd = projectRoot;
       }
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -599,7 +603,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       rec.verificationReport = clone(snapshot);
       rec.verificationStatus = (snapshot as any)?.status;
       rec.checks = clone((snapshot as any)?.commands ?? (snapshot as any)?.checks);
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -610,7 +614,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       rec.plan = snapshot;
       rec.planStatus = (snapshot as any)?.status ?? 'active';
       rec.goal = (snapshot as any)?.goal ?? rec.goal;
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -651,7 +655,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       rec.snapshotId = (snapshot as any)?.snapshotId ?? rec.snapshotId;
       rec.goal = (snapshot as any)?.goal ?? rec.goal;
       rec.resumable = (snapshot as any)?.resumable ?? true;
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -659,7 +663,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       const rec = load(id);
       rec.projectRoot = projectRoot;
       rec.cwd = projectRoot;
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
@@ -717,7 +721,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       // Reopen only after recording the decision so normal state transitions remain strict.
       rec.state = 'ready';
       rec.resumable = true;
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       persist(rec);
       return clone(rec);
     },
