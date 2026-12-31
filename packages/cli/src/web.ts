@@ -323,16 +323,23 @@ async function fetchProviderModels(p: any): Promise<string[]> {
   const isGem = p.kind === 'gemini' || p.preset === 'gemini' || /generativelanguage/i.test(String(p.baseUrl ?? ''));
   if (isGem) { if (p.apiKey) headers['x-goog-api-key'] = p.apiKey; }
   else if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
-  const r = await fetch(url, { headers });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const j: any = await r.json().catch(() => ({}));
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`Provider model request failed (HTTP ${r.status}).`);
+  const declaredBytes = Number(r.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declaredBytes) && declaredBytes > 2 * 1_048_576) throw new Error('Provider model response exceeds the 2 MiB safety limit.');
+  const responseText = await r.text();
+  if (Buffer.byteLength(responseText, 'utf8') > 2 * 1_048_576) throw new Error('Provider model response exceeds the 2 MiB safety limit.');
+  let j: any;
+  try { j = JSON.parse(responseText); } catch { throw new Error('Provider returned invalid JSON while listing models.'); }
   let ids: string[] = [];
   if (Array.isArray(j)) ids = j.map((x: any) => (typeof x === 'string' ? x : x?.id ?? x?.name ?? x?.model));
   else if (Array.isArray(j?.data)) ids = j.data.map((x: any) => x?.id ?? x?.name ?? x?.model);
   else if (Array.isArray(j?.models)) ids = j.models.map((x: any) => (typeof x === 'string' ? x : x?.id ?? x?.name ?? x?.model));
   else if (Array.isArray(j?.result)) ids = j.result.map((x: any) => (typeof x === 'string' ? x : x?.id ?? x?.name ?? x?.model));
-  ids = ids.filter(Boolean).map(String).map(s => s.replace(/^models\//i, ''));
-  return [...new Set(ids)];
+  ids = ids.filter((id: unknown) => typeof id === 'string' && id.trim().length > 0 && id.length <= 256).map((id: string) => id.replace(/^models\//i, '').trim());
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length > 100) throw new Error('Provider returned more than 100 models; narrow the provider catalog before importing.');
+  return uniqueIds;
 }
 
 export async function createWebServer(opts: WebOptions = {}): Promise<{server:http.Server;token:string;port:number;close:(callback?: (error?: Error) => void)=>void;closeAllConnections:()=>void;runtime:any}> {
@@ -1554,7 +1561,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           if (suffix === '/fetch') {
             try {
               const fetched = await fetchProviderModels(p);
-              p.models = [...new Set([...(p.models ?? []), ...fetched])];
+              const mergedModels = [...new Set([...(Array.isArray(p.models) ? p.models : []), ...fetched])];
+              if (mergedModels.length > 100) throw new Error('Importing these models would exceed the 100-model provider limit; remove unused models first.');
+              p.models = mergedModels;
               saveAuth(auth);
               json(res, 200, { ok: true, models: p.models });
             } catch (e: any) {
