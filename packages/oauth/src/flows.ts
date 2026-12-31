@@ -1,4 +1,8 @@
 import crypto from 'node:crypto';
+
+function fetchWithDeadline(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1] = {}): Promise<Response> {
+  return fetch(input, { ...init, signal: AbortSignal.timeout(15_000) });
+}
 export interface ProviderConfig {
   id: string;
   name: string;
@@ -47,7 +51,7 @@ export async function handleCallback(cfg: ProviderConfig, code: string, state: s
   body.set('redirect_uri', redirectUri);
   body.set('client_id', cfg.clientId || '');
   body.set('code_verifier', p.verifier);
-  const res = await fetch(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+  const res = await fetchWithDeadline(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
   const data: any = await res.json().catch(() => ({}));
   clearPending(state);
   if (!res.ok) throw new Error(data?.error_description || data?.error || 'token exchange failed');
@@ -59,7 +63,7 @@ export async function startDeviceCode(cfg: ProviderConfig): Promise<any> {
   body.set('client_id', cfg.clientId || '');
   const scopes = Array.isArray(cfg.scopes) ? cfg.scopes.join(' ') : (cfg.scopes || '');
   if (scopes) body.set('scope', scopes);
-  const res = await fetch(cfg.deviceCodeUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+  const res = await fetchWithDeadline(cfg.deviceCodeUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error_description || data?.error || 'device code request failed');
   return data;
@@ -70,7 +74,7 @@ export async function pollDeviceCode(cfg: ProviderConfig, deviceCode: string): P
   body.set('grant_type', 'urn:ietf:params:oauth:grant-type:device_code');
   body.set('device_code', deviceCode);
   body.set('client_id', cfg.clientId || '');
-  const res = await fetch(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+  const res = await fetchWithDeadline(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
   const data: any = await res.json().catch(() => ({}));
   return { ok: res.ok, data };
 }
@@ -80,7 +84,7 @@ export async function refreshToken(cfg: ProviderConfig, refreshTokenValue: strin
   body.set('grant_type', 'refresh_token');
   body.set('refresh_token', refreshTokenValue);
   body.set('client_id', cfg.clientId || '');
-  const res = await fetch(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+  const res = await fetchWithDeadline(cfg.tokenUrl || '', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error_description || data?.error || 'refresh failed');
   return data;
@@ -91,7 +95,7 @@ import { generateCodeVerifier, generateCodeChallenge, generateState } from './pk
 // ---------- KiloCode (custom device auth) ----------
 export async function startKilocodeDeviceCode(config?: any): Promise<any> {
   const initiateUrl = config?.initiateUrl || config?.deviceCodeUrl || 'https://api.kilo.ai/api/device-auth/codes';
-  const response = await fetch(initiateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' } });
+  const response = await fetchWithDeadline(initiateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' } });
   if (!response.ok) {
     if (response.status === 429) throw new Error('Too many pending authorization requests. Please try again later.');
     const error = await response.text().catch(() => '');
@@ -108,7 +112,7 @@ export async function pollKilocodeDeviceCode(configOrDeviceCode: any, deviceCode
     if (deviceCode) dc = deviceCode; else dc = configOrDeviceCode.deviceCode || configOrDeviceCode.device_code;
     pollBase = configOrDeviceCode.pollUrlBase || configOrDeviceCode.pollUrl || pollBase;
   }
-  const response = await fetch(`${pollBase}/${dc}`);
+  const response = await fetchWithDeadline(`${pollBase}/${dc}`);
   if (response.status === 202) return { ok: false, data: { error: 'authorization_pending' } };
   if (response.status === 403) return { ok: false, data: { error: 'access_denied', error_description: 'Authorization denied by user' } };
   if (response.status === 410) return { ok: false, data: { error: 'expired_token', error_description: 'Authorization code expired' } };
@@ -141,7 +145,7 @@ export async function exchangeGitlabDuoToken(config?: any, code?: string, redire
   const body = new URLSearchParams({ client_id: cfg.clientId || '', code: code || '', grant_type: 'authorization_code', redirect_uri: ru });
   if (codeVerifier) body.set('code_verifier', codeVerifier);
   if (cfg.clientSecret) body.set('client_secret', cfg.clientSecret);
-  const response = await fetch(cfg.tokenUrl || 'https://gitlab.com/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+  const response = await fetchWithDeadline(cfg.tokenUrl || 'https://gitlab.com/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
   if (!response.ok) { const error = await response.text().catch(() => ''); throw new Error(`GitLab Duo token exchange failed: ${error}`); }
   const tokens: any = await response.json();
   // postExchange (best-effort)
@@ -149,10 +153,10 @@ export async function exchangeGitlabDuoToken(config?: any, code?: string, redire
   let directAccess: any = null;
   try {
     const headers = { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' };
-    const userRes = await fetch(`${(cfg.baseUrl || 'https://gitlab.com')}/api/v4/user`.replace(/\/$/, '') , { headers });
+    const userRes = await fetchWithDeadline(`${(cfg.baseUrl || 'https://gitlab.com')}/api/v4/user`.replace(/\/$/, '') , { headers });
     if (userRes.ok) userInfo = await userRes.json();
     try {
-      const directRes = await fetch(`${(cfg.baseUrl || 'https://gitlab.com').replace(/\/$/, '')}/api/v4/code_suggestions/direct_access`, { method: 'POST', headers });
+      const directRes = await fetchWithDeadline(`${(cfg.baseUrl || 'https://gitlab.com').replace(/\/$/, '')}/api/v4/code_suggestions/direct_access`, { method: 'POST', headers });
       if (directRes.ok) directAccess = await directRes.json();
     } catch {}
   } catch {}
@@ -192,7 +196,7 @@ export async function exchangeClineToken(code: string, redirectUri?: string, con
     const tokenData: any = JSON.parse(jsonStr);
     return { access_token: tokenData.accessToken, refresh_token: tokenData.refreshToken, email: tokenData.email, firstName: tokenData.firstName, lastName: tokenData.lastName, expires_at: tokenData.expiresAt };
   } catch {
-    const response = await fetch(cfg.tokenExchangeUrl || 'https://api.cline.bot/api/v1/auth/token', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ grant_type: 'authorization_code', code, client_type: 'extension', redirect_uri: ru }) });
+    const response = await fetchWithDeadline(cfg.tokenExchangeUrl || 'https://api.cline.bot/api/v1/auth/token', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ grant_type: 'authorization_code', code, client_type: 'extension', redirect_uri: ru }) });
     if (!response.ok) { const error = await response.text().catch(() => ''); throw new Error(`Cline token exchange failed: ${error}`); }
     const data: any = await response.json();
     return { access_token: data?.data?.accessToken || data?.accessToken, refresh_token: data?.data?.refreshToken || data?.refreshToken, email: data?.data?.userInfo?.email || '', expires_at: data?.data?.expiresAt || data?.expiresAt };
@@ -214,7 +218,7 @@ export async function startMinimaxCodeDeviceCode(config?: any, codeChallenge?: s
   const challenge = codeChallenge || '';
   const params = new URLSearchParams({ client_id: clientId, scope, audience, code_challenge: challenge, code_challenge_method: 'S256' });
   // Actually MiniMax uses POST form; fetch with body
-  const response = await fetch(deviceCodeUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'minimax-code-cli' }, body: params });
+  const response = await fetchWithDeadline(deviceCodeUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'minimax-code-cli' }, body: params });
   const data: any = await response.json().catch(() => ({}));
   const deviceCode = data?.device_code;
   const userCode = data?.user_code;
@@ -237,7 +241,7 @@ export async function pollMinimaxCodeDeviceCode(configOrDeviceCode: any, deviceC
   const clientId = cfg.clientId || 'mcode-public';
   const v = verifier || '';
   const params = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: dc || '', client_id: clientId, code_verifier: v });
-  const response = await fetch(tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'minimax-code-cli' }, body: params });
+  const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'minimax-code-cli' }, body: params });
   const data: any = await response.json().catch(() => ({}));
   const accessToken = data?.access_token;
   if (accessToken) return { ok: true, data };
@@ -340,10 +344,10 @@ export async function startKiroDeviceCode(config?: any): Promise<any> {
   const startUrl = cfg.startUrl || undefined;
   const registerPayload: any = { clientName: cfg.clientName || 'virca', clientType: cfg.clientType || 'public', scopes: cfg.scopes || ['codewhisperer:completions', 'codewhisperer:analysis'], grantTypes: cfg.grantTypes || ['urn:ietf:params:oauth:grant-type:device_code', 'refresh_token'] };
   if (cfg.issuerUrl && !cfg.skipIssuerUrlForRegistration) registerPayload.issuerUrl = cfg.issuerUrl;
-  const registerRes = await fetch(registerClientUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(registerPayload) });
+  const registerRes = await fetchWithDeadline(registerClientUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(registerPayload) });
   if (!registerRes.ok) { const error = await registerRes.text(); throw new Error(`Client registration failed: ${error}`); }
   const clientInfo: any = await registerRes.json();
-  const deviceRes = await fetch(deviceAuthUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ clientId: clientInfo.clientId, clientSecret: clientInfo.clientSecret, startUrl }) });
+  const deviceRes = await fetchWithDeadline(deviceAuthUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ clientId: clientInfo.clientId, clientSecret: clientInfo.clientSecret, startUrl }) });
   if (!deviceRes.ok) { const error = await deviceRes.text(); throw new Error(`Device authorization failed: ${error}`); }
   const deviceData: any = await deviceRes.json();
   return { device_code: deviceData.deviceCode, user_code: deviceData.userCode, verification_uri: deviceData.verificationUri, verification_uri_complete: deviceData.verificationUriComplete, expires_in: deviceData.expiresIn, interval: deviceData.interval || 5, _clientId: clientInfo.clientId, _clientSecret: clientInfo.clientSecret, _region: 'us-east-1', _authMethod: cfg.skipIssuerUrlForRegistration ? 'idc' : 'builder-id' };
@@ -362,7 +366,7 @@ export async function pollKiroDeviceCode(configOrDeviceCode: any, deviceCode?: s
   const clientSecret = extra?._clientSecret;
   const region = String(extra?._region || 'us-east-1').toLowerCase();
   const tokenUrl = `https://oidc.${region}.amazonaws.com/token`;
-  const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ clientId, clientSecret, deviceCode: dc, grantType: 'urn:ietf:params:oauth:grant-type:device_code' }) });
+  const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ clientId, clientSecret, deviceCode: dc, grantType: 'urn:ietf:params:oauth:grant-type:device_code' }) });
   let data: any;
   try { data = await response.json(); } catch { data = { error: 'invalid_response', error_description: await response.text() }; }
   if (data?.accessToken) {
@@ -438,7 +442,7 @@ export async function devinDesktopFlow(config: any, input: any): Promise<any> {
   if (input?.code && input?.codeVerifier) {
     try {
       const code = resolveDevinCode(input.code, input.state);
-      const response = await fetch(cfg.tokenUrl || '', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: input.codeVerifier }) });
+      const response = await fetchWithDeadline(cfg.tokenUrl || '', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: input.codeVerifier }) });
       if (!response.ok) throw new Error(`Devin token exchange failed: ${response.status}`);
       const data: any = await response.json().catch(() => null);
       if (typeof data?.token !== 'string' || !data.token.trim()) throw new Error('Devin token exchange returned no token');
@@ -486,7 +490,7 @@ export async function qoderFlow(config: any, input: any): Promise<any> {
       }
       const bodyParams: Record<string,string> = { grant_type: 'authorization_code', code: input.code, redirect_uri: input.redirectUri || cfg.redirectUri || '', client_id: cfg.clientId || '' };
       if (cfg.clientSecret) bodyParams.client_secret = cfg.clientSecret;
-      const response = await fetch(cfg.tokenUrl || '', { method: 'POST', headers, body: new URLSearchParams(bodyParams) });
+      const response = await fetchWithDeadline(cfg.tokenUrl || '', { method: 'POST', headers, body: new URLSearchParams(bodyParams) });
       if (!response.ok) { const error = await response.text(); throw new Error(`Token exchange failed: ${error}`); }
       const data: any = await response.json();
       return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in } };
@@ -528,7 +532,7 @@ export async function qwenworkFlow(provider: 'qwenwork' | 'qwenwork-enterprise',
     try {
       const url = new URL('/api/v1/deviceToken/poll', origin);
       url.search = new URLSearchParams({ nonce, verifier, challenge_method: 'S256' }).toString();
-      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      const response = await fetchWithDeadline(url, { headers: { Accept: 'application/json' } });
       if (!response.ok || response.status === 202) {
         return { status: 'pending', message: 'authorization_pending' };
       }
@@ -684,7 +688,7 @@ export async function codebuddyFlow(config: any, input: any): Promise<any> {
   if (input?.action === 'start') {
     const stateUrl = `${cfg.stateUrl}?platform=${encodeURIComponent(cfg.platform || 'CLI')}`;
     const domain = cfg.domain || 'copilot.tencent.com';
-    const response = await fetch(stateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': cfg.userAgent || '', 'X-Requested-With': 'XMLHttpRequest', 'X-Domain': domain, 'X-No-Authorization': 'true', 'X-No-User-Id': 'true', 'X-Product': 'SaaS' }, body: '{}' });
+    const response = await fetchWithDeadline(stateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': cfg.userAgent || '', 'X-Requested-With': 'XMLHttpRequest', 'X-Domain': domain, 'X-No-Authorization': 'true', 'X-No-User-Id': 'true', 'X-Product': 'SaaS' }, body: '{}' });
     if (!response.ok) throw new Error(`CodeBuddy state request failed (${response.status})`);
     const json: any = await response.json();
     if (json.code !== 0 || !json.data?.state) throw new Error(`CodeBuddy state error: ${json.msg || 'no state'}`);
@@ -695,7 +699,7 @@ export async function codebuddyFlow(config: any, input: any): Promise<any> {
   if (input?.action === 'poll') {
     const deviceCode = input.deviceCode || input.pending?.deviceCode;
     const domain = cfg.domain || 'copilot.tencent.com';
-    const response = await fetch(`${cfg.tokenUrl}?state=${encodeURIComponent(deviceCode)}`, { method: 'GET', headers: { Accept: 'application/json', 'User-Agent': cfg.userAgent || '', 'X-Requested-With': 'XMLHttpRequest', 'X-Domain': domain, 'X-No-Authorization': 'true', 'X-No-User-Id': 'true', 'X-No-Enterprise-Id': 'true', 'X-No-Department-Info': 'true', 'X-Product': 'SaaS' } });
+    const response = await fetchWithDeadline(`${cfg.tokenUrl}?state=${encodeURIComponent(deviceCode)}`, { method: 'GET', headers: { Accept: 'application/json', 'User-Agent': cfg.userAgent || '', 'X-Requested-With': 'XMLHttpRequest', 'X-Domain': domain, 'X-No-Authorization': 'true', 'X-No-User-Id': 'true', 'X-No-Enterprise-Id': 'true', 'X-No-Department-Info': 'true', 'X-Product': 'SaaS' } });
     if (!response.ok) return { status: 'pending', message: 'request_failed' };
     const data: any = await response.json();
     if (data.code === 0 && data.data?.accessToken) {
@@ -728,7 +732,7 @@ export async function copilotM365Flow(config: any, input: any): Promise<any> {
   if (input?.code) {
     try {
       const body = new URLSearchParams({ grant_type: 'authorization_code', code: input.code, redirect_uri: redirectUri, client_id: clientId, code_verifier: input.verifier || input.codeVerifier || '' });
-      const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+      const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
       if (!response.ok) { const error = await response.text(); throw new Error(`M365 token exchange failed: ${error}`); }
       const data: any = await response.json();
       return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in } };
@@ -747,7 +751,7 @@ export async function gheCopilotFlow(config: any, input: any): Promise<any> {
   const clientId = cfg.clientId || '';
   const scope = cfg.scopes || cfg.scope || 'read:user';
   if (input?.action === 'start') {
-    const response = await fetch(`${gheUrl}/login/device/code`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, scope }) });
+    const response = await fetchWithDeadline(`${gheUrl}/login/device/code`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, scope }) });
     if (!response.ok) throw new Error(`Device code request failed (HTTP ${response.status})`);
     const data: any = await response.json();
     return { status: 'pending', pending: { deviceCode: data.device_code, gheUrl }, userCode: data.user_code, verificationUri: data.verification_uri, message: data.verification_uri };
@@ -755,7 +759,7 @@ export async function gheCopilotFlow(config: any, input: any): Promise<any> {
   if (input?.action === 'poll') {
     const deviceCode = input.deviceCode || input.pending?.deviceCode;
     const gu = (input?.gheUrl || input?.pending?.gheUrl || gheUrl).replace(/\/+$/, '');
-    const response = await fetch(`${gu}/login/oauth/access_token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
+    const response = await fetchWithDeadline(`${gu}/login/oauth/access_token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
     const text = await response.text();
     let raw: any;
     try { raw = JSON.parse(text); } catch { return { status: 'error', message: 'Unexpected response from GHE host' }; }
@@ -777,7 +781,7 @@ export async function freebuffFlow(config: any, input: any): Promise<any> {
   const statusUrl = cfg.statusUrl || cfg.status_url || 'https://freebuff.com/api/auth/cli/status';
   if (input?.action === 'start') {
     const fpId = `codebuff-cli-${Math.random().toString(36).slice(2,10)}`;
-    const response = await fetch(codeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ fingerprintId: fpId }) });
+    const response = await fetchWithDeadline(codeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ fingerprintId: fpId }) });
     if (!response.ok) throw new Error(`Freebuff login URL request failed (${response.status})`);
     const data: any = await response.json();
     const expiresAt = typeof data.expiresAt === 'string' ? data.expiresAt : String(data.expiresAt);
@@ -792,7 +796,7 @@ export async function freebuffFlow(config: any, input: any): Promise<any> {
     url.searchParams.set('fingerprintId', state.fingerprintId);
     url.searchParams.set('fingerprintHash', state.fingerprintHash);
     url.searchParams.set('expiresAt', state.expiresAt);
-    const response = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' } });
+    const response = await fetchWithDeadline(url.toString(), { method: 'GET', headers: { Accept: 'application/json' } });
     if (!response.ok) return { status: 'pending', message: 'authorization_pending' };
     const text = await response.text();
     let body: any = null;
@@ -812,7 +816,7 @@ export async function workbuddyFlow(config: any, input: any): Promise<any> {
   const stateUrl = `${cfg.stateUrl || cfg.state_url || 'https://www.workbuddy.ai/v2/plugin/auth/state'}?platform=${encodeURIComponent(cfg.platform || 'CLI')}`;
   const tokenUrl = cfg.tokenUrl || cfg.token_url || 'https://www.workbuddy.ai/v2/plugin/auth/token';
   if (input?.action === 'start') {
-    const response = await fetch(stateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Product': 'SaaS' }, body: JSON.stringify({ platform: cfg.platform || 'CLI' }) });
+    const response = await fetchWithDeadline(stateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Product': 'SaaS' }, body: JSON.stringify({ platform: cfg.platform || 'CLI' }) });
     if (!response.ok) throw new Error(`WorkBuddy state request failed (${response.status})`);
     const json: any = await response.json();
     if (json.code !== 0 || !json.data?.state) throw new Error(`WorkBuddy state error: ${json.msg || 'no state'}`);
@@ -822,7 +826,7 @@ export async function workbuddyFlow(config: any, input: any): Promise<any> {
   }
   if (input?.action === 'poll') {
     const deviceCode = input.deviceCode || input.pending?.deviceCode;
-    const response = await fetch(`${tokenUrl}?state=${encodeURIComponent(deviceCode)}`, { method: 'GET', headers: { Accept: 'application/json', 'X-Product': 'SaaS' } });
+    const response = await fetchWithDeadline(`${tokenUrl}?state=${encodeURIComponent(deviceCode)}`, { method: 'GET', headers: { Accept: 'application/json', 'X-Product': 'SaaS' } });
     if (!response.ok) return { status: 'pending', message: 'request_failed' };
     const data: any = await response.json();
     if (data.code === 0 && data.data?.accessToken) {
@@ -862,7 +866,7 @@ export async function infCodeFlow(config: any, input: any): Promise<any> {
   }
   if (input?.code) {
     try {
-      const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ code: input.code }) });
+      const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ code: input.code }) });
       if (!response.ok) { const err = await response.text(); throw new Error(`InfCode token exchange failed: ${err}`); }
       const data: any = await response.json();
       return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in } };
@@ -908,7 +912,7 @@ export async function googleAiUltraFlow(config: any, input: any): Promise<any> {
       const form = new URLSearchParams({ grant_type: 'authorization_code', code: input.code, redirect_uri: redirectUri, client_id: clientId });
       if (input.verifier || input.codeVerifier) form.set('code_verifier', input.verifier || input.codeVerifier);
       if (clientSecret) form.set('client_secret', clientSecret);
-      const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', DPoP: proof }, body: form });
+      const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', DPoP: proof }, body: form });
       if (!response.ok) { const err = await response.text(); throw new Error(`Google AI Ultra token exchange failed: ${err}`); }
       const data: any = await response.json();
       return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in, scope: data.scope } };
@@ -926,7 +930,7 @@ export async function mistralVibeFlow(config: any, input: any): Promise<any> {
   if (input?.action === 'start') {
     const verifier = generateCodeVerifier();
     const challenge = generateCodeChallenge(verifier);
-    const response = await fetch(signInUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ code_challenge: challenge, code_challenge_method: 'S256' }) });
+    const response = await fetchWithDeadline(signInUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ code_challenge: challenge, code_challenge_method: 'S256' }) });
     if (!response.ok) throw new Error(`Mistral sign-in request failed (${response.status})`);
     const data: any = await response.json();
     const processId = data.process_id;
@@ -939,7 +943,7 @@ export async function mistralVibeFlow(config: any, input: any): Promise<any> {
     const processId = pending.processId || input.deviceCode;
     const pollUrl = pending.pollUrl || input.pollUrl;
     const verifier = pending.verifier || input.verifier;
-    const pollRes = await fetch(pollUrl, { method: 'GET', headers: { Accept: 'application/json' } });
+    const pollRes = await fetchWithDeadline(pollUrl, { method: 'GET', headers: { Accept: 'application/json' } });
     const pollData: any = await pollRes.json().catch(() => ({}));
     const status = pollData.status || '';
     if (status === 'pending' || (!status && pollRes.status < 300)) {
@@ -950,7 +954,7 @@ export async function mistralVibeFlow(config: any, input: any): Promise<any> {
     if (status === 'completed') {
       const exchangeToken = pollData.exchange_token;
       const exchangeUrl = `${signInUrl}/${encodeURIComponent(processId)}/exchange`;
-      const exRes = await fetch(exchangeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ exchange_token: exchangeToken, code_verifier: verifier }) });
+      const exRes = await fetchWithDeadline(exchangeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ exchange_token: exchangeToken, code_verifier: verifier }) });
       const exData: any = await exRes.json().catch(() => ({}));
       const apiKey = exData.api_key;
       if (exRes.ok && apiKey) {
@@ -984,7 +988,7 @@ export async function genericPkceFlow(config: any, input: any): Promise<any> {
   if (input?.code) {
     try {
       const body = new URLSearchParams({ grant_type: 'authorization_code', code: input.code, redirect_uri: redirectUri, client_id: clientId, code_verifier: input.verifier || input.codeVerifier || '' });
-      const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
+      const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body });
       if (!response.ok) { const err = await response.text(); throw new Error(`token exchange failed: ${err}`); }
       const data: any = await response.json();
       return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in } };
@@ -1003,14 +1007,14 @@ export async function genericDeviceFlow(config: any, input: any): Promise<any> {
   const tokenUrl = cfg.tokenUrl || cfg.token_url || '';
   const scope = cfg.scopes || cfg.scope || '';
   if (input?.action === 'start') {
-    const response = await fetch(deviceCodeUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, scope }) });
+    const response = await fetchWithDeadline(deviceCodeUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, scope }) });
     if (!response.ok) throw new Error(`device code request failed (${response.status})`);
     const data: any = await response.json();
     return { status: 'pending', pending: { deviceCode: data.device_code }, userCode: data.user_code, verificationUri: data.verification_uri, message: data.verification_uri };
   }
   if (input?.action === 'poll') {
     const deviceCode = input.deviceCode || input.pending?.deviceCode;
-    const response = await fetch(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
+    const response = await fetchWithDeadline(tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
     const data: any = await response.json().catch(() => ({}));
     if (data.access_token) return { status: 'ok', tokens: { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in } };
     return { status: 'pending', message: data.error || 'authorization_pending' };
