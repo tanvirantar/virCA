@@ -707,7 +707,7 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /result\._ok&&result\.ok===true/);
     assert.match(webSource, /Permission decision was not confirmed/);
     assert.match(webSource, /role','status'/);
-    assert.match(webSource, /if\(chatEl\.querySelector\('\[data-permid=/);
+    assert.match(webSource, /querySelectorAll\('\[data-permid\]'\)/);
   });
 
 });
