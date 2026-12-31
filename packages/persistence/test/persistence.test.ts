@@ -506,6 +506,75 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
     assert.throws(() => sessions.get('broken'), (err: unknown) => err instanceof VirError && err.code === 'INVALID_SESSION');
   });
 
+  it('rejects unsafe session identifiers and non-integral timestamps', () => {
+    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });
+    for (const id of ['../escape', 'nested\\\\session', 'bad\\0id']) {
+      assert.throws(() => sessions.create({ id }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_ID');
+    }
+    assert.throws(() => sessions.import({
+      id: 'fractional-time', status: 'active', messages: [], createdAt: 1.5, updatedAt: 2, revision: 1,
+    } as any), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION');
+    assert.throws(() => sessions.create({ id: 'invalid-clock' }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION_TIME');
+  });
+
+  it('rejects invalid clocks and keeps session timestamps monotonic', () => {
+    let clock = 100;
+    const sessions = createSessionStore({ store: createMemoryStore(), now: () => clock });
+    sessions.create({ id: 'monotonic-session' });
+    clock = 50;
+    const appended = sessions.append('monotonic-session', { role: 'user', content: 'clock moved backwards' });
+    assert.equal(appended.updatedAt, 100);
+    assert.equal(appended.messages[0]!.createdAt, 100);
+    clock = Number.NaN;
+    assert.throws(() => sessions.interrupt('monotonic-session'), (error: unknown) =>
+      error instanceof VirError && error.code === 'INVALID_SESSION_TIME');
+    assert.equal(sessions.get('monotonic-session')!.status, 'active');
+  });
+
+  it('uses atomic absent-record CAS for concurrent session creation', () => {
+    const store = createMemoryStore();
+    const sessions = createSessionStore({ store });
+    const original = store.compareAndSwap.bind(store);
+    let injected = false;
+    store.compareAndSwap = (collection, id, expectedRevision, value) => {
+      if (!injected && expectedRevision === null) {
+        injected = true;
+        assert.equal(original(collection, id, null, { ...(value as object), title: 'first writer' }), true);
+      }
+      return original(collection, id, expectedRevision, value);
+    };
+    assert.throws(() => sessions.create({ id: 'create-race', title: 'second writer' }),
+      (error: unknown) => error instanceof VirError && error.code === 'SESSION_CONFLICT');
+    assert.equal(sessions.get('create-race')!.title, 'first writer');
+  });
+
+  it('uses atomic absent-record CAS for concurrent session imports', () => {
+    const store = createMemoryStore();
+    const sessions = createSessionStore({ store });
+    const original = store.compareAndSwap.bind(store);
+    let injected = false;
+    store.compareAndSwap = (collection, id, expectedRevision, value) => {
+      if (!injected && expectedRevision === null) {
+        injected = true;
+        assert.equal(original(collection, id, null, { ...(value as object), title: 'existing import' }), true);
+      }
+      return original(collection, id, expectedRevision, value);
+    };
+    assert.throws(() => sessions.import({
+      id: 'import-race', title: 'incoming import', status: 'active', messages: [],
+      createdAt: 1, updatedAt: 1, revision: 1,
+    } as any), (error: unknown) => error instanceof VirError && error.code === 'SESSION_CONFLICT');
+    assert.equal(sessions.get('import-race')!.title, 'existing import');
+  });
+
+  it('bounds session listing and does not silently accept unsafe limits', () => {
+    const sessions = createSessionStore({ store: createMemoryStore() });
+    assert.throws(() => sessions.list({ limit: Number.MAX_SAFE_INTEGER + 1 }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_LIMIT');
+    assert.throws(() => sessions.list({ limit: 1_001 }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_LIMIT');
+  });
+
   it('does not allow appending or resuming a completed session', () => {\n    const sessions = createSessionStore({ store: createMemoryStore() });\n    sessions.create({ id: 'session-3' });\n    sessions.complete('session-3');\n    assert.throws(() => sessions.append('session-3', { role: 'user', content: 'late' }), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n    assert.throws(() => sessions.resume('session-3'), (err: unknown) => err instanceof VirError && err.code === 'SESSION_COMPLETED');\n  });\n});\n
 describe('@virca/persistence - Tasks', () => {
   it('persists task lifecycle, attempts and recoverable states', () => {
