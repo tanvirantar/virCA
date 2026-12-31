@@ -622,4 +622,11 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /invokeProviderWithDeadline\(prov, \{ modelId: p\.model, prompt: 'ping', correlationId: 'ac' \}, Math\.min\(providerOperationTimeoutMs\(\), 10_000\)\)/);
   });
 
+  test('provider health and autocombo probes run with bounded concurrency and preserve result ordering', () => {
+    assert.match(webSource, /async function mapWithConcurrency<T, R>/);
+    assert.match(webSource, /mapWithConcurrency\(providers, 4, async \(p: any\)/);
+    assert.equal((webSource.match(/mapWithConcurrency\(providers, 4, async \(p: any\)/g) ?? []).length, 2);
+    assert.match(webSource, /results\[index\] = await mapper\(items\[index\]!, index\)/);
+  });
+
 });
