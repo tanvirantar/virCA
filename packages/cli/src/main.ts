@@ -992,8 +992,9 @@ async function cmdResume(argv: string[]) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     process.exit(0);
   } catch (err) {
-    process.stdout.write(JSON.stringify(state, null, 2) + '\n');
-    process.exit(0);
+    // Never report a stale pre-resume snapshot as a successful recovery.
+    // Preserve the task for diagnosis/retry and return a non-zero exit code.
+    failError(err);
   }
 }
 
