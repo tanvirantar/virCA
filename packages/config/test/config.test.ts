@@ -252,7 +252,10 @@ describe('provider endpoint configuration safety', () => {
 
 
 describe('configuration input isolation and diagnostic safety', () => {
-  function expectConfigInputError(fn: () => void, phrase: string): void {\n    assert.throws(fn, (error: unknown) => error instanceof VirError && error.message.includes(phrase));\n  }\n  it('rejects accessor properties without invoking them', () => {
+  function expectConfigInputError(fn: () => void, phrase: string): void {
+    assert.throws(fn, (error: unknown) => error instanceof VirError && error.message.includes(phrase));
+  }
+  it('rejects accessor properties without invoking them', () => {
     let invoked = false;
     const file = Object.defineProperty({ profile: 'test' }, 'logging', {
       enumerable: true,
