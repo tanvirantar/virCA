@@ -77,6 +77,22 @@ function assertSnapshotValue(
   active.delete(value);
 }
 
+function validateRecordId(id: string, context: string): void {
+  if (
+    !id.trim() ||
+    id.length > MAX_NAME_LENGTH ||
+    id.includes('/') ||
+    id.includes(String.fromCharCode(92)) ||
+    id.includes(String.fromCharCode(0)) ||
+    [...id].some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  ) {
+    fail(`Snapshot record id is invalid in ${context}`);
+  }
+}
+
 function validateCollectionName(collection: string): void {
   if (collection.length > MAX_NAME_LENGTH) fail('Snapshot collection name exceeds the supported length');
   if (
@@ -137,9 +153,10 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
       const seenIds = new Set<string>();
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const id of ids) {
-        if (typeof id !== 'string' || !id.trim() || id.length > MAX_NAME_LENGTH || seenIds.has(id)) {
+        if (typeof id !== 'string' || seenIds.has(id)) {
           throw new Error(`Snapshot collection '${collection}' contains an invalid or duplicate record id`);
         }
+        validateRecordId(id, collection);
         seenIds.add(id);
         const value = store.get(collection, id);
         // JSON object properties with undefined values are silently omitted.
@@ -206,9 +223,10 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
           fail(`Snapshot record in '${collection}' must be an object`);
         }
         const id = (item as { id?: unknown }).id;
-        if (typeof id !== 'string' || !id.trim() || id.length > MAX_NAME_LENGTH) {
+        if (typeof id !== 'string') {
           fail(`Snapshot record in '${collection}' is missing a valid id`);
         }
+        validateRecordId(id, collection);
         if (seen.has(id)) fail(`Snapshot record id is duplicated in '${collection}': ${id}`);
         seen.add(id);
         assertSnapshotValue(item, `${collection}/${id}`);
@@ -223,7 +241,7 @@ function validateSnapshot(parsed: unknown): SnapshotRecord[] {
     if (collectionEntries.length > MAX_RECORDS_PER_COLLECTION) fail(`Snapshot collection '${collection}' contains too many records`);
     if (records.length + collectionEntries.length > MAX_RECORDS) fail('Snapshot contains too many records');
     for (const [id, item] of collectionEntries) {
-      if (!id.trim() || id.length > MAX_NAME_LENGTH) fail(`Snapshot record in '${collection}' has an invalid id`);
+      validateRecordId(id, collection);
       assertSnapshotValue(item, `${collection}/${id}`);
       records.push({ collection, id, value: item });
     }
@@ -292,10 +310,39 @@ export function importSnapshot(options: ImportSnapshotOptions): void {
   const records = validateSnapshot(parsed);
   const affected = [...new Set(records.map((record) => record.collection))];
   const originals = new Map<string, Map<string, unknown>>();
-  for (const collection of affected) {
-    const original = new Map<string, unknown>();
-    for (const id of store.ids(collection)) original.set(id, store.get(collection, id));
-    originals.set(collection, original);
+  try {
+    // Capture and validate every rollback value before the first mutation. A
+    // store that reports missing, duplicate, unsafe, or oversized records must
+    // never leave restore half-applied because rollback data was incomplete.
+    const rollbackBudget = { nodes: 0 };
+    let rollbackRecords = 0;
+    for (const collection of affected) {
+      validateCollectionName(collection);
+      const ids = store.ids(collection);
+      if (!Array.isArray(ids) || ids.length > MAX_RECORDS_PER_COLLECTION) {
+        throw new Error(`Current collection '${collection}' has invalid or excessive record ids`);
+      }
+      const original = new Map<string, unknown>();
+      for (const id of ids) {
+        if (typeof id !== 'string') throw new Error(`Current collection '${collection}' contains a non-string record id`);
+        validateRecordId(id, collection);
+        if (original.has(id)) throw new Error(`Current collection '${collection}' contains duplicate record ids`);
+        rollbackRecords++;
+        if (rollbackRecords > MAX_RECORDS) throw new Error('Current store contains too many records to safely roll back');
+        const value = store.get(collection, id);
+        if (value === undefined) throw new Error(`Current record disappeared during snapshot preflight: ${collection}/${id}`);
+        assertSnapshotValue(value, `rollback/${collection}/${id}`, new WeakSet<object>(), 0, rollbackBudget);
+        original.set(id, value);
+      }
+      originals.set(collection, original);
+    }
+  } catch (error) {
+    throw new VirError('Snapshot import preflight failed; no data was changed', {
+      code: 'SNAPSHOT_IMPORT_PREFLIGHT_FAILED',
+      category: 'storage',
+      retryable: true,
+      cause: error,
+    });
   }
 
   try {
