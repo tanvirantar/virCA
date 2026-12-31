@@ -80,8 +80,6 @@ function parseArgs(argv: string[]) {
       flags.dry = true; i += 1;
     } else if (a === '--plan') {
       flags.plan = true; i += 1;
-    } else if (a === '--limit') {
-      flags.limit = argv[i+1] as string; i += 2;
     } else if (a === '--stop') {
       flags.stop = true; i += 1;
     } else if (a === '--format') {
@@ -136,7 +134,13 @@ async function cmdStatus(argv: string[]) {
 
 async function cmdRun(argv: string[]) {
   // keep stdout clean in print/json modes: route debug logs to stderr
-  console.debug = (...args: any[]) => { try { process.stderr.write(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n'); } catch {} };
+  console.debug = (...args: unknown[]) => {
+    try {
+      process.stderr.write(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n');
+    } catch {
+      process.stderr.write('[virCA] Unable to serialize debug log.\\n');
+    }
+  };
   const { positional, flags } = parseArgs(argv);
   if (String(flags.mode ?? '') !== 'rpc' && positional.length === 0) failUsage('Missing request text');
   if (positional.length > 1) failUsage('Unexpected extra argument');
@@ -203,21 +207,30 @@ async function cmdRun(argv: string[]) {
     const coreMod = await import('@virca/core');
     const rlMod = await import('node:readline');
     const rl = rlMod.createInterface({ input: process.stdin, crlfDelay: Infinity });
-    const emit = (obj: any) => process.stdout.write(JSON.stringify(obj) + '\n');
+    const emit = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + '\n');
     const receivePermissionResponse = attachRpcPermissionBridge(coreMod, emit);
     emit({ type: 'session_start', ts: Date.now() });
     let cancelController: AbortController | null = null;
     rl.on('line', async (line: string) => {
-      let msg: any = null;
-      try { msg = JSON.parse(line); } catch { msg = { type: 'prompt', text: line.trim() }; }
-      if (!msg || typeof msg !== 'object') return;
+      let msg: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        msg = { type: 'prompt', text: line.trim() };
+      }
       if (msg.type === 'permission_response') {
         const resolved = receivePermissionResponse(msg);
         emit({ type: 'permission_response_result', id: msg.id, resolved, ts: Date.now() });
         return;
       }
       if (msg.type === 'cancel') {
-        try { cancelController?.abort(); } catch {}
+        try {
+          cancelController?.abort();
+        } catch {
+          emit({ type: 'warning', message: 'Unable to abort the active request.', ts: Date.now() });
+        }
         emit({ type: 'cancel', ts: Date.now() });
         return;
       }
@@ -289,13 +302,14 @@ async function cmdRun(argv: string[]) {
   }
   const runDuration = Date.now() - runStart;
   // changed files via git
-  let changedFiles: string[] = [];
-  try {
-    const out = execSync('git status --porcelain', { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    changedFiles = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.slice(3).trim()).filter(Boolean);
-  } catch {
-    changedFiles = [];
-  }
+  const changedFiles = (() => {
+    try {
+      const out = execSync('git status --porcelain', { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.slice(3).trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
   const ok = res.status === 'completed' || res.status === 'completed_with_warnings';
   if (jsonMode) {
     const obj = {
@@ -587,7 +601,11 @@ async function cmdAutoCommit(argv: string[]) {
   const setting = positional[0];
   const settingsPath = path.join(dir, '.virca', 'settings.json');
   let settings: any = {};
-  try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch {}
+  try {
+    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  } catch {
+    // Missing or invalid optional settings fall back to defaults.
+  }
   if (setting === 'on') settings.autoCommit = true;
   else if (setting === 'off') settings.autoCommit = false;
   else if (setting === undefined) {
@@ -604,7 +622,9 @@ async function cmdAutoCommit(argv: string[]) {
     const auth = JSON.parse(fs.readFileSync(authPath, 'utf8'));
     auth.autoCommit = settings.autoCommit;
     fs.writeFileSync(authPath, JSON.stringify(auth, null, 2));
-  } catch {}
+  } catch {
+    // The optional auth settings file may not exist or may be read-only.
+  }
   process.stdout.write('auto-commit: ' + (settings.autoCommit ? 'on' : 'off') + '\n');
   process.exit(0);
 }
@@ -627,10 +647,20 @@ async function cmdSession(argv: string[]) {
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
   const sessionsDir = path.join(dir, '.virCA', 'sessions');
   if (sub === 'list') {
-    let files: string[] = [];
-    try { files = fs.readdirSync(sessionsDir).filter((f: string) => f.endsWith('.json')); } catch { files = []; }
+    const files = (() => {
+      try {
+        return fs.readdirSync(sessionsDir).filter((f: string) => f.endsWith('.json'));
+      } catch {
+        return [];
+      }
+    })();
     for (const f of files) {
-      try { const s = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')); process.stdout.write(`${s.id}\t${s.parent ? 'parent=' + s.parent : ''}\t${s.name || ''}\n`); } catch {}
+      try {
+        const session = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')) as { id?: string; parent?: string; name?: string };
+        process.stdout.write(`${session.id ?? ''}\\t${session.parent ? 'parent=' + session.parent : ''}\\t${session.name || ''}\\n`);
+      } catch {
+        // Ignore unreadable session files and continue listing valid sessions.
+      }
     }
     process.exit(0);
   }
@@ -852,7 +882,7 @@ async function cmdResume(argv: string[]) {
     const result = await dr.resume(taskId);
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     process.exit(0);
-  } catch (err) {
+  } catch {
     process.stdout.write(JSON.stringify(state, null, 2) + '\n');
     process.exit(0);
   }
