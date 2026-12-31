@@ -366,10 +366,10 @@ export function render(state: TuiState): string {
   for (let i = 0; i < chatHeight; i++) lines.push((chatLines[i] ?? '').padEnd(cols).slice(0, cols));
   const inputLine = sanitizeTerminalText(state?.input, TUI_MAX_INPUT_CHARS);
   const cursorPos = Number.isSafeInteger(state?.cursor) ? Math.min(inputLine.length, Math.max(0, state.cursor)) : inputLine.length;
-  lines.push(( '> ' + inputLine.slice(0, cursorPos) + '\\u2588' + inputLine.slice(cursorPos)).slice(0, cols).padEnd(cols));
+  lines.push(( '> ' + inputLine.slice(0, cursorPos) + '\u2588' + inputLine.slice(cursorPos)).slice(0, cols).padEnd(cols));
   lines.push('/help /web /model /status /approvals /verify /clear /quit  Ctrl+C cancel'.slice(0, cols).padEnd(cols));
   if (state?.help === true) lines[2] = sanitizeTerminalText('Commands: /help /web /model /status /approvals /verify /clear /quit', cols).padEnd(cols);
-  return '\\x1b[2J\\x1b[H' + lines.join('\\n');
+  return '\x1b[2J\x1b[H' + lines.join('\n');
 }
 
 function regPath(dir: string): string {
