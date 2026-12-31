@@ -40,7 +40,7 @@ npm run typecheck
 npm test
 ```
 
-## Features in 0.2.4 (unreleased)
+## Current capabilities
 
 - `virCA` opens the web UI by default; the TUI is secondary.
 - Real department engines for Engineering, Models, Research, Data, Integration, Creative, Quality, Security, Infrastructure, and Experience.
@@ -49,6 +49,8 @@ npm test
 - Streaming assistant text and changed-file diff summaries.
 - `install.sh` for Termux, Linux, and macOS.
 - Real inspection, verification, preview, binary assets, asset generation, background jobs, context management, planning/resume, git, and package install helpers.
+
+See the [v1.0.0 master roadmap](docs/roadmap/v1.0.0-master-plan.md) for the active development target and release acceptance criteria.
 
 ## Commands
 
