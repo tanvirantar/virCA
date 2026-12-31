@@ -349,6 +349,20 @@ function providerOperationTimeoutMs(): number {
     : 30_000;
 }
 
+async function mapWithConcurrency<T, R>(items: readonly T[], concurrency: number, mapper: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(items.length, Math.max(1, Math.floor(concurrency)));
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]!, index);
+    }
+  }));
+  return results;
+}
+
 async function invokeProviderWithDeadline(provider: any, request: any, timeoutMs: number): Promise<any> {
   const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -1299,15 +1313,14 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (pathname === '/api/autocombo' && req.method === 'GET') {
           const auth = loadAuth();
           const providers = auth?.providers ?? [];
-          const scores = [];
-          for (const p of providers) {
+          const scores = await mapWithConcurrency(providers, 4, async (p: any) => {
             const start = Date.now();
             let ok = false;
             try { const prov = await createProviderInstance(p); await invokeProviderWithDeadline(prov, { modelId: p.model, prompt: 'ping', correlationId: 'ac' }, Math.min(providerOperationTimeoutMs(), 10_000)); ok = true; } catch {}
             const latency = Date.now() - start;
             const score = ok ? Math.max(1, Math.round(100 - latency / 10)) : 0;
-            scores.push({ id: p.id, name: p.name, score, latencyMs: latency, ok, reason: ok ? 'ping ok' : 'ping failed' });
-          }
+            return { id: p.id, name: p.name, score, latencyMs: latency, ok, reason: ok ? 'ping ok' : 'ping failed' };
+          });
           json(res, 200, { scores });
           return;
         }
@@ -1532,13 +1545,12 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/health' && req.method === 'GET') {
         const auth = loadAuth();
         const providers = auth?.providers ?? [];
-        const results = [];
-        for (const p of providers) {
+        const results = await mapWithConcurrency(providers, 4, async (p: any) => {
           const start = Date.now();
           let ok = false; let error = null;
           try { const prov = await createProviderInstance(p); await invokeProviderWithDeadline(prov, { modelId: p.model, prompt: 'ping', correlationId: 'h' }, Math.min(providerOperationTimeoutMs(), 10_000)); ok = true; } catch (e: any) { error = e?.message ?? String(e); }
-          results.push({ id: p.id, name: p.name, kind: p.kind, ok, latencyMs: Date.now() - start, error });
-        }
+          return { id: p.id, name: p.name, kind: p.kind, ok, latencyMs: Date.now() - start, error };
+        });
         json(res, 200, { providers: results });
         return;
       }
