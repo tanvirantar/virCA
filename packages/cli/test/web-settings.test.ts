@@ -629,4 +629,23 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /results\[index\] = await mapper\(items\[index\]!, index\)/);
   });
 
+  test('route parameters reject malformed percent encoding as a controlled client error', () => {
+    assert.match(webSource, /function decodeRouteParam\(raw: string\): string/);
+    assert.match(webSource, /Invalid URL path parameter encoding', 400/);
+    assert.doesNotMatch(webSource, /decodeURIComponent\(/);
+    assert.match(webSource, /decodeRouteParam\(oauthMatch\[1\] as string\)/);
+    assert.match(webSource, /decodeRouteParam\(_sm\[1\]!\)/);
+  });
+
+  test('provider model responses are streamed with a strict byte cap and fatal UTF-8 decoding', () => {
+    assert.match(webSource, /async function readResponseTextWithLimit\(response: Response, maxBytes: number\)/);
+    assert.match(webSource, /response\.body\.getReader\(\)/);
+    assert.match(webSource, /totalBytes \+= value\.byteLength/);
+    assert.match(webSource, /reader\.cancel\('response size limit exceeded'\)/);
+    assert.match(webSource, /new TextDecoder\('utf-8', \{ fatal: true \}\)/);
+    assert.match(webSource, /readResponseTextWithLimit\(r, 2 \* 1_048_576\)/);
+    assert.match(webSource, /r\.body\?\.cancel\('response size limit exceeded'\)/);
+    assert.doesNotMatch(webSource, /const responseText = await r\.text\(\)/);
+  });
+
 });
