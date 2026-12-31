@@ -3,6 +3,7 @@ import { isSensitiveKey } from '@virca/contracts';
 import type { AppConfig, PersistenceConfig, LoggingConfig, ProviderConfig, ProvidersConfig, SecurityConfig, AgentConfig } from './schema.js';
 import { DEFAULT_CONFIG } from './defaults.js';
 
+const ALLOWED_OPTIONS_KEYS = new Set(['env', 'file', 'overrides']);
 const ALLOWED_TOP_KEYS = new Set([
   'profile',
   'persistence',
@@ -104,7 +105,11 @@ function snapshotConfigInput(value: unknown, ctx: string): unknown {
   const visit = (item: unknown, depth: number): unknown => {
     nodes += 1;
     if (nodes > 10_000 || depth > 16) fail(`${ctx} exceeds supported structural complexity`);
-    if (item === null || item === undefined || typeof item === 'string' || typeof item === 'boolean') return item;
+    if (item === null || item === undefined || typeof item === 'boolean') return item;
+    if (typeof item === 'string') {
+      if (item.length > 16_384) fail(`${ctx} contains an oversized string`);
+      return item;
+    }
     if (typeof item === 'number') {
       if (!Number.isFinite(item)) fail(`${ctx} contains a non-finite number`);
       return item;
@@ -134,6 +139,7 @@ function snapshotConfigInput(value: unknown, ctx: string): unknown {
     if (keys.length > 256 || keys.some((key) => typeof key !== 'string')) fail(`${ctx} contains unsupported object keys`);
     const result: Record<string, unknown> = {};
     for (const key of keys as string[]) {
+      if (key.length > 512) fail(`${ctx} contains an oversized object key`);
       const descriptor = Object.getOwnPropertyDescriptor(item, key);
       if (!descriptor || !('value' in descriptor)) fail(`${ctx} objects must not contain accessor properties`);
       result[key] = visit(descriptor.value, depth + 1);
@@ -409,6 +415,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
   const rawValue = snapshotConfigInput(options, 'options');
   if (!isPlainObject(rawValue)) fail('options must be a plain object');
   const raw = rawValue as LoadConfigOptions;
+  rejectUnknownKeys(raw as Record<string, unknown>, ALLOWED_OPTIONS_KEYS, 'options');
   const env = raw.env === undefined ? undefined : snapshotConfigInput(raw.env, 'env') as Record<string, string | undefined>;
   const file = raw.file === undefined ? undefined : snapshotConfigInput(raw.file, 'file config');
   const overrides = raw.overrides === undefined ? undefined : snapshotConfigInput(raw.overrides, 'overrides') as Partial<AppConfig>;
