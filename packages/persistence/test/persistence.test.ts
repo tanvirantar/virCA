@@ -508,7 +508,7 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
 
   it('rejects unsafe session identifiers and non-integral timestamps', () => {
     const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });
-    for (const id of ['../escape', 'nested\\\\session', 'bad\\u0000id']) {
+    for (const id of ['../escape', 'nested\\\\session', 'bad' + String.fromCharCode(0) + 'id']) {
       assert.throws(() => sessions.create({ id }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_ID');
     }
     assert.throws(() => sessions.import({
@@ -566,6 +566,26 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
       createdAt: 1, updatedAt: 1, revision: 1,
     } as any), (error: unknown) => error instanceof VirError && error.code === 'SESSION_CONFLICT');
     assert.equal(sessions.get('import-race')!.title, 'existing import');
+  });
+
+  it('rejects malformed creation input and generated message identifiers safely', () => {
+    const invalidInput = createSessionStore({ store: createMemoryStore() });
+    assert.throws(() => invalidInput.create(null as any),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION_INPUT');
+
+    const invalidGeneratedId = createSessionStore({
+      store: createMemoryStore(), idFactory: () => 'bad\\\\message',
+    });
+    invalidGeneratedId.create({ id: 'valid-session' });
+    assert.throws(() => invalidGeneratedId.append('valid-session', { role: 'user', content: 'hello' }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_MESSAGE');
+
+    const sessions = createSessionStore({ store: createMemoryStore() });
+    sessions.create({ id: 'metadata-session' });
+    assert.throws(() => sessions.append('metadata-session', {
+      role: 'user', content: 'hello', metadata: [] as any,
+    }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION');
+    assert.equal(sessions.get('metadata-session')!.messages.length, 0);
   });
 
   it('bounds session listing and does not silently accept unsafe limits', () => {
