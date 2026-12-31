@@ -99,7 +99,7 @@ function snapshotOutput(value: unknown): unknown {
         code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
       });
     }
-    if (input === null || typeof input === 'boolean') return input;
+    if (input === undefined || input === null || typeof input === 'boolean') return input;
     if (typeof input === 'string') {
       if (input.length > MAX_OUTPUT_STRING) throw new VirError('Worker output contains an oversized string', {
         code: 'OUTPUT_LIMIT_EXCEEDED', category: 'validation', retryable: false,
