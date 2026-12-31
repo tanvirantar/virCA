@@ -249,3 +249,50 @@ describe('provider endpoint configuration safety', () => {
     expectValidationError(() => loadConfig({ file: { providers: { provider: { ...validProvider, model: '   ' } } } }), 'must not be empty');
   });
 });
+
+
+describe('configuration input isolation and diagnostic safety', () => {
+  it('rejects accessor properties without invoking them', () => {
+    let invoked = false;
+    const file = Object.defineProperty({ profile: 'test' }, 'logging', {
+      enumerable: true,
+      get: () => { invoked = true; return { level: 'debug' }; },
+    });
+    expectValidationError(() => loadConfig({ file }), 'accessor');
+    assert.equal(invoked, false);
+  });
+
+  it('rejects circular, non-plain and symbol-keyed configuration input', () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expectValidationError(() => loadConfig({ file: circular }), 'circular');
+    expectValidationError(() => loadConfig({ file: { profile: 'test', extra: new Date() } }), 'unknown field');
+    const symbolConfig = { profile: 'test' } as Record<PropertyKey, unknown>;
+    symbolConfig[Symbol('hidden')] = 'value';
+    expectValidationError(() => loadConfig({ file: symbolConfig }), 'unsupported object keys');
+  });
+
+  it('snapshots input so later caller mutation cannot affect returned config', () => {
+    const departments = ['engineering'];
+    const file = { org: { enabledDepartments: departments } };
+    const cfg = loadConfig({ file });
+    departments[0] = 'mutated';
+    assert.deepEqual(cfg.org.enabledDepartments, ['engineering']);
+  });
+
+  it('rejects oversized and sparse arrays before merging', () => {
+    const sparse = new Array(2);
+    expectValidationError(() => loadConfig({ file: { org: { enabledDepartments: sparse } } }), 'holes or accessors');
+    expectValidationError(() => loadConfig({ file: { org: { enabledDepartments: new Array(1_001).fill('x') } } }), 'oversized array');
+  });
+
+  it('describeConfig redacts credential strings and handles cycles and bounds', () => {
+    const secret = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghij';
+    const fake = { profile: 'development', credentialText: secret } as unknown as AppConfig;
+    const description = describeConfig(fake);
+    assert.equal(description.credentialText, '[REDACTED]');
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    assert.equal(describeConfig(cyclic as unknown as AppConfig).self, '[CIRCULAR]');
+  });
+});
