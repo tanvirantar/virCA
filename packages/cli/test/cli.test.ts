@@ -281,6 +281,17 @@ describe('TUI bounded state ingestion', () => {
   });
 });
 
+describe('TUI command feedback and request deadlines', () => {
+  it('applies bounded HTTP deadlines and surfaces command failures in the UI', async () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    assert.match(source, /const commandFetch = async/);
+    assert.match(source, /AbortSignal\.timeout\(10_000\)/);
+    assert.match(source, /if \(!response\.ok\) throw new Error/);
+    assert.match(source, /Command failed: /);
+    assert.match(source, /await commandFetch\(/);
+  });
+});
+
 describe('TUI interrupt responsiveness', () => {
   it('handles Ctrl+C outside the serialized input queue and aborts the active run', async () => {
     const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
