@@ -103,12 +103,35 @@ function nextCodePointOffset(value: string, offset: number): number {
   return offset + (point !== undefined && point > 0xffff ? 2 : 1);
 }
 
+function safeTuiRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const entries: Record<string, unknown> = {};
+  for (const [key, descriptor] of Object.entries(descriptors)) {
+    if (!descriptor.enumerable) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+    entries[key] = descriptor.value;
+  }
+  return entries;
+}
+
+function hasTuiControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
 function normalizeTuiRecords(value: unknown, limit = 200): any[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, limit).flatMap((entry) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    const fields = safeTuiRecord(entry);
+    if (!fields) return [];
     const output: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(entry as Record<string, unknown>).slice(0, 40)) {
+    for (const [key, item] of Object.entries(fields).slice(0, 40)) {
       const safeKey = sanitizeTerminalText(key, 80);
       if (!safeKey) continue;
       if (typeof item === 'string') output[safeKey] = sanitizeTerminalText(item, 2_048);
@@ -120,13 +143,11 @@ function normalizeTuiRecords(value: unknown, limit = 200): any[] {
 }
 
 function normalizeTuiDiff(value: unknown): any | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const item = value as Record<string, unknown>;
-  if (typeof item.path !== 'string' || !item.path.trim()) return null;
+  const item = safeTuiRecord(value);
+  if (!item || typeof item.path !== 'string' || !item.path.trim()) return null;
   const lines = Array.isArray(item.lines) ? item.lines.slice(0, 2_000).flatMap((line) => {
-    if (!line || typeof line !== 'object' || Array.isArray(line)) return [];
-    const entry = line as Record<string, unknown>;
-    if (typeof entry.text !== 'string' || !['add', 'remove', 'context'].includes(String(entry.type))) return [];
+    const entry = safeTuiRecord(line);
+    if (!entry || typeof entry.text !== 'string' || !['add', 'remove', 'context'].includes(String(entry.type))) return [];
     return [{ type: entry.type, text: sanitizeTerminalText(entry.text, 4_096) }];
   }) : [];
   return {
@@ -138,6 +159,7 @@ function normalizeTuiDiff(value: unknown): any | null {
 }
 
 export function reduce(state: TuiState, action: any): TuiState {
+  if (!action || typeof action !== 'object' || Array.isArray(action) || typeof action.type !== 'string') return state;
   const s = { ...state };
   switch (action.type) {
     case 'resize':
@@ -191,7 +213,8 @@ export function reduce(state: TuiState, action: any): TuiState {
       if (Array.isArray(action.activity)) s.activity = action.activity.slice(-TUI_MAX_ACTIVITY).filter((item: unknown) => typeof item === 'string').map((item: string) => sanitizeTerminalText(item, 4_096));
       return s;
     case 'addActivity':
-      s.activity = [...s.activity, sanitizeTerminalText(action.text, 4_096)].slice(-TUI_MAX_ACTIVITY); return s;
+      if (typeof action.text === 'string') s.activity = [...s.activity, sanitizeTerminalText(action.text, 4_096)].slice(-TUI_MAX_ACTIVITY);
+      return s;
     case 'setTasks':
       if (Array.isArray(action.tasks)) s.tasks = normalizeTuiRecords(action.tasks);
       return s;
@@ -202,7 +225,8 @@ export function reduce(state: TuiState, action: any): TuiState {
       if (typeof action.status === 'string') s.status = sanitizeTerminalText(action.status, 128);
       return s;
     case 'setRunning':
-      s.running = !!action.running; return s;
+      if (typeof action.running === 'boolean') s.running = action.running;
+      return s;
     case 'clear':
       s.messages = []; s.activity = []; return s;
     case 'toggleHelp':
@@ -261,7 +285,8 @@ export function reduce(state: TuiState, action: any): TuiState {
         const idx = typeof action.index === 'number' ? action.index : null;
         const pth = action.path ?? action.file ?? action.filePath;
         if (pth) {
-          s.selectedDiffPath = String(pth);
+          if (typeof pth !== 'string' || pth.length > 1_024 || hasTuiControlCharacters(pth)) return s;
+          s.selectedDiffPath = pth;
           s.selectedDiff = s.diffs.find((d: any) => d?.path === pth) ?? null;
         } else if (idx !== null && s.diffs[idx]) {
           s.selectedDiff = s.diffs[idx];
