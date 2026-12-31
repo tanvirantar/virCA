@@ -17,7 +17,7 @@ export interface RecoveryMemoryStore {
   recall(input: { projectId: string; limit?: number }): readonly RecoveryMemoryEntry[];
 }
 function validText(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 200) throw new Error(field + ' must be a non-blank string up to 200 characters');
+  if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\\u0000-\\u001f\\u007f]/.test(value)) throw new Error(field + ' must be a safe non-blank string up to 200 characters');
   return value.trim();
 }
 function stable(value: unknown): string {
@@ -75,10 +75,14 @@ function validateRecord(value: unknown): RecoveryMemoryEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid recovery memory record');
   const item = value as Record<string, unknown>;
   const categories: RecoveryMemoryCategory[] = ['permission', 'not_found', 'conflict', 'timeout', 'rate_limit', 'network', 'validation', 'unknown'];
-  if (typeof item.id !== 'string' || typeof item.projectId !== 'string' || typeof item.toolName !== 'string' ||
+  if (typeof item.id !== 'string' || !/^recovery_[a-f0-9-]{36}$/.test(item.id) ||
+      typeof item.projectId !== 'string' || typeof item.toolName !== 'string' ||
+      !item.projectId.trim() || !item.toolName.trim() || item.projectId.length > 200 || item.toolName.length > 200 ||
+      /[\\u0000-\\u001f\\u007f]/.test(item.projectId + item.toolName) ||
       !categories.includes(item.category as RecoveryMemoryCategory) || typeof item.fingerprint !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(item.fingerprint) || !Number.isInteger(item.failures) || (item.failures as number) < 1 ||
-      !Number.isFinite(item.firstSeenAt) || !Number.isFinite(item.lastSeenAt)) throw new Error('Invalid recovery memory record fields');
+      !/^[a-f0-9]{64}$/.test(item.fingerprint) || !Number.isSafeInteger(item.failures) || (item.failures as number) < 1 ||
+      !Number.isSafeInteger(item.firstSeenAt) || (item.firstSeenAt as number) < 0 ||
+      !Number.isSafeInteger(item.lastSeenAt) || (item.lastSeenAt as number) < (item.firstSeenAt as number)) throw new Error('Invalid recovery memory record fields');
   return structuredClone(item) as unknown as RecoveryMemoryEntry;
 }
 /** Project-scoped recovery patterns. Raw arguments and error text are never stored. */
@@ -87,11 +91,19 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
   const readAll = (): RecoveryMemoryEntry[] => {
     const records = options.store.list(COLLECTION);
     if (records.length > MAX_RECORDS) throw new Error('Recovery memory store exceeds its supported capacity');
-    return records.map(validateRecord);
+    const validated = records.map(validateRecord);
+    const ids = new Set<string>();
+    const keys = new Set<string>();
+    for (const item of validated) {
+      const key = item.projectId + '\\0' + item.toolName + '\\0' + item.fingerprint;
+      if (ids.has(item.id) || keys.has(key)) throw new Error('Recovery memory store contains duplicate identities');
+      ids.add(item.id); keys.add(key);
+    }
+    return validated;
   };
   const timestamp = (): number => {
     const value = now();
-    if (!Number.isFinite(value) || value < 0) throw new Error('Recovery memory clock must return a non-negative finite timestamp');
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Recovery memory clock must return a non-negative safe-integer timestamp');
     return value;
   };
   return {
@@ -104,7 +116,7 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
       const currentTime = timestamp();
       let records = readAll();
       for (const stale of records.filter((item) => currentTime >= item.lastSeenAt && currentTime - item.lastSeenAt > MAX_AGE_MS)) {
-        try { options.store.delete(COLLECTION, stale.id); } catch { /* concurrent cleanup */ }
+        options.store.delete(COLLECTION, stale.id);
       }
       records = records.filter((item) => currentTime < item.lastSeenAt || currentTime - item.lastSeenAt <= MAX_AGE_MS);
       let entry = records.find((item) => item.projectId === projectId && item.toolName === toolName && item.fingerprint === key);
@@ -113,11 +125,11 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
         if (!Number.isSafeInteger(nextFailures)) throw new Error('Recovery failure counter reached its safe limit');
         entry.failures = nextFailures;
         entry.category = input.category;
-        entry.lastSeenAt = currentTime;
+        entry.lastSeenAt = Math.max(entry.lastSeenAt, currentTime);
         options.store.put(COLLECTION, entry.id, entry, { replace: true });
       } else {
         if (records.length >= MAX_RECORDS) {
-          const oldest = [...records].sort((a, b) => a.lastSeenAt - b.lastSeenAt)[0];
+          const oldest = [...records].sort((a, b) => a.lastSeenAt - b.lastSeenAt || a.id.localeCompare(b.id))[0];
           if (oldest) options.store.delete(COLLECTION, oldest.id);
         }
         entry = { id: 'recovery_' + randomUUID(), projectId, toolName, category: input.category,
@@ -131,7 +143,7 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
       const toolName = validText(input.toolName, 'toolName');
       const key = fingerprint(input.args);
       for (const item of readAll()) if (item.projectId === projectId && item.toolName === toolName && item.fingerprint === key) {
-        try { options.store.delete(COLLECTION, item.id); } catch { /* already removed */ }
+        options.store.delete(COLLECTION, item.id);
       }
     },
     recall(input) {
@@ -139,8 +151,8 @@ export function createPersistentRecoveryMemoryStore(options: { store: RecordStor
       const limit = input.limit ?? 20;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Recovery memory limit must be between 1 and 100');
       const currentTime = timestamp();
-      return readAll().filter((item) => item.projectId === projectId && currentTime - item.lastSeenAt <= MAX_AGE_MS)
-        .sort((a, b) => b.failures - a.failures || b.lastSeenAt - a.lastSeenAt)
+      return readAll().filter((item) => item.projectId === projectId && currentTime >= item.lastSeenAt && currentTime - item.lastSeenAt <= MAX_AGE_MS)
+        .sort((a, b) => b.failures - a.failures || b.lastSeenAt - a.lastSeenAt || a.id.localeCompare(b.id))
         .slice(0, limit).map((item) => structuredClone(item));
     },
   };
