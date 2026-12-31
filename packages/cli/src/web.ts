@@ -1663,15 +1663,26 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (body.comboId !== undefined && (typeof body.comboId !== 'string' || !body.comboId.trim() || body.comboId.length > 128)) { json(res, 400, { error: 'Combo ID is invalid.' }); return; }
         if (body.activeProviderId !== undefined && (typeof body.activeProviderId !== 'string' || !body.activeProviderId.trim() || body.activeProviderId.length > 128)) { json(res, 400, { error: 'Active provider ID is invalid.' }); return; }
         if (body.activeModel !== undefined && (typeof body.activeModel !== 'string' || !body.activeModel.trim() || body.activeModel.length > 256)) { json(res, 400, { error: 'Active model must be 1–256 characters.' }); return; }
-        const auth = loadAuth();
+        const current = loadAuth();
+        const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })), combos: (current?.combos ?? []).map((combo: any) => ({ ...combo })) };
         if (body.comboId !== undefined) {
-          const combo = (auth?.combos ?? []).find((c: any) => c.id === body.comboId);
+          const combo = auth.combos.find((c: any) => c.id === body.comboId);
           if (!combo) { json(res, 404, { error: 'combo not found' }); return; }
-          const provider = (auth?.providers ?? []).find((item: any) => item.id === combo.providerId);
+          const primary = Array.isArray(combo.steps) ? combo.steps[0] : undefined;
+          const providerId = primary?.providerId ?? combo.providerId;
+          const model = primary?.model ?? combo.model;
+          if (typeof providerId !== 'string' || !providerId.trim() || typeof model !== 'string' || !model.trim() || model.length > 256) {
+            json(res, 409, { error: 'Combo configuration is invalid; repair or remove this combo before activation.' }); return;
+          }
+          const provider = auth.providers.find((item: any) => item.id === providerId);
           if (!provider) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
+          const models = Array.isArray(provider.models) ? [...provider.models] : [];
+          if (!models.includes(model)) models.push(model);
+          if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
+          provider.models = models;
+          provider.model = model;
           auth.activeComboId = combo.id;
-          auth.activeProviderId = combo.providerId;
-          provider.model = combo.model;
+          auth.activeProviderId = providerId;
         } else {
           const selectedId = body.activeProviderId ?? auth.activeProviderId;
           const provider = (auth?.providers ?? []).find((item: any) => item.id === selectedId);
@@ -1796,19 +1807,25 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       const _ca = pathname.match(/^\/api\/combos\/([^/]+)\/activate$/);
       if (_ca && req.method === 'POST') {
         const id = decodeURIComponent(_ca[1] ?? '');
-        const auth = loadAuth();
-        const combo = (auth?.combos ?? []).find((x: any) => x.id === id);
+        const current = loadAuth();
+        const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })), combos: (current?.combos ?? []).map((item: any) => ({ ...item })) };
+        const combo = auth.combos.find((x: any) => x.id === id);
         if (!combo) { json(res, 404, { error: 'not found' }); return; }
-        const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
+        const primary = Array.isArray(combo.steps) ? combo.steps[0] : undefined;
+        const providerId = primary?.providerId ?? combo.providerId;
+        const model = primary?.model ?? combo.model;
+        if (typeof providerId !== 'string' || !providerId.trim() || typeof model !== 'string' || !model.trim() || model.length > 256) {
+          json(res, 409, { error: 'Combo configuration is invalid; repair or remove this combo before activation.' }); return;
+        }
+        const p = auth.providers.find((x: any) => x.id === providerId);
         if (!p) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
-        if (typeof combo.model !== 'string' || !combo.model.trim() || combo.model.length > 256) { json(res, 409, { error: 'Combo model is invalid; repair this combo before activation.' }); return; }
         const models = Array.isArray(p.models) ? [...p.models] : [];
-        if (!models.includes(combo.model)) models.push(combo.model);
+        if (!models.includes(model)) models.push(model);
         if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
         p.models = models;
-        p.model = combo.model;
+        p.model = model;
         auth.activeComboId = combo.id;
-        auth.activeProviderId = combo.providerId;
+        auth.activeProviderId = providerId;
         saveAuth(auth);
         runtime = await buildRuntime();
         json(res, 200, { ok: true });
