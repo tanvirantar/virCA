@@ -619,3 +619,21 @@ describe('TUI command JSON structural limits', () => {
     assert.match(source, /Number\.isFinite\(value\)/);
   });
 });
+
+
+describe('TUI independent bounded state refresh', () => {
+  it('bounds and isolates each state endpoint so one bad snapshot cannot block the others', () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    const refresh = source.slice(source.indexOf('const refresh = async'), source.indexOf('const sendPrompt'));
+    assert.match(refresh, /const loadSnapshot = async/);
+    assert.match(refresh, /AbortSignal\.timeout\(5_000\)/);
+    assert.match(refresh, /await commandJson\(response\)/);
+    assert.match(refresh, /if \(!response\.ok\)/);
+    assert.match(refresh, /return null/);
+    assert.match(refresh, /if \(state && Array\.isArray\(state\.tasks\)\)/);
+    assert.match(refresh, /if \(approvals && Array\.isArray\(approvals\.approvals\)\)/);
+    assert.match(refresh, /if \(messages && Array\.isArray\(messages\.messages\)\)/);
+    assert.match(refresh, /finally \{\s*refreshInFlight = false/);
+    assert.doesNotMatch(refresh, /\.json\(\)/);
+  });
+});
