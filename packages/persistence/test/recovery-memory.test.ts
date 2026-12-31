@@ -62,6 +62,90 @@ describe('persistent recovery memory', () => {
     const entry = memory.recordFailure({ projectId: 'project-a', toolName: 'tool', category: 'validation', args: { b: 2, a: 1 } });
     assert.equal(entry.failures, 2);
   });
+  it('rejects unsafe project and tool identifiers before persistence', () => {
+    const store = createMemoryStore();
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => 1 });
+    for (const projectId of ['\\nproject', 'x'.repeat(201), '   ']) {
+      assert.throws(() => memory.recordFailure({ projectId, toolName: 'tool', category: 'unknown', args: {} }));
+    }
+    for (const toolName of ['tool\\u0000name', 'x'.repeat(201), '  ']) {
+      assert.throws(() => memory.recordFailure({ projectId: 'project', toolName, category: 'unknown', args: {} }));
+    }
+    assert.equal(store.ids('agent_recovery_memory').length, 0);
+  });
+
+  it('rejects unsafe persisted identifiers and malformed timestamp or counter values', () => {
+    const store = createMemoryStore();
+    const base = { id: 'recovery_00000000-0000-4000-8000-000000000000', projectId: 'p', toolName: 't',
+      category: 'unknown', fingerprint: 'a'.repeat(64), failures: 1, firstSeenAt: 1, lastSeenAt: 1 };
+    for (const patch of [
+      { projectId: 'bad\\nproject' }, { toolName: 'bad\\u0000tool' }, { firstSeenAt: Number.NaN },
+      { lastSeenAt: 0 }, { failures: Number.MAX_SAFE_INTEGER + 1 }, { id: '../escape' },
+    ]) {
+      const candidate = { ...base, ...patch };
+      store.put('agent_recovery_memory', 'test-' + store.ids('agent_recovery_memory').length, candidate);
+      const memory = createPersistentRecoveryMemoryStore({ store, now: () => 2 });
+      assert.throws(() => memory.recall({ projectId: 'p' }));
+      store.delete('agent_recovery_memory', store.ids('agent_recovery_memory')[0]!);
+    }
+  });
+
+  it('rejects duplicate persisted identities instead of recalling ambiguous patterns', () => {
+    const store = createMemoryStore();
+    const entry = { id: 'recovery_00000000-0000-4000-8000-000000000001', projectId: 'p', toolName: 't',
+      category: 'unknown', fingerprint: 'b'.repeat(64), failures: 1, firstSeenAt: 1, lastSeenAt: 1 };
+    store.put('agent_recovery_memory', 'a', entry);
+    store.put('agent_recovery_memory', 'b', { ...entry, id: 'recovery_00000000-0000-4000-8000-000000000002' });
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => 2 });
+    assert.throws(() => memory.recall({ projectId: 'p' }), /duplicate identities/i);
+  });
+
+  it('keeps last-seen timestamps monotonic when the wall clock moves backwards', () => {
+    const store = createMemoryStore();
+    let now = 100;
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => now });
+    memory.recordFailure({ projectId: 'p', toolName: 't', category: 'timeout', args: { x: 1 } });
+    now = 50;
+    const updated = memory.recordFailure({ projectId: 'p', toolName: 't', category: 'network', args: { x: 1 } });
+    assert.equal(updated.failures, 2);
+    assert.equal(updated.lastSeenAt, 100);
+  });
+
+  it('rejects unsafe-integer clock values before changing recovery memory', () => {
+    const store = createMemoryStore();
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => Number.MAX_SAFE_INTEGER + 1 });
+    assert.throws(() => memory.recordFailure({ projectId: 'p', toolName: 't', category: 'unknown', args: {} }), /safe-integer/i);
+    assert.equal(store.ids('agent_recovery_memory').length, 0);
+  });
+
+  it('does not treat future-dated records as fresh after a clock rollback', () => {
+    const store = createMemoryStore();
+    let now = 100;
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => now });
+    memory.recordFailure({ projectId: 'p', toolName: 't', category: 'timeout', args: {} });
+    now = 50;
+    assert.equal(memory.recall({ projectId: 'p' }).length, 0);
+  });
+
+  it('uses a stable id tie-breaker for equally ranked recovery patterns', () => {
+    const store = createMemoryStore();
+    const common = { projectId: 'p', toolName: 't', category: 'unknown', failures: 1, firstSeenAt: 1, lastSeenAt: 1 };
+    store.put('agent_recovery_memory', 'one', { ...common, id: 'recovery_00000000-0000-4000-8000-000000000002', fingerprint: 'c'.repeat(64) });
+    store.put('agent_recovery_memory', 'two', { ...common, id: 'recovery_00000000-0000-4000-8000-000000000001', fingerprint: 'd'.repeat(64) });
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => 2 });
+    assert.deepEqual(memory.recall({ projectId: 'p' }).map((item) => item.id), [
+      'recovery_00000000-0000-4000-8000-000000000001', 'recovery_00000000-0000-4000-8000-000000000002',
+    ]);
+  });
+
+  it('propagates storage deletion failures rather than reporting stale recovery data as cleared', () => {
+    const store = createMemoryStore();
+    const memory = createPersistentRecoveryMemoryStore({ store, now: () => 10 });
+    memory.recordFailure({ projectId: 'p', toolName: 't', category: 'unknown', args: {} });
+    store.delete = () => { throw new Error('storage unavailable'); };
+    assert.throws(() => memory.recordSuccess({ projectId: 'p', toolName: 't', args: {} }), /storage unavailable/);
+  });
+
 });
 
 describe('recovery memory record validation', () => {
