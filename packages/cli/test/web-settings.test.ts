@@ -600,12 +600,13 @@ describe('@virca/cli - agent settings API', () => {
       'sk-proj-1234567890abcdefghijkl',
       'ghp_123456789012345678901234567890123456',
       'xoxb-1234567890-abcdefghijkl',
+      'gsk_123456789012345678901234567890',
       'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue',
       '-----BEGIN PRIVATE KEY-----\\nprivate-material\\n-----END PRIVATE KEY-----',
     ];
     for (const sample of samples) {
       const redacted = redactSensitiveText(sample);
-      assert.doesNotMatch(redacted, /secret-provider-value|oauth-access-value|oauth-refresh-value|client-secret-value|header-token-value|dXNlcjpwYXNzd29yZA==|AIza123|sk-proj-123|ghp_123|xoxb-123|eyJhbGci|private-material/);
+      assert.doesNotMatch(redacted, /secret-provider-value|oauth-access-value|oauth-refresh-value|client-secret-value|header-token-value|dXNlcjpwYXNzd29yZA==|AIza123|sk-proj-123|ghp_123|xoxb-123|gsk_123|eyJhbGci|private-material/);
       assert.match(redacted, /REDACTED/);
     }
     assert.equal(redactSensitiveText('ordinary diagnostic message'), 'ordinary diagnostic message');
