@@ -309,3 +309,24 @@ describe('configuration input isolation and diagnostic safety', () => {
     assert.equal((oversized.items as unknown[])[100], '[TRUNCATED]');
   });
 });
+
+describe('configuration option typo and input size protection', () => {
+  it('rejects unknown load options instead of silently ignoring likely typos', () => {
+    assert.throws(
+      () => loadConfig({ overides: { profile: 'production' } } as unknown as import('../src/index.js').LoadConfigOptions),
+      (error: unknown) => error instanceof VirError && error.message.includes('unknown field'),
+    );
+  });
+
+  it('rejects oversized strings and object keys before config merging', () => {
+    const oversizedKey = { ['x'.repeat(513)]: 'value' };
+    assert.throws(
+      () => loadConfig({ file: oversizedKey }),
+      (error: unknown) => error instanceof VirError && error.message.includes('oversized object key'),
+    );
+    assert.throws(
+      () => loadConfig({ file: { profile: 'x'.repeat(16_385) } }),
+      (error: unknown) => error instanceof VirError && error.message.includes('oversized string'),
+    );
+  });
+});
