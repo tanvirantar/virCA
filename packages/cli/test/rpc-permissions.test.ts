@@ -23,10 +23,10 @@ describe('RPC permission bridge', () => {
   });
 
   it('preserves optional path and command fields when Core omits them', () => {
-    let notifier: ((request: RpcPermissionRequest) => void) | null = null;
+    const notifiers: Array<((request: RpcPermissionRequest) => void) | null> = [];
     const events: Array<Record<string, unknown>> = [];
     const core = {
-      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifier = value; },
+      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifiers.push(value); },
       resolvePendingPermission() { return false; },
     };
     attachRpcPermissionBridge(core, (event) => events.push(event));
