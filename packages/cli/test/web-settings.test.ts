@@ -772,8 +772,11 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', ts: -1 }] }), null);
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', toolCalls: new Array(129).fill({}) }] }), null);
     assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x'.repeat(1_048_577) }] }), null);
-    assert.match(webSource, /writeAtomicJsonFile\(lastSessionFile, \{ id \}, 1024\);\s*if \(s\.status === 'interrupted'\)/);
-    assert.match(webSource, /writeAtomicJsonFile\(lastSessionFile, \{ id \}, 1024\);\s*catch \(error\)/);
+    const activationRoute = webSource.slice(webSource.indexOf("if (pathname === '/api/session/current' && req.method === 'POST')"), webSource.indexOf("if (pathname === '/api/session/new' && req.method === 'POST')"));
+    const newSessionRoute = webSource.slice(webSource.indexOf("if (pathname === '/api/session/new' && req.method === 'POST')"), webSource.indexOf("if (pathname === '/api/files' && req.method === 'GET')"));
+    assert.ok(activationRoute.indexOf('writeAtomicJsonFile(lastSessionFile') < activationRoute.indexOf('sessionStore.resume(id)'));
+    assert.ok(newSessionRoute.indexOf('writeAtomicJsonFile(lastSessionFile') < newSessionRoute.indexOf('activeSessionId = session.id'));
+    assert.match(newSessionRoute, /sessionStore\.delete\(id\)/);
   });
 
 });
