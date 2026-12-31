@@ -7,7 +7,7 @@ import { createRuntime } from '@virca/runtime';
 import { seedOrganization, seedDemoCapability, CANONICAL_DEPARTMENTS, DEPARTMENT_CAPABILITY } from '@virca/runtime';
 
 import { describeRuntime } from '@virca/runtime';
-import { readConfig, writeConfigIfAbsent } from './io.js';
+import { readConfig, writeConfigIfAbsent, readBoundedFileBase64 } from './io.js';
 import { PROVIDER_CATALOG } from './catalog.js';
 import { attachRpcPermissionBridge } from './rpc-permissions.js';
 
@@ -144,21 +144,10 @@ async function cmdRun(argv: string[]) {
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
   const images: string[] = [];
   if (flags.image) {
-    const imgPath = path.resolve(String(flags.image));
-    const maxImageBytes = 10 * 1024 * 1024;
-    const stat = fs.lstatSync(imgPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > maxImageBytes) {
-      failUsage('Image input must be a regular file between 1 byte and 10 MiB');
-    }
-    const descriptor = fs.openSync(imgPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      const opened = fs.fstatSync(descriptor);
-      if (!opened.isFile() || opened.size !== stat.size || opened.size < 1 || opened.size > maxImageBytes) {
-        failUsage('Image input changed or exceeded its size limit');
-      }
-      images.push(fs.readFileSync(descriptor).toString('base64'));
-    } finally {
-      fs.closeSync(descriptor);
+      images.push(readBoundedFileBase64(path.resolve(String(flags.image)), 10 * 1_048_576));
+    } catch (error) {
+      failUsage(error instanceof Error ? error.message : 'Unable to read image input safely');
     }
   }
   if (flags.plan) process.env.VIRCA_PLAN_MODE = '1';
