@@ -603,7 +603,38 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
     let parsed: unknown;
     try { parsed = JSON.parse(body); }
     catch { throw new Error('Command returned invalid JSON'); }
-    if (parsed === null || typeof parsed !== 'object') throw new Error('Command returned an invalid response');
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Command returned an invalid response');
+    // JSON is untrusted server input: bound its structure before command handlers inspect it.
+    let nodes = 0;
+    const inspect = (value: unknown, depth: number): void => {
+      nodes++;
+      if (nodes > 20_000) throw new Error('Command response contains too many values');
+      if (depth > 32) throw new Error('Command response is nested too deeply');
+      if (typeof value === 'string') {
+        if (value.length > 262_144) throw new Error('Command response contains an oversized string');
+        return;
+      }
+      if (typeof value === 'number') {
+        if (!Number.isFinite(value)) throw new Error('Command response contains an invalid number');
+        return;
+      }
+      if (value === null || typeof value === 'boolean') return;
+      if (Array.isArray(value)) {
+        if (value.length > 1_000) throw new Error('Command response contains too many array items');
+        for (const item of value) inspect(item, depth + 1);
+        return;
+      }
+      if (typeof value !== 'object') throw new Error('Command response contains an unsupported value');
+      const entries = Object.entries(value as Record<string, unknown>);
+      if (entries.length > 1_000) throw new Error('Command response contains too many fields');
+      for (const [key, item] of entries) {
+        if (!key || key.length > 512 || key === '__proto__' || key === 'prototype' || key === 'constructor') {
+          throw new Error('Command response contains an unsafe field name');
+        }
+        inspect(item, depth + 1);
+      }
+    };
+    inspect(parsed, 0);
     return parsed;
   };
 
