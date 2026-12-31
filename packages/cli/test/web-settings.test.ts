@@ -753,4 +753,10 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /error: redactSensitiveText\\(e\\?\\.message/);
   });
 
+  test('sanitizes streamed result and permission payloads before browser delivery', () => {
+    assert.match(webSource, /sse\(res, 'result', redactSensitiveValue\(/);
+    assert.equal((webSource.match(/sse\(res, 'result', redactSensitiveValue\(/g) ?? []).length, 2);
+    assert.match(webSource, /sse\(res, 'permission', redactSensitiveValue\(/);
+  });
+
 });
