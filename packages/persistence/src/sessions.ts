@@ -169,6 +169,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
 
   return {
     create(input = {}) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) fail('INVALID_SESSION_INPUT', 'Session creation input must be an object');
       const id = input.id ?? idFactory('session');
       if (typeof id !== 'string' || !safeIdentifier(id)) fail('INVALID_ID', 'Session id contains invalid characters or exceeds 256 characters');
       const createdAt = timestamp(now);
@@ -221,9 +222,9 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         role: input.role,
         content: input.content,
         createdAt: Math.max(current.updatedAt, timestamp(now)),
-        ...(input.metadata ? { metadata: structuredClone(input.metadata) } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
       };
-      if (!message.id.trim()) fail('INVALID_MESSAGE', 'Message id must be a non-blank string');
+      if (typeof message.id !== 'string' || !safeIdentifier(message.id)) fail('INVALID_MESSAGE', 'Message id contains invalid characters or exceeds 256 characters');
       if (current.messages.some((existing) => existing.id === message.id)) {
         fail('MESSAGE_CONFLICT', `Message already exists in session: ${message.id}`, 'conflict');
       }
