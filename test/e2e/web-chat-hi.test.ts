@@ -39,7 +39,7 @@ describe('web chat hi regression', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hichat-home-'));
     process.env.HOME = tmp;
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'hichat-work-'));
-    const authPath = path.join(tmp, '.virca', 'auth.json');
+    const authPath = path.join(tmp, '.virCA', 'auth.json');
     fs.mkdirSync(path.dirname(authPath), { recursive: true });
     fs.writeFileSync(authPath, JSON.stringify({
       providers: [{ id: 'p_gemini', name: 'Gemini (Google AI Studio)', kind: 'openai', preset: 'gemini', baseUrl: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'AIzaSyFAKEKEY1234567890', model: 'gemini-3.1-flash-lite', models: ['gemini-3.1-flash-lite'], disabledModels: [] }],
