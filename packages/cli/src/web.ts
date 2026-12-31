@@ -84,6 +84,7 @@ export function normalizeLegacyWebSession(value: unknown, expectedId?: string): 
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || (expectedId !== undefined && id !== expectedId)) return null;
   if (!Array.isArray(source.messages) || source.messages.length > 10_000) return null;
   const messages: any[] = [];
+  const messageIds = new Set<string>();
   let totalBytes = 0;
   for (const message of source.messages) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
@@ -118,7 +119,7 @@ export function normalizeWebSessionImport(value: unknown): { id: string; title: 
   const id = source.id === undefined ? 's_' + crypto.randomBytes(8).toString('hex') : source.id;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
   if (source.title !== undefined && (typeof source.title !== 'string' || source.title.length > 120)) return null;
-  if (source.parent !== undefined && (typeof source.parent !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(source.parent))) return null;
+  if (source.parent !== undefined && (typeof source.parent !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(source.parent) || source.parent === id)) return null;
   if (source.model !== undefined && (typeof source.model !== 'string' || source.model.length > 120)) return null;
   if (source.created !== undefined && (!Number.isSafeInteger(source.created) || source.created < 0)) return null;
   if (source.messages !== undefined && !Array.isArray(source.messages)) return null;
@@ -130,10 +131,13 @@ export function normalizeWebSessionImport(value: unknown): { id: string; title: 
     if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
     const role = message.role;
     const content = typeof message.text === 'string' ? message.text : message.content;
-    if (!['system', 'user', 'assistant', 'tool'].includes(role) || typeof content !== 'string' || content.length > 1_048_576) return null;
-    totalBytes += Buffer.byteLength(content, 'utf8');
+    if (!['system', 'user', 'assistant', 'tool'].includes(role) || typeof content !== 'string') return null;
+    const contentBytes = Buffer.byteLength(content, 'utf8');
+    if (contentBytes > 1_048_576) return null;
+    totalBytes += contentBytes;
     if (totalBytes > 16 * 1_048_576) return null;
-    if (message.id !== undefined && (typeof message.id !== 'string' || !message.id.trim() || message.id.length > 128)) return null;
+    if (message.id !== undefined && (typeof message.id !== 'string' || !message.id.trim() || message.id.length > 128 || messageIds.has(message.id))) return null;
+    if (message.id !== undefined) messageIds.add(message.id);
     if (message.ts !== undefined && (!Number.isSafeInteger(message.ts) || message.ts < 0)) return null;
     let toolCalls: unknown;
     if (message.toolCalls !== undefined) {
