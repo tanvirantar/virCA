@@ -35,6 +35,7 @@ for (const dir of packageDirs) {
 
 const completed = new Set();
 const pending = new Map(packages);
+const running = new Map();
 const concurrency = 2;
 
 function compile(pkg) {
@@ -52,25 +53,31 @@ function compile(pkg) {
   });
 }
 
-while (pending.size > 0) {
+while (pending.size > 0 || running.size > 0) {
   const ready = [...pending.values()]
     .filter((pkg) => pkg.dependencies.every((dependency) => !packages.has(dependency) || completed.has(dependency)))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  if (ready.length === 0) {
+  while (ready.length > 0 && running.size < concurrency) {
+    const pkg = ready.shift();
+    pending.delete(pkg.name);
+    console.log(`Building workspace package: ${pkg.name}`);
+    const task = compile(pkg)
+      .then(() => {
+        completed.add(pkg.name);
+        console.log(`Built workspace package: ${pkg.name}`);
+      })
+      .finally(() => running.delete(pkg.name));
+    running.set(pkg.name, task);
+  }
+
+  if (running.size === 0) {
+    if (pending.size === 0) break;
     const blocked = [...pending.values()].map((pkg) => `${pkg.name} -> ${pkg.dependencies.filter((dep) => packages.has(dep) && !completed.has(dep)).join(', ')}`);
     throw new Error(`Workspace build dependency cycle or unresolved dependency order:\\n${blocked.join('\\n')}`);
   }
 
-  for (let index = 0; index < ready.length; index += concurrency) {
-    const batch = ready.slice(index, index + concurrency);
-    console.log(`Building workspace batch: ${batch.map((pkg) => pkg.name).join(', ')}`);
-    await Promise.all(batch.map(async (pkg) => {
-      await compile(pkg);
-      completed.add(pkg.name);
-      pending.delete(pkg.name);
-    }));
-  }
+  await Promise.race(running.values());
 }
 
 console.log(`Built ${completed.size} workspace packages with concurrency ${concurrency}.`);
