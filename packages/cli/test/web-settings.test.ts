@@ -587,4 +587,12 @@ describe('@virca/cli - agent settings API', () => {
     }
   });
 
+  test('combo activation rejects disabled combos and resolves the first enabled step consistently', () => {
+    assert.match(webSource, /function resolveActivatableCombo\(combo: any\)/);
+    assert.match(webSource, /if \(combo\.enabled === false\)/);
+    assert.match(webSource, /combo\.steps\.find\(\(step: any\) => step && typeof step === 'object' && step\.enabled !== false\)/);
+    assert.match(webSource, /if \(!Array\.isArray\(combo\.steps\) \|\| combo\.steps\.length < 1 \|\| combo\.steps\.length > 32\)/);
+    assert.equal((webSource.match(/resolveActivatableCombo\(combo\)/g) ?? []).length, 3);
+  });
+
 });
