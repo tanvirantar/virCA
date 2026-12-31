@@ -667,4 +667,12 @@ describe('@virca/cli - agent settings API', () => {
     assert.doesNotMatch(webSource, /pendingMap\[pid\] = result\.pending/);
   });
 
+  test('OAuth poll rejects malformed or oversized callback inputs before invoking providers', () => {
+    assert.match(webSource, /const body = await readBody\(req\);\s*const codeInput = url\.searchParams\.get\('code'\) \?\? body\?\.code \?\? ''/);
+    assert.match(webSource, /OAuth authorization code must be text of at most 8192 characters/);
+    assert.match(webSource, /OAuth callback URL must be text of at most 4096 characters/);
+    assert.match(webSource, /OAuth token must be text/);
+    assert.doesNotMatch(webSource, /readBody\(req\)\.catch\(\(\) => \(\{\}\)\)/);
+  });
+
 });
