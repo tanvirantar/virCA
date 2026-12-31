@@ -110,6 +110,9 @@ function check(value: unknown): MemoryRecord {
   if (!KINDS.includes(memory.kind as MemoryKind) || !SCOPES.includes(memory.scope as MemoryScope)) {
     bad('INVALID_MEMORY', 'Invalid memory kind or scope');
   }
+  if (memory.scopeId !== undefined && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim() || memory.scopeId.length > 256 || /[\\u0000-\\u001f\\u007f]/u.test(memory.scopeId))) {
+    bad('INVALID_MEMORY', 'scopeId must be a valid non-blank identifier');
+  }
   if (memory.scope !== 'global' && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim())) {
     bad('INVALID_MEMORY', 'Scoped memory requires scopeId');
   }
@@ -121,10 +124,10 @@ function check(value: unknown): MemoryRecord {
       !validTimestamp(memory.createdAt) || !validTimestamp(memory.updatedAt) || memory.updatedAt < memory.createdAt || !Number.isSafeInteger(memory.accessCount)) {
     bad('INVALID_MEMORY', 'Invalid memory metadata');
   }
-  if (memory.supersedes !== undefined && (typeof memory.supersedes !== 'string' || !memory.supersedes.trim())) {
+  if (memory.supersedes !== undefined && !validMemoryId(memory.supersedes)) {
     bad('INVALID_MEMORY', 'supersedes must be a non-blank memory id');
   }
-  if (memory.supersededBy !== undefined && (typeof memory.supersededBy !== 'string' || !memory.supersededBy.trim())) {
+  if (memory.supersededBy !== undefined && !validMemoryId(memory.supersededBy)) {
     bad('INVALID_MEMORY', 'supersededBy must be a non-blank memory id');
   }
   if (memory.expiresAt !== undefined && !validTimestamp(memory.expiresAt)) {
@@ -385,7 +388,7 @@ export function createPersistentMemoryStore(options: {
     list,
     recall(query, recallOptions = {}) {
       if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > MAX_MEMORY_QUERY_BYTES) bad('INVALID_MEMORY_QUERY', 'Memory query must be a string no longer than 4096 bytes');
-      const timestamp = now();
+      const timestamp = readClock();
       const limit = recallOptions.limit ?? 5;
       const recencyHalfLifeMs = recallOptions.recencyHalfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) bad('INVALID_LIMIT', 'Recall limit must be a positive safe integer no greater than 100');
