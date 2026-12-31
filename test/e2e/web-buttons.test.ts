@@ -28,7 +28,7 @@ describe('web buttons http', () => {
     assert.equal(r1.status, 200);
     const j: any = await r1.json();
     assert.ok(Array.isArray(j.presets));
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('provider crud/test/active/backup', async () => {
@@ -63,7 +63,7 @@ describe('web buttons http', () => {
     // delete
     const del = await fetch(`${base}/api/providers/${pid}?token=${token}`, { method: 'DELETE', headers: { 'X-Virca-Token': token } });
     assert.equal(del.status, 200);
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('models add/fetch/toggle', async () => {
@@ -93,7 +93,7 @@ describe('web buttons http', () => {
     // bad input
     const bad = await fetch(`${base}/api/models/add?token=${token}`, { method: 'POST', headers: H, body: JSON.stringify({ providerId: pid }) });
     assert.equal(bad.status, 400);
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('combos crud/activate', async () => {
@@ -126,7 +126,7 @@ describe('web buttons http', () => {
     // delete
     const del = await fetch(`${base}/api/combos/${cid}?token=${token}`, { method: 'DELETE', headers: { 'X-Virca-Token': token } });
     assert.equal(del.status, 200);
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('settings/approvals/jobs/git/preview/inspect/files/messages/logout', async () => {
@@ -174,7 +174,7 @@ describe('web buttons http', () => {
     // logout
     const lo = await fetch(`${base}/api/logout?token=${token}`, { method: 'POST', headers: { 'X-Virca-Token': token } });
     assert.equal(lo.status, 200);
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('setup save/test', async () => {
@@ -191,7 +191,7 @@ describe('web buttons http', () => {
     assert.equal(s.status,200);
     const st:any=await (await fetch(`${base}/api/state?token=${token}`)).json();
     assert.equal(st.provider,'openai');
-    info.close(); fake.close();
+    info.closeAllConnections?.(); info.close(); fake.closeAllConnections?.(); fake.close();
   });
 });
 
@@ -210,7 +210,7 @@ describe('web initial load and send', () => {
     assert.ok(Array.isArray(ms.models));
     const cs: any = await (await fetch(`${base}/api/combos?token=${token}`)).json();
     assert.ok(Array.isArray(cs.combos));
-    info.close();
+    info.closeAllConnections?.(); info.close();
   });
 
   it('send flow returns a reply', async () => {
@@ -235,8 +235,8 @@ describe('web initial load and send', () => {
     const text = await r.text();
     assert.match(text, /result/);
     assert.ok(fs.existsSync(path.join(work, 'send.txt')));
-    info.close();
-    fake.close();
+    info.closeAllConnections?.(); info.close();
+    fake.closeAllConnections?.(); fake.close();
   });
 });
 

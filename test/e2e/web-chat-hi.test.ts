@@ -55,8 +55,8 @@ describe('web chat hi regression', () => {
   });
 
   after(() => {
-    if (serverInfo) serverInfo.close();
-    if (mock) mock.close();
+    if (serverInfo) serverInfo.closeAllConnections?.(); serverInfo.close();
+    if (mock) mock.closeAllConnections?.(); mock.close();
   });
 
   it('sends hi twice with no error reply', async () => {

@@ -58,7 +58,7 @@ describe('web chat follow-up keeps original task', () => {
 
     for (let i=0;i<20 && !fs.existsSync(path.join(work,'note.pdf'));i++) await new Promise(r=>setTimeout(r,50));
     assert.ok(fs.existsSync(path.join(work, 'note.pdf')));
-    info.close();
-    fake.close();
+    info.closeAllConnections?.(); info.close();
+    fake.closeAllConnections?.(); fake.close();
   });
 });
