@@ -508,13 +508,14 @@ describe('@virca/persistence - Sessions', () => {\n  it('persists messages and r
 
   it('rejects unsafe session identifiers and non-integral timestamps', () => {
     const sessions = createSessionStore({ store: createMemoryStore(), now: () => 10 });
-    for (const id of ['../escape', 'nested\\\\session', 'bad\\0id']) {
+    for (const id of ['../escape', 'nested\\\\session', 'bad\\u0000id']) {
       assert.throws(() => sessions.create({ id }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_ID');
     }
     assert.throws(() => sessions.import({
       id: 'fractional-time', status: 'active', messages: [], createdAt: 1.5, updatedAt: 2, revision: 1,
     } as any), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION');
-    assert.throws(() => sessions.create({ id: 'invalid-clock' }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION_TIME');
+    const invalidClock = createSessionStore({ store: createMemoryStore(), now: () => Number.NaN });
+    assert.throws(() => invalidClock.create({ id: 'invalid-clock' }), (error: unknown) => error instanceof VirError && error.code === 'INVALID_SESSION_TIME');
   });
 
   it('rejects invalid clocks and keeps session timestamps monotonic', () => {
