@@ -310,59 +310,66 @@ function wrap(text: string, width: number): string[] {
 }
 
 export function render(state: TuiState): string {
-  const cols = Math.max(20, state.cols);
-  const rows = Math.max(10, state.rows);
-  const lines: string[] = [];
-  const header = `virCA  ${state.dir}`;
-  lines.push(sanitizeTerminalText(header, cols));
-  const sub = `${state.url ? state.url : 'local'}  ${state.status}`;
-  lines.push(sanitizeTerminalText(sub, cols));
-  const providerLine = `folder: ${state.dir}  provider/model: ${state.tasks.length} tasks`;
-  lines.push(sanitizeTerminalText(providerLine, cols));
-
+  const cols = Number.isSafeInteger(state?.cols) ? Math.min(500, Math.max(20, state.cols)) : 80;
+  const rows = Number.isSafeInteger(state?.rows) ? Math.min(200, Math.max(10, state.rows)) : 24;
   const chatHeight = rows - 6;
   const chatLines: string[] = [];
-  for (const m of state.messages) {
-    const prefix = m.role === 'user' ? '> ' : m.role === 'assistant' ? '< ' : '# ';
-    for (const w of wrap(prefix + m.text, cols)) chatLines.push(w);
-  }
-  if (state.streaming) {
-    for (const w of wrap('< (streaming) ' + state.streamingText, cols)) chatLines.push(w);
-  }
-  for (const a of state.activity) {
-    for (const w of wrap('  * ' + a, cols)) chatLines.push(w);
-  }
-  if (Array.isArray(state.diffs) && state.diffs.length > 0) {
-    chatLines.push('Changed files:');
-    for (const d of state.diffs) {
-      chatLines.push(sanitizeTerminalText(`  ${d?.path ?? '?'} +${d?.added ?? 0} -${d?.removed ?? 0}`, cols));
+  const appendWrapped = (value: unknown, prefix = '', maxChars = 8_192) => {
+    const safe = sanitizeTerminalText(value, maxChars);
+    const chunks = safe.split('\n');
+    for (const chunk of chunks) {
+      const line = prefix + chunk;
+      for (let offset = 0; offset < line.length || offset === 0; offset += cols) {
+        chatLines.push(line.slice(offset, offset + cols));
+        if (chatLines.length > chatHeight) chatLines.shift();
+        if (line.length === 0) break;
+      }
     }
-    if (state.selectedDiff) {
-      const sd = state.selectedDiff;
-      const compact = (sd.lines ?? []).slice(0, Math.max(0, (state.rows ?? 24) - chatLines.length - 2));
-      for (const l of compact) {
-        const mark = l.type === 'add' ? '+' : l.type === 'remove' ? '-' : ' ';
-        const line = mark + ' ' + String(l.text ?? '');
-        for (const w of wrap(line, cols)) chatLines.push(w);
+  };
+
+  const dir = sanitizeTerminalText(state?.dir, 2_048);
+  const url = sanitizeTerminalText(state?.url, 2_048);
+  const status = sanitizeTerminalText(state?.status, 128);
+  const lines: string[] = [
+    sanitizeTerminalText(`virCA  ${dir}`, cols),
+    sanitizeTerminalText(`${url || 'local'}  ${status}`, cols),
+    sanitizeTerminalText(`folder: ${dir}  provider/model: ${Array.isArray(state?.tasks) ? Math.min(200, state.tasks.length) : 0} tasks`, cols),
+  ];
+
+  const messages = Array.isArray(state?.messages) ? state.messages.slice(-40) : [];
+  for (const message of messages) {
+    if (!message || typeof message !== 'object' || typeof message.text !== 'string') continue;
+    const prefix = message.role === 'user' ? '> ' : message.role === 'assistant' ? '< ' : '# ';
+    appendWrapped(message.text, prefix, 8_192);
+  }
+  if (state?.streaming === true) appendWrapped(state.streamingText, '< (streaming) ', 16_384);
+  const activity = Array.isArray(state?.activity) ? state.activity.slice(-30) : [];
+  for (const item of activity) if (typeof item === 'string') appendWrapped(item, '  * ', 2_048);
+
+  const diffs = Array.isArray(state?.diffs) ? state.diffs.slice(0, 30) : [];
+  if (diffs.length > 0) {
+    appendWrapped('Changed files:', '', 64);
+    for (const diff of diffs) {
+      if (!diff || typeof diff !== 'object') continue;
+      appendWrapped(`${diff.path ?? '?'} +${diff.added ?? 0} -${diff.removed ?? 0}`, '  ', 1_200);
+    }
+    const selected = state?.selectedDiff;
+    if (selected && typeof selected === 'object' && Array.isArray(selected.lines)) {
+      for (const item of selected.lines.slice(-chatHeight)) {
+        if (!item || typeof item !== 'object' || typeof item.text !== 'string') continue;
+        const mark = item.type === 'add' ? '+' : item.type === 'remove' ? '-' : ' ';
+        appendWrapped(item.text, mark + ' ', 2_048);
       }
     }
   }
-  const view = chatLines.slice(Math.max(0, chatLines.length - chatHeight));
-  for (let i = 0; i < chatHeight; i++) {
-    lines.push((view[i] ?? '').padEnd(cols));
-  }
-  // input line
-  const inputLine = sanitizeTerminalText(state.input, TUI_MAX_INPUT_CHARS);
-  const cursorPos = state.cursor;
-  const before = inputLine.slice(0, cursorPos);
-  const after = inputLine.slice(cursorPos);
-  lines.push(( '> ' + before + '\u2588' + after).slice(0, cols).padEnd(cols));
-  const hints = '/help /web /model /status /approvals /verify /clear /quit  Ctrl+C cancel';
-  lines.push(hints.slice(0, cols).padEnd(cols));
-  if (state.help) {
-    lines.splice(3, 0, 'Commands: /help /web /model /status /approvals /verify /clear /quit'.slice(0, cols));
-  }
-  return '\x1b[2J\x1b[H' + lines.join('\n');
+
+  for (let i = 0; i < chatHeight; i++) lines.push((chatLines[i] ?? '').padEnd(cols).slice(0, cols));
+  const inputLine = sanitizeTerminalText(state?.input, TUI_MAX_INPUT_CHARS);
+  const cursorPos = Number.isSafeInteger(state?.cursor) ? Math.min(inputLine.length, Math.max(0, state.cursor)) : inputLine.length;
+  lines.push(( '> ' + inputLine.slice(0, cursorPos) + '\\u2588' + inputLine.slice(cursorPos)).slice(0, cols).padEnd(cols));
+  lines.push('/help /web /model /status /approvals /verify /clear /quit  Ctrl+C cancel'.slice(0, cols).padEnd(cols));
+  if (state?.help === true) lines[2] = sanitizeTerminalText('Commands: /help /web /model /status /approvals /verify /clear /quit', cols).padEnd(cols);
+  return '\\x1b[2J\\x1b[H' + lines.join('\\n');
 }
 
 function regPath(dir: string): string {
