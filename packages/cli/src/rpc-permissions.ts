@@ -1,8 +1,8 @@
 export interface RpcPermissionRequest {
   id: string;
   tool: string;
-  path?: string;
-  command?: string;
+  path?: string | undefined;
+  command?: string | undefined;
   reason: string;
   createdAt: number;
 }

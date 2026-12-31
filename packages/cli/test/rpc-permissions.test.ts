@@ -21,6 +21,26 @@ describe('RPC permission bridge', () => {
     assert.deepEqual(resolved, [{ id: 'perm-1', answer: 'allow' }]);
   });
 
+  it('preserves optional path and command fields when Core omits them', () => {
+    let notifier: ((request: RpcPermissionRequest) => void) | null = null;
+    const events: Array<Record<string, unknown>> = [];
+    const core = {
+      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifier = value; },
+      resolvePendingPermission() { return false; },
+    };
+    attachRpcPermissionBridge(core, (event) => events.push(event));
+
+    assert.ok(notifier);
+    notifier!({ id: 'perm-optional', tool: 'read', reason: 'approval required', createdAt: 2 });
+    assert.deepEqual(JSON.parse(JSON.stringify(events[0])), {
+      type: 'permission_request',
+      id: 'perm-optional',
+      tool: 'read',
+      reason: 'approval required',
+      createdAt: 2,
+    });
+  });
+
   it('rejects malformed, unsupported, and unrelated messages', () => {
     const resolved: Array<{ id: string; answer: 'allow' | 'deny' }> = [];
     const core = {
