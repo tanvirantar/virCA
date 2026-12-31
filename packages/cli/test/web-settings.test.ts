@@ -759,4 +759,21 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /sse\(res, 'permission', redactSensitiveValue\(/);
   });
 
+  test('normalizes imported sessions strictly and bounds user-controlled fields', async () => {
+    const { normalizeWebSessionImport } = await import('../src/web.js');
+    const valid = normalizeWebSessionImport({
+      id: 'session_1', title: 'Recovered session', parent: 'parent_1', model: 'model-x',
+      messages: [{ id: 'm1', role: 'assistant', content: 'Recovered safely', ts: 100, toolCalls: [{ name: 'read' }] }],
+    });
+    assert.equal(valid?.messages.length, 1);
+    assert.equal(valid?.messages[0].content, 'Recovered safely');
+    assert.equal(normalizeWebSessionImport({ id: '../escape', messages: [] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'admin', content: 'x' }] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', ts: -1 }] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x', toolCalls: new Array(129).fill({}) }] }), null);
+    assert.equal(normalizeWebSessionImport({ id: 'ok', messages: [{ role: 'user', content: 'x'.repeat(1_048_577) }] }), null);
+    assert.match(webSource, /writeAtomicJsonFile\(lastSessionFile, \{ id \}, 1024\);\s*if \(s\.status === 'interrupted'\)/);
+    assert.match(webSource, /writeAtomicJsonFile\(lastSessionFile, \{ id \}, 1024\);\s*catch \(error\)/);
+  });
+
 });
