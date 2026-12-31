@@ -295,6 +295,27 @@ describe('TUI task, approval, connection and diff ingestion', () => {
     assert.deepEqual(state.activity, ['ok', 'done']);
   });
 
+  it('rejects accessor-backed display records without invoking getters', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    let getterCalls = 0;
+    const task = Object.defineProperty({}, 'id', { enumerable: true, get() { getterCalls++; return 'unsafe'; } });
+    const diff = Object.defineProperty({ path: 'safe.ts' }, 'added', { enumerable: true, get() { getterCalls++; return 10; } });
+    let state = createTuiState();
+    state = reduce(state, { type: 'setTasks', tasks: [task] });
+    state = reduce(state, { type: 'setDiffs', diffs: [diff] });
+    assert.equal(getterCalls, 0);
+    assert.equal(state.tasks.length, 0);
+    assert.equal(state.diffs.length, 0);
+  });
+
+  it('ignores malformed reducer actions and non-boolean running values', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    const state = createTuiState();
+    assert.equal(reduce(state, null), state);
+    const next = reduce(state, { type: 'setRunning', running: 'false' });
+    assert.equal(next.running, false);
+  });
+
   it('validates connection metadata and normalizes diff paths and lines', async () => {
     const { createTuiState, reduce } = await import('../src/tui.js');
     let state = createTuiState();
