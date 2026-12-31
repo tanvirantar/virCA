@@ -376,3 +376,21 @@ test('OAuth provider network requests carry a bounded abort signal', async () =>
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('OAuth responses are byte-bounded even when the provider omits Content-Length', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1_500_000));
+      controller.enqueue(new Uint8Array(700_000));
+      controller.close();
+    },
+  }), { status: 200 });
+  try {
+    const cfg = { id: 'size-test', name: 'size-test', mode: 'device', tokenUrl: 'https://example.com/token', deviceCodeUrl: 'https://example.com/device', clientId: 'cid', scopes: '', redirectUri: '' };
+    await assert.rejects(startDeviceCode(cfg), /OAuth provider response exceeds the 2 MiB safety limit/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
