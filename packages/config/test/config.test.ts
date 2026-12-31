@@ -259,7 +259,7 @@ describe('configuration input isolation and diagnostic safety', () => {
     expectConfigInputError(() => loadConfig(null as unknown as import('../src/index.js').LoadConfigOptions), 'options must be a plain object');
     let invoked = false;
     const options = Object.defineProperty({}, 'file', { enumerable: true, get: () => { invoked = true; return {}; } });
-    expectConfigInputError(() => loadConfig(options as import('../src/index.js').LoadConfigOptions), 'accessor');
+    expectConfigInputError(() => loadConfig(options as unknown as import('../src/index.js').LoadConfigOptions), 'accessor');
     assert.equal(invoked, false);
   });
 
@@ -305,5 +305,7 @@ describe('configuration input isolation and diagnostic safety', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     assert.equal(describeConfig(cyclic as unknown as AppConfig).self, '[CIRCULAR]');
+    const oversized = describeConfig({ items: new Array(101).fill('ok') } as unknown as AppConfig);
+    assert.equal((oversized.items as unknown[])[100], '[TRUNCATED]');
   });
 });
