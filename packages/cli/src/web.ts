@@ -47,6 +47,21 @@ async function createProviderInstance(p: any) {
 }
 function clearAuth(): void { try { fs.unlinkSync(authPath()); } catch { /* ignore */ } }
 
+export function redactSensitiveText(value: unknown): string {
+  return String(value)
+    // Named secret fields in JSON, logs and URL query strings.
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|authorization|secret)\\s*["']?\\s*[:=]\\s*["']?)([^&\\s"',;}]+)/gi, '$1[REDACTED]')
+    // Authorization headers and common provider/platform credential formats.
+    .replace(/\\bBearer\\s+[^\\s,;]+/gi, 'Bearer [REDACTED]')
+    .replace(/\\bBasic\\s+[A-Za-z0-9+/=_-]+/gi, 'Basic [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+    .replace(/\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{10,}/g, '[REDACTED]')
+    .replace(/\\bgh[pousr]_[A-Za-z0-9]{20,}\\b/g, '[REDACTED]')
+    .replace(/\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b/g, '[REDACTED]')
+    .replace(/\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b/g, '[REDACTED]')
+    .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]');
+}
+
 export function normalizeLegacyWebSession(value: unknown, expectedId?: string): any | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const source = value as any;
@@ -729,10 +744,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
   try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
   const logFile = path.join(logDir, 'virca.log');
   function redactText(s: string): string {
-    return String(s)
-      .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
-      .replace(/sk-[A-Za-z0-9]{10,}/g, '[REDACTED]')
-      .replace(/Bearer\s+\S+/g, 'Bearer [REDACTED]');
+    return redactSensitiveText(s);
   }
   function pushLog(level: string, message: string) {
     const entry = { id: ++logSeq, ts: new Date().toISOString(), level, message: redactText(message).slice(0, 500) };
