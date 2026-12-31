@@ -86,6 +86,28 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   const maxProgressEntries = 10_000;
   const maxProgressMessageLength = 8_192;
   const maxProgressTotalCharacters = 1_048_576;
+  const maxTaskIdLength = 256;
+  const maxMetadataLength = 512;
+
+  function validateIdentifier(value: unknown, field: string): asserts value is string {
+    if (typeof value !== 'string' || !value.trim() || value.length > maxTaskIdLength || /[\\/\\x00-\\x1f\\x7f]/.test(value)) {
+      throw new VirError(`Task ${field} must be a safe non-blank identifier of at most ${maxTaskIdLength} characters`, {
+        code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false, details: { field },
+      });
+    }
+  }
+
+  function readClock(minimum = 0): number {
+    const value = clock();
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new VirError('Task clock must return a non-negative safe integer', {
+        code: 'TASK_CLOCK_INVALID', category: 'storage', retryable: false,
+      });
+    }
+    return Math.max(value, minimum);
+  }
+
+  function nextTimestamp(previous: number): number { return readClock(previous); }
 
   function clone<T>(v: T): T {
     return structuredClone(v);
@@ -95,8 +117,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     return Array.isArray(progress) && progress.every((entry) =>
       entry !== null &&
       typeof entry === 'object' &&
-      typeof entry.at === 'number' &&
-      Number.isFinite(entry.at) &&
+      Number.isSafeInteger(entry.at) && entry.at >= 0 &&
       typeof entry.message === 'string' &&
       entry.message.length <= maxProgressMessageLength);
   }
@@ -131,6 +152,36 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         category: 'storage',
         retryable: false,
         details: { taskId },
+      });
+    }
+    if (!Number.isSafeInteger(record.createdAt) || record.createdAt < 0 ||
+        !Number.isSafeInteger(record.updatedAt) || record.updatedAt < record.createdAt ||
+        !Number.isSafeInteger(record.attempts) || record.attempts < 0) {
+      throw new VirError('Stored task timestamps or attempt metadata are invalid', {
+        code: 'TASK_RECORD_INVALID', category: 'storage', retryable: false, details: { taskId },
+      });
+    }
+    if (!isProgressHistoryValid(record.progress) || record.progress.length > maxProgressEntries ||
+        record.progress.some((entry) => entry.at < record.createdAt || entry.at > record.updatedAt) ||
+        record.progress.reduce((total, entry) => total + entry.message.length, 0) > maxProgressTotalCharacters) {
+      throw new VirError('Stored task progress history is malformed or exceeds configured limits', {
+        code: 'TASK_PROGRESS_HISTORY_INVALID', category: 'storage', retryable: false, details: { taskId },
+      });
+    }
+    for (const field of ['assignmentId', 'department', 'capability', 'correlationId'] as const) {
+      const value = record[field];
+      if (typeof value !== 'string' || !value.trim() || value.length > maxMetadataLength || /[\\x00-\\x1f\\x7f]/.test(value)) {
+        throw new VirError('Stored task contains invalid required metadata', {
+          code: 'TASK_RECORD_INVALID', category: 'storage', retryable: false, details: { taskId, field },
+        });
+      }
+    }
+    if (record.parentTaskId !== undefined) validateIdentifier(record.parentTaskId, 'parentTaskId');
+    if (record.dependsOnTaskIds !== undefined && (!Array.isArray(record.dependsOnTaskIds) || record.dependsOnTaskIds.length > 256 ||
+        record.dependsOnTaskIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || /[\\/\\x00-\\x1f\\x7f]/.test(id)) ||
+        new Set(record.dependsOnTaskIds).size !== record.dependsOnTaskIds.length)) {
+      throw new VirError('Stored task dependency metadata is invalid', {
+        code: 'TASK_DEPENDENCY_METADATA_INVALID', category: 'storage', retryable: false, details: { taskId },
       });
     }
     return record;
@@ -306,7 +357,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
 
   return {
     create(input) {
-      const now = clock();
+      const now = readClock();
       const parentTaskId = input.parentTaskId;
       const requiredFields: Array<[string, unknown]> = [
         ['assignmentId', input.assignmentId],
@@ -315,14 +366,14 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         ['correlationId', input.correlationId],
       ];
       for (const [field, value] of requiredFields) {
-        if (typeof value !== 'string' || value.trim().length === 0) {
+        if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxMetadataLength || /[\\x00-\\x1f\\x7f]/.test(value)) {
           throw new VirError(`Task ${field} must be a non-empty string`, {
             code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
             details: { field },
           });
         }
       }
-      if (parentTaskId !== undefined && (typeof parentTaskId !== 'string' || parentTaskId.trim().length === 0)) {
+      if (parentTaskId !== undefined) validateIdentifier(parentTaskId, 'parentTaskId');
         throw new VirError('Task parent ID must be a non-empty string', {
           code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
           details: { field: 'parentTaskId' },
@@ -341,13 +392,14 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxDependencies: 256, supplied: suppliedDependencies.length },
         });
       }
-      if (suppliedDependencies.some((id) => typeof id !== 'string' || id.trim().length === 0)) {
+      if (suppliedDependencies.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || /[\\/\\x00-\\x1f\\x7f]/.test(id))) {
         throw new VirError('Every task dependency ID must be a non-empty string', {
           code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
           details: { field: 'dependsOnTaskIds' },
         });
       }
       const dependsOnTaskIds = [...new Set(suppliedDependencies)];
+      if (dependsOnTaskIds.length !== suppliedDependencies.length) throw new VirError('Task dependency IDs must be unique', { code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false });
       if (dependsOnTaskIds.includes(parentTaskId ?? '')) {
         throw new VirError('A task cannot depend on its parent task', { code: 'TASK_DEPENDENCY_CYCLE', category: 'validation', retryable: false });
       }
@@ -371,6 +423,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       return clone(rec);
     },
     get(id) {
+      validateIdentifier(id, 'id');
       const raw = store.get(collection, id);
       if (raw === undefined) return undefined;
       return cloneStoredTask(raw, id);
@@ -394,6 +447,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       });
     },
     setState(id, next) {
+      validateIdentifier(id, 'id');
       const rec = load(id);
       if (next === 'running' || next === 'completed') assertRunningAncestors(rec);
       if (next === 'running') {
@@ -433,7 +487,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
       }
       assertTransition(rec.state, next);
       rec.state = next;
-      rec.updatedAt = clock();
+      rec.updatedAt = nextTimestamp(rec.updatedAt);
       if (next === 'running') rec.attempts += 1;
       persist(rec);
       return clone(rec);
@@ -650,7 +704,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         ...(recovery ?? {}),
         status: failed ? 'failed' : 'interrupted',
         decision: 'retry',
-        authorizedAt: clock(),
+        authorizedAt,
       };
       rec.resumeState = resumeState;
       // This method is the explicit authorization boundary for terminal failed tasks.
@@ -683,7 +737,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         for (let attempt = 0; attempt < 3; attempt++) {
           if (rec.state !== 'running') break;
           assertTransition('running', 'blocked');
-          const recoveredAt = clock();
+          const recoveredAt = nextTimestamp(rec.updatedAt);
           const previousResumeState = rec.resumeState && typeof rec.resumeState === 'object'
             ? clone(rec.resumeState as Record<string, unknown>)
             : {};
