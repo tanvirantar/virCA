@@ -181,7 +181,7 @@ export function exportSnapshot(options: ExportSnapshotOptions): void {
     }
     for (const collection of collections) {
       const latestIds = store.ids(collection);
-      const originalIds = [...(snapshot[collection] as Record<string, unknown>).keys()];
+      const originalIds = [...Object.keys(snapshot[collection] as Record<string, unknown>)];
       if (!Array.isArray(latestIds) || latestIds.length !== originalIds.length ||
           new Set(latestIds).size !== latestIds.length ||
           [...latestIds].sort().some((id, index) => id !== [...originalIds].sort()[index])) {
