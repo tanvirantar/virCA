@@ -617,4 +617,9 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /Model name must be 1–256 characters/);
   });
 
+  test('setup connection test and autocombo probes use bounded abortable provider calls', () => {
+    assert.match(webSource, /invokeProviderWithDeadline\(provider, \{ modelId: model, prompt: 'ping', correlationId: 'c' \}, providerOperationTimeoutMs\(\)\)/);
+    assert.match(webSource, /invokeProviderWithDeadline\(prov, \{ modelId: p\.model, prompt: 'ping', correlationId: 'ac' \}, Math\.min\(providerOperationTimeoutMs\(\), 10_000\)\)/);
+  });
+
 });
