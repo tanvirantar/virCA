@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OAUTH_PROVIDERS } from '../dist/providers.js';
-import { startAuthorizationCode, handleCallback, startDeviceCode, pollDeviceCode, refreshToken, getPending } from '../dist/flows.js';
+import { startAuthorizationCode, handleCallback, startDeviceCode, pollDeviceCode, refreshToken, getPending, setPending, clearPending } from '../dist/flows.js';
 import { startKilocodeDeviceCode, pollKilocodeDeviceCode, startGitlabDuoAuthorizationCode, exchangeGitlabDuoToken, startClineAuthorization, exchangeClineToken, startClinepassAuthorization, exchangeClinepassToken, startMinimaxCodeDeviceCode, pollMinimaxCodeDeviceCode } from '../dist/flows.js';
 import { cursorImport, zedImport, startZedHostedAuthorization, exchangeZedHostedToken, startKiroDeviceCode, pollKiroDeviceCode, traeImport } from '../dist/flows.js';
 import { OAUTH_FLOW_REGISTRY } from '../dist/flows.js';
@@ -393,4 +393,16 @@ test('OAuth responses are byte-bounded even when the provider omits Content-Leng
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test('OAuth pending authorization state expires and remains bounded', () => {
+  const expiredState = 'expired-state-test';
+  setPending({ providerId: 'p', state: expiredState, verifier: 'v', createdAt: Date.now() - 11 * 60_000 });
+  assert.equal(getPending(expiredState), undefined);
+  const liveState = 'live-state-test';
+  setPending({ providerId: 'p', state: liveState, verifier: 'v', createdAt: Date.now() });
+  assert.equal(getPending(liveState)?.providerId, 'p');
+  clearPending(liveState);
+  assert.equal(getPending(liveState), undefined);
 });
