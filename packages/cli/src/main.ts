@@ -1,0 +1,998 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import { createRuntime } from '@virca/runtime';
+import { seedOrganization, seedDemoCapability, CANONICAL_DEPARTMENTS, DEPARTMENT_CAPABILITY } from '@virca/runtime';
+
+import { describeRuntime } from '@virca/runtime';
+import { readConfig, writeConfigIfAbsent } from './io.js';
+import { PROVIDER_CATALOG } from './catalog.js';
+import { attachRpcPermissionBridge } from './rpc-permissions.js';
+
+const VERSION = '0.3.6';
+
+function usage(): string {
+  return 'Usage: virCA <init|run|status|doctor|approvals|approve|deny|verify|rollback|inspect|map|undo|redo|auto-commit|commands|mcp|preview|screenshot|asset|job|resume|git|install|providers|version|help> [args]';
+}
+
+function failUsage(msg: string): never {
+  process.stderr.write(msg + '\n' + usage() + '\n');
+  process.exit(64);
+}
+
+function failError(err: unknown): never {
+  const msg = err instanceof Error ? err.message : String(err);
+  process.stderr.write(msg + '\n');
+  if (process.env.VIRCA_DEBUG) {
+    if (err instanceof Error && err.stack) process.stderr.write(err.stack + '\n');
+  }
+  process.exit(1);
+}
+
+function parseArgs(argv: string[]) {
+  // returns { cmd, positional, flags }
+  const cmd = argv[0];
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  let i = 1;
+  while (i < argv.length) {
+    const a = argv[i]!;
+    if (a === '--json') {
+      flags.json = true;
+      i++;
+    } else if (a === '--dir') {
+      if (i + 1 >= argv.length) failUsage('Missing value for --dir');
+      flags.dir = argv[i + 1]!;
+      i += 2;
+    } else if (a === '--last') {
+      flags.last = true;
+      i++;
+    } else if (a === '--offset') {
+      flags.offset = argv[i+1] as string; i += 2;
+    } else if (a === '--limit') {
+      flags.limit = argv[i+1] as string; i += 2;
+    } else if (a === '--search' || a === '--q') {
+      flags.search = argv[i+1] as string; i += 2;
+    } else if (a === '--category' || a === '--cat') {
+      flags.category = argv[i+1] as string; i += 2;
+    } else if (a === '--glob') {
+      flags.glob = argv[i+1] as string; i += 2;
+    } else if (a === '--port') {
+      flags.port = argv[i+1] as string; i += 2;
+    } else if (a === '--out') {
+      flags.out = argv[i+1] as string; i += 2;
+    } else if (a === '--timeout') {
+      flags.timeout = argv[i+1] as string; i += 2;
+    } else if (a === '--lines') {
+      flags.lines = argv[i+1] as string; i += 2;
+    } else if (a === '--tokens') {
+      flags.tokens = argv[i+1] as string; i += 2;
+    } else if (a === '--staged') {
+      flags.staged = true; i += 1;
+    } else if (a === '--status') {
+      flags.status = true; i += 1;
+    } else if (a === '--dry-run') {
+      flags['dry-run'] = true; i += 1;
+    } else if (a === '--dryRun') {
+      flags.dryRun = true; i += 1;
+    } else if (a === '--dry') {
+      flags.dry = true; i += 1;
+    } else if (a === '--plan') {
+      flags.plan = true; i += 1;
+    } else if (a === '--stop') {
+      flags.stop = true; i += 1;
+    } else if (a === '--format') {
+      if (i + 1 >= argv.length) failUsage('Missing value for --format');
+      flags.format = argv[i + 1]!; i += 2;
+    } else if (a === '--mode') {
+      if (i + 1 >= argv.length) failUsage('Missing value for --mode');
+      flags.mode = argv[i + 1]!; i += 2;
+    } else if (a === '--image') {
+      if (i + 1 >= argv.length) failUsage('Missing value for --image');
+      flags.image = argv[i + 1]!; i += 2;
+    } else if (a.startsWith('--')) {
+      failUsage(`Unknown flag ${a}`);
+    } else {
+      positional.push(a);
+      i++;
+    }
+  }
+  return { cmd, positional, flags };
+}
+
+async function cmdInit(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length > 0) failUsage('Unexpected argument');
+  const dir2 = path.resolve(String(flags.dir ?? process.cwd()));
+  const res = writeConfigIfAbsent(dir2);
+  process.stdout.write(res.path + '\n');
+  process.exit(0);
+}
+
+async function cmdStatus(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length > 0) failUsage('Unexpected argument');
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const cfg: any = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
+  const runtime = createRuntime({ config: cfg });
+  const desc = describeRuntime({ runtime });
+  if (flags.json) {
+    process.stdout.write(JSON.stringify(desc) + '\n');
+  } else {
+    process.stdout.write(`profile: ${desc.profile}\n`);
+    process.stdout.write(`driver: ${desc.persistence.driver}\n`);
+    process.stdout.write(`departments: ${desc.counts.departments}\n`);
+    process.stdout.write(`workers: ${desc.counts.workers}\n`);
+    process.stdout.write(`models: ${desc.counts.models}\n`);
+    process.stdout.write(`providers: ${desc.counts.providers}\n`);
+    process.stdout.write(`capabilities: ${desc.counts.capabilities}\n`);
+    process.stdout.write(`tasks: ${desc.counts.tasks}\n`);
+  }
+  process.exit(0);
+}
+
+async function cmdRun(argv: string[]) {
+  // keep stdout clean in print/json modes: route debug logs to stderr
+  console.debug = (...args: unknown[]) => {
+    try {
+      process.stderr.write(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n');
+    } catch {
+      process.stderr.write('[virCA] Unable to serialize debug log.\\n');
+    }
+  };
+  const { positional, flags } = parseArgs(argv);
+  if (String(flags.mode ?? '') !== 'rpc' && positional.length === 0) failUsage('Missing request text');
+  if (positional.length > 1) failUsage('Unexpected extra argument');
+  const text = positional[0]!;
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const images: string[] = [];
+  if (flags.image) {
+    const imgPath = path.resolve(String(flags.image));
+    const buf = fs.readFileSync(imgPath);
+    images.push(buf.toString('base64'));
+  }
+  if (flags.plan) process.env.VIRCA_PLAN_MODE = '1';
+  let config: any = readConfig(dir);
+  if (!config) {
+    config = { profile: 'development', persistence: { driver: 'file', dir: '.virca' }, logging: { level: 'info' }, limits: { maxTaskConcurrency: 1, maxQueueDepth: 100, defaultTimeoutMs: 60000 }, providers: {}, org: { enabledDepartments: [] } };
+  }
+  if (!config.org?.enabledDepartments || config.org.enabledDepartments.length === 0) {
+    config = { ...config, org: { enabledDepartments: [...CANONICAL_DEPARTMENTS] } };
+  }
+  const providerCfg = config?.providers?.provider;
+  if (!providerCfg) {
+    if (flags.json) process.stdout.write(JSON.stringify({ ok: false, finalText: '', filesChanged: [], toolCalls: [], tokensIn: 0, tokensOut: 0, durationMs: 0, errors: ['No model provider configured.'] }) + '\n');
+    else process.stderr.write('No model provider configured. Add providers.provider to virCA.config.json (kind openai-compatible with baseUrl, model, apiKeyEnv) or set a fake provider for testing.\n');
+    process.exit(1);
+  }
+  // build provider instance
+  let providerInstance: any;
+  if (providerCfg.kind === 'fake') {
+    const { createFakeProvider } = await import('@virca/providers');
+    providerInstance = createFakeProvider();
+  } else {
+    const { createOpenAIChatProvider } = await import('@virca/providers');
+    providerInstance = createOpenAIChatProvider({
+      id: 'provider',
+      name: 'provider',
+      baseUrl: providerCfg.baseUrl,
+      apiKeyEnv: providerCfg.apiKeyEnv,
+      modelDefaults: { model: providerCfg.model },
+    });
+  }
+  // persistence dir
+  if (config.persistence?.driver === 'file') {
+    const pd = path.resolve(dir, config.persistence.dir || '.virca');
+    fs.mkdirSync(pd, { recursive: true });
+  }
+
+  const runtime = createRuntime({ config });
+  seedOrganization({ runtime, departments: config.org.enabledDepartments });
+  for (const dept of config.org.enabledDepartments) {
+    const capability = (DEPARTMENT_CAPABILITY as any)[dept] ?? 'process';
+    seedDemoCapability({ runtime, department: dept, capability, worker: `w-${String(dept).toLowerCase()}`, model: 'm', provider: providerCfg.kind, providerInstance });
+  }
+  // register provider in runtime.providers under 'default' and 'fake' keys
+  runtime.providers['default'] = providerInstance;
+  runtime.providers['fake'] = providerInstance;
+
+  const candidates = [new URL('../../../ceo-runtime-bridge.js', import.meta.url), new URL('../../../dist/ceo-runtime-bridge.js', import.meta.url)];
+  const bridgeUrl = candidates.find((u) => { try { return fs.existsSync(u.pathname); } catch { return false; } }) ?? candidates[0]!;
+  const { createCEO } = await import(bridgeUrl.href);
+  runtime.ceo = createCEO({ runtime });
+
+  const rpcMode = String(flags.mode ?? '') === 'rpc';
+  if (rpcMode) {
+    const coreMod = await import('@virca/core');
+    const rlMod = await import('node:readline');
+    const rl = rlMod.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    const emit = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + '\n');
+    const receivePermissionResponse = attachRpcPermissionBridge(coreMod, emit);
+    emit({ type: 'session_start', ts: Date.now() });
+    let cancelController: AbortController | null = null;
+    rl.on('line', async (line: string) => {
+      let msg: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        msg = { type: 'prompt', text: line.trim() };
+      }
+      if (msg.type === 'permission_response') {
+        const resolved = receivePermissionResponse(msg);
+        emit({ type: 'permission_response_result', id: msg.id, resolved, ts: Date.now() });
+        return;
+      }
+      if (msg.type === 'cancel') {
+        try {
+          cancelController?.abort();
+        } catch {
+          emit({ type: 'warning', message: 'Unable to abort the active request.', ts: Date.now() });
+        }
+        emit({ type: 'cancel', ts: Date.now() });
+        return;
+      }
+      if (msg.type !== 'prompt') return;
+      const prompt = String(msg.text ?? msg.prompt ?? '');
+      emit({ type: 'message_start', role: 'user', text: prompt, ts: Date.now() });
+      cancelController = new AbortController();
+      let ar: any;
+      try {
+        ar = await coreMod.runAgentLoop({
+          provider: providerInstance,
+          root: dir,
+          prompt,
+          images,
+          maxSteps: 20,
+          timeoutMs: 120000,
+          planMode: !!flags.plan,
+          disabledSkills: [],
+          signal: cancelController.signal,
+          onToolCall: (name: string, args: any) => emit({ type: 'tool_start', name, arguments: args, ts: Date.now() }),
+          onToolResult: (name: string, r: any) => emit({ type: 'tool_end', name, result: r, ts: Date.now() }),
+        });
+      } catch (e: any) {
+        emit({ type: 'error', message: e?.message ?? String(e), ts: Date.now() });
+        emit({ type: 'done', ts: Date.now() });
+        return;
+      }
+      emit({ type: 'message_start', role: 'assistant', ts: Date.now() });
+      emit({ type: 'message_end', role: 'assistant', text: ar.finalText, ts: Date.now() });
+      emit({ type: 'done', status: ar.reason, ts: Date.now() });
+    });
+    rl.on('close', () => process.exit(0));
+    return;
+  }
+  const runStart = Date.now();
+  const coreMod = await import('@virca/core');
+  // Non-interactive CLI runs have no human approval channel; ask decisions fail closed.
+  coreMod.setPermissionNotifier(null);
+  let res: any;
+  let jsonMode = false;
+  try {
+    const mode = String(flags.mode ?? '');
+    jsonMode = mode === 'json' || mode === 'stream' || mode === 'stream-json';
+  if (jsonMode) process.stdout.write(JSON.stringify({ type: 'start', prompt: text, ts: Date.now() }) + '\n');
+  const ar = await coreMod.runAgentLoop({
+      provider: providerInstance,
+      root: dir,
+      prompt: text,
+      images,
+      maxSteps: 20,
+      timeoutMs: 120000,
+      planMode: !!flags.plan,
+      disabledSkills: [],
+      onToolCall: (name: string, args: any) => { if (jsonMode) process.stdout.write(JSON.stringify({ type: 'tool_call', name, arguments: args, ts: Date.now() }) + '\n'); },
+      onToolResult: (name: string, r: any) => { if (jsonMode) process.stdout.write(JSON.stringify({ type: 'tool_result', name, result: r, ts: Date.now() }) + '\n'); },
+    });
+    const _f = ar.cancelled || String(ar.reason || '').startsWith('error');
+    const _rid = 'run_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+    res = { status: _f ? 'failed' : 'completed', summary: ar.finalText || (String(ar.reason || '').startsWith('error') ? String(ar.reason) : ''), requestId: _rid };
+    (globalThis as any).__agentResult = ar;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (flags.json) {
+      process.stdout.write(JSON.stringify({ ok: false, finalText: '', filesChanged: [], toolCalls: [], tokensIn: 0, tokensOut: 0, durationMs: Date.now() - runStart, errors: [msg] }) + '\n');
+    } else {
+      process.stderr.write(`Run failed: ${msg}\n`);
+    }
+    process.exit(1);
+  }
+  const runDuration = Date.now() - runStart;
+  // changed files via git
+  const changedFiles = (() => {
+    try {
+      const out = execSync('git status --porcelain', { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.slice(3).trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
+  const ok = res.status === 'completed' || res.status === 'completed_with_warnings';
+  if (jsonMode) {
+    const obj = {
+      type: 'result',
+      ok,
+      status: res.status,
+      requestId: res.requestId,
+      finalText: String(res.summary ?? ''),
+      filesChanged: changedFiles,
+      toolCalls: (((globalThis as any).__agentResult?.toolCalls) ?? []).map((t: any) => ({ name: t.name, status: t.result && t.result.error ? 'error' : 'ok' })),
+      durationMs: runDuration,
+    };
+    process.stdout.write(JSON.stringify(obj) + '\n');
+    if (ok) process.exit(0);
+    if (res.status === 'partial') process.exit(2);
+    process.exit(1);
+  }
+  if (flags.json) {
+    const obj = {
+      ok,
+      status: res.status,
+      requestId: res.requestId,
+      correlationId: res.requestId,
+      taskIds: [],
+      finalText: String(res.summary ?? ''),
+      filesChanged: changedFiles,
+      toolCalls: (((globalThis as any).__agentResult?.toolCalls) ?? []).map((t: any) => ({ name: t.name, status: t.result && t.result.error ? 'error' : 'ok' })),
+      tokensIn: 0,
+      tokensOut: 0,
+      durationMs: runDuration,
+      errors: ok ? [] : [String(res.summary ?? 'failed')],
+    };
+    process.stdout.write(JSON.stringify(obj) + '\n');
+  } else {
+    // print mode: final answer text, or status if no text
+    process.stdout.write(String(res.summary && String(res.summary).trim() ? res.summary : (res.status ?? 'completed')) + '\n');
+  }
+  if (ok) process.exit(0);
+  if (res.status === 'partial') process.exit(2);
+  process.exit(1);
+}
+
+async function cmdDoctor(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length > 0) failUsage('Unexpected argument');
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  let ok = true;
+  // resolve store dir from config
+  let storeDir = dir;
+  try {
+    const cfg: any = readConfig(dir);
+    if (cfg?.persistence?.dir) storeDir = path.resolve(dir, cfg.persistence.dir);
+  } catch {
+    // ignore
+  }
+  // check 1: store dir writable
+  try {
+    fs.mkdirSync(storeDir, { recursive: true });
+    const testFile = path.join(storeDir, '.virca_write_test');
+    fs.writeFileSync(testFile, 'ok');
+    fs.unlinkSync(testFile);
+    process.stdout.write('store dir writable: ok\n');
+  } catch {
+    process.stdout.write('store dir writable: fail\n');
+    ok = false;
+  }
+  // load config + runtime
+  let runtime: any;
+  try {
+    let config: any = readConfig(dir) ?? (await import("@virca/config")).DEFAULT_CONFIG;
+    if (!config.org?.enabledDepartments || config.org.enabledDepartments.length === 0) {
+      config = { ...config, org: { enabledDepartments: [...CANONICAL_DEPARTMENTS] } };
+    }
+    runtime = createRuntime({ config });
+    seedOrganization({ runtime, departments: config.org.enabledDepartments });
+    const providerCfg = config?.providers?.provider;
+    if (providerCfg) {
+      let providerInstance: any;
+      if (providerCfg.kind === 'fake') {
+        const { createFakeProvider } = await import('@virca/providers');
+        providerInstance = createFakeProvider();
+      } else {
+        const { createOpenAIChatProvider } = await import('@virca/providers');
+        providerInstance = createOpenAIChatProvider({
+          id: 'provider',
+          name: 'provider',
+          baseUrl: providerCfg.baseUrl,
+          apiKeyEnv: providerCfg.apiKeyEnv,
+          modelDefaults: { model: providerCfg.model },
+        });
+      }
+      for (const dept of config.org.enabledDepartments) {
+        const capability = (DEPARTMENT_CAPABILITY as any)[dept] ?? 'process';
+        seedDemoCapability({ runtime, department: dept, capability, worker: `w-${String(dept).toLowerCase()}`, model: 'm', provider: providerCfg.kind, providerInstance });
+      }
+    } else {
+      process.stdout.write('provider: not configured (capability seeding skipped)\n');
+    }
+  } catch {
+    process.stdout.write('runtime bootstrap: fail\n');
+    process.exit(1);
+  }
+  // check org validates
+  try {
+    runtime.org.validate();
+    process.stdout.write('org tree validates: ok\n');
+  } catch {
+    process.stdout.write('org tree validates: fail\n');
+    ok = false;
+  }
+  // check capabilities map to active workers
+  try {
+    const caps = runtime.store.list('capabilities') as any[];
+    let allOk = true;
+    for (const cap of caps) {
+      const workers = runtime.workerRegistry.find(cap.capability ?? cap.name);
+      if (!workers || workers.length === 0) allOk = false;
+    }
+    // also check org departments have capabilities
+    if (allOk) process.stdout.write('capabilities map to active workers: ok\n');
+    else { process.stdout.write('capabilities map to active workers: fail\n'); ok = false; }
+  } catch {
+    process.stdout.write('capabilities map to active workers: fail\n');
+    ok = false;
+  }
+  process.exit(ok ? 0 : 1);
+}
+
+
+async function cmdApprovals(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length > 0) failUsage('Unexpected argument');
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  let config: any = readConfig(dir);
+  if (!config) config = { profile: 'development', persistence: { driver: 'file', dir: '.virca' }, logging: { level: 'info' }, limits: { maxTaskConcurrency: 1, maxQueueDepth: 100, defaultTimeoutMs: 60000 }, providers: {}, org: { enabledDepartments: [] } };
+  if (!config.org?.enabledDepartments || config.org.enabledDepartments.length === 0) config = { ...config, org: { enabledDepartments: [...CANONICAL_DEPARTMENTS] } };
+  const runtime = createRuntime({ config });
+  const now = Date.now();
+  const pending = runtime.approvals.list({ status: 'pending' });
+  for (const a of pending) {
+    const age = Math.max(0, Math.floor((now - a.createdAt) / 1000));
+    const dept = runtime.org?.get?.(a.requestedBy.id)?.name ?? a.requestedBy.id;
+    process.stdout.write(`${a.id} ${a.action} ${a.resource} ${dept} ${age}\\n`);
+  }
+  process.exit(0);
+}
+
+async function cmdApprove(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length !== 1) failUsage('Missing approval id');
+  const id = positional[0]!;
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const config: any = readConfig(dir) ?? (await import("@virca/config")).DEFAULT_CONFIG;
+  const runtime = createRuntime({ config });
+  try {
+    runtime.approvals.approve(id, { kind: 'user', id: 'user', capabilities: [] });
+  } catch (err) {
+    failError(err);
+  }
+  process.stdout.write(`approved ${id}\\n`);
+  process.exit(0);
+}
+
+async function cmdDeny(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length < 1 || positional.length > 2) failUsage('Missing approval id');
+  const id = positional[0]!;
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const config: any = readConfig(dir) ?? (await import("@virca/config")).DEFAULT_CONFIG;
+  const runtime = createRuntime({ config });
+  try {
+    runtime.approvals.deny(id, { kind: 'user', id: 'user', capabilities: [] });
+  } catch (err) {
+    failError(err);
+  }
+  process.stdout.write(`denied ${id}\\n`);
+  process.exit(0);
+}
+
+
+
+async function cmdVerify(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  if (positional.length !== 1) failUsage('Missing task id');
+  const taskId = positional[0]!;
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const config: any = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
+  const runtime = createRuntime({ config });
+  const { createVerifier } = await import('@virca/evidence');
+  const verifier = createVerifier({ store: runtime.store });
+  const result = verifier.verify({ taskId, requiredKinds: [] });
+  for (const c of result.checks) {
+    process.stdout.write(`${c.name}: ${c.status} - ${c.detail}\n`);
+  }
+  process.stdout.write(`status: ${result.status}\n`);
+  process.exit(result.status === 'passed' ? 0 : 1);
+}
+
+
+async function cmdRollback(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const config: any = readConfig(dir) ?? (await import('@virca/config')).DEFAULT_CONFIG;
+  const runtime = createRuntime({ config });
+  let taskId = positional[0];
+  if (flags.last) {
+    const tasks = runtime.taskStore.list();
+    if (tasks.length === 0) failUsage('No tasks available for rollback');
+    taskId = tasks[tasks.length - 1]!.id;
+  }
+  if (!taskId) failUsage('Missing task id');
+  const { rollbackTask } = await import('@virca/core');
+  const task = runtime.taskStore.get(taskId);
+  const root = (task as any)?.projectRoot || (task as any)?.cwd || dir;
+  const result = rollbackTask(root, taskId);
+  process.stdout.write(`restored: ${result.restored.join(', ') || '(none)'}\n`);
+  process.stdout.write(`removed: ${result.removed.join(', ') || '(none)'}\n`);
+  process.exit(0);
+}
+
+async function cmdInspect(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const sub = positional[0];
+  if (sub === 'list') {
+    const target = positional[1] ?? '.';
+    process.stdout.write(JSON.stringify(core.listDirectory(dir, target), null, 2) + '\n');
+  } else if (sub === 'glob') {
+    const pattern = positional[1] ?? '*';
+    process.stdout.write(JSON.stringify(core.globFiles(dir, pattern), null, 2) + '\n');
+  } else if (sub === 'grep') {
+    const pattern = positional[1] ?? '';
+    const opts = flags.glob ? { glob: String(flags.glob) } : {};
+    process.stdout.write(JSON.stringify(core.grepFiles(dir, pattern, opts), null, 2) + '\n');
+  } else {
+    let file = positional[0] ?? '';
+    if (file === 'read') file = positional[1] ?? '';
+    const offset = Number(flags.offset ?? 0);
+    const limit = Number(flags.limit ?? 200);
+    process.stdout.write(JSON.stringify(core.readFileRange(dir, file, offset, limit), null, 2) + '\n');
+  }
+  process.exit(0);
+}
+
+async function cmdMap(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const tokens = Number(flags.tokens ?? flags.t ?? 1024);
+  const map = core.getRepoMap({ root: dir, tokens });
+  if (flags.json) {
+    process.stdout.write(JSON.stringify({ files: map.files.length, tokens: map.tokens, text: map.text }, null, 2) + '\n');
+  } else {
+    process.stdout.write(map.text + '\n');
+  }
+  process.exit(0);
+}
+
+async function cmdUndo(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const cs = core.getLastChangeSet(dir);
+  if (!cs) { process.stderr.write('nothing to undo\n'); process.exit(1); }
+  const files = cs.files.map((f: any) => f.path);
+  if (core.hasForeignChanges(dir, files)) { process.stderr.write('refusing to undo: working tree has changes the agent did not make\n'); process.exit(1); }
+  const restored = core.applyUndo(dir, cs);
+  core.markUndone(dir, cs.id);
+  process.stdout.write('undone: ' + restored.join(', ') + '\n');
+  process.exit(0);
+}
+
+async function cmdRedo(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const cs = core.getLastUndoneChangeSet(dir);
+  if (!cs) { process.stderr.write('nothing to redo\n'); process.exit(1); }
+  const restored = core.applyRedo(dir, cs);
+  core.markRedone(dir, cs.id);
+  process.stdout.write('redone: ' + restored.join(', ') + '\n');
+  process.exit(0);
+}
+
+async function cmdAutoCommit(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const setting = positional[0];
+  const settingsPath = path.join(dir, '.virca', 'settings.json');
+  let settings: any = {};
+  try {
+    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  } catch {
+    // Missing or invalid optional settings fall back to defaults.
+  }
+  if (setting === 'on') settings.autoCommit = true;
+  else if (setting === 'off') settings.autoCommit = false;
+  else if (setting === undefined) {
+    process.stdout.write('auto-commit: ' + (settings.autoCommit ? 'on' : 'off') + '\n');
+    process.exit(0);
+  } else {
+    process.stderr.write('usage: virCA auto-commit [on|off]\n'); process.exit(64);
+  }
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+  // also update auth if present
+  try {
+    const authPath = path.join(dir, '.virCA', 'auth.json');
+    const auth = JSON.parse(fs.readFileSync(authPath, 'utf8'));
+    auth.autoCommit = settings.autoCommit;
+    fs.writeFileSync(authPath, JSON.stringify(auth, null, 2));
+  } catch {
+    // The optional auth settings file may not exist or may be read-only.
+  }
+  process.stdout.write('auto-commit: ' + (settings.autoCommit ? 'on' : 'off') + '\n');
+  process.exit(0);
+}
+
+async function cmdCommands(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const cmds = core.discoverCommands(dir);
+  if (cmds.length === 0) { process.stdout.write('No custom commands found.\n'); process.exit(0); }
+  for (const c of cmds) {
+    process.stdout.write(`${c.name}\t${c.description}${c.argumentHint ? ' ' + c.argumentHint : ''}${c.mode ? ' [' + c.mode + ']' : ''}\n`);
+  }
+  process.exit(0);
+}
+
+async function cmdSession(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const sub = positional[0] || 'list';
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const sessionsDir = path.join(dir, '.virCA', 'sessions');
+  if (sub === 'list') {
+    const files = (() => {
+      try {
+        return fs.readdirSync(sessionsDir).filter((f: string) => f.endsWith('.json'));
+      } catch {
+        return [];
+      }
+    })();
+    for (const f of files) {
+      try {
+        const session = JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')) as { id?: string; parent?: string; name?: string };
+        process.stdout.write(`${session.id ?? ''}\\t${session.parent ? 'parent=' + session.parent : ''}\\t${session.name || ''}\\n`);
+      } catch {
+        // Ignore unreadable session files and continue listing valid sessions.
+      }
+    }
+    process.exit(0);
+  }
+  if (sub === 'export') {
+    const id = positional[1];
+    if (!id) failUsage('Missing session id');
+    const format = String(flags.format ?? 'md');
+    let s: any = null;
+    try { s = JSON.parse(fs.readFileSync(path.join(sessionsDir, id + '.json'), 'utf8')); } catch { process.stderr.write('session not found\n'); process.exit(1); }
+    const msgs = Array.isArray(s.messages) ? s.messages : [];
+    if (format === 'json') { process.stdout.write(JSON.stringify(s, null, 2) + '\n'); process.exit(0); }
+    if (format === 'md') {
+      let md = '# Session ' + id + '\n\n';
+      for (const m of msgs) { md += '## ' + (m.role || 'msg') + '\n\n' + (m.text || m.content || '') + '\n\n'; if (m.toolCalls) for (const t of m.toolCalls) md += '> tool: ' + t.name + '\n\n'; }
+      process.stdout.write(md); process.exit(0);
+    }
+    if (format === 'html') {
+      let body = '';
+      for (const m of msgs) { body += '<div class="msg"><b>' + (m.role || 'msg') + '</b><pre>' + String(m.text || m.content || '').replace(/</g, '&lt;') + '</pre></div>\n'; }
+      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Session</title><style>body{font-family:sans-serif;max-width:800px;margin:20px auto;padding:0 20px;}pre{white-space:pre-wrap;background:#f4f4f4;padding:10px;border-radius:6px;}.msg{margin:12px 0;}</style></head><body>' + body + '</body></html>';
+      process.stdout.write(html); process.exit(0);
+    }
+    failUsage('Unknown format: ' + format);
+  }
+  failUsage('Unknown session subcommand: ' + sub);
+}
+
+async function cmdMcp(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const sub = positional[0] || 'list';
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  if (sub === 'list') {
+    const statuses = await core.startMcpServers(dir);
+    if (statuses.length === 0) { process.stdout.write('No MCP servers configured.\n'); process.exit(0); }
+    for (const s of statuses) {
+      process.stdout.write(`${s.name}\t${s.status}\t${s.tools.length} tools${s.error ? '  (' + s.error + ')' : ''}\n`);
+      for (const t of s.tools) process.stdout.write(`  - ${t.name}${t.description ? ': ' + t.description : ''}\n`);
+    }
+    process.exit(0);
+  }
+  if (sub === 'test') {
+    const name = positional[1];
+    if (!name) failUsage('Missing server name');
+    const cfgs = core.loadMcpConfig(dir);
+    const cfg = cfgs.find((c: any) => c.name === name);
+    if (!cfg) { process.stderr.write('unknown server: ' + name + '\n'); process.exit(1); }
+    const status = await core.connectMcpServer(cfg);
+    process.stdout.write(`${status.name}\t${status.status}\t${status.tools.length} tools${status.error ? '  (' + status.error + ')' : ''}\n`);
+    for (const t of status.tools) process.stdout.write(`  - ${t.name}${t.description ? ': ' + t.description : ''}\n`);
+    process.exit(status.status === 'connected' ? 0 : 1);
+  }
+  failUsage('Unknown mcp subcommand: ' + sub);
+}
+
+async function cmdProviders(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const q = String(flags.search ?? flags.q ?? '').toLowerCase().trim();
+  const cat = String(flags.category ?? flags.cat ?? 'All');
+  const limit = flags.limit ? Number(flags.limit) : 40;
+  let items: any[] = (PROVIDER_CATALOG as any[]);
+  if (cat && cat !== 'All') items = items.filter((p: any) => p.category === cat);
+  if (q) items = items.filter((p: any) => [p.id, p.name, p.alias].some((v: any) => String(v ?? '').toLowerCase().includes(q)));
+  const out = items.slice(0, limit).map((p: any) => ({ id: p.id, name: p.name, category: p.category, website: p.website, baseUrl: p.baseUrl }));
+  process.stdout.write(JSON.stringify({ total: items.length, providers: out }, null, 2) + '\n');
+  process.exit(0);
+}
+
+async function cmdPreview(argv: string[]) {
+  const { flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const stop = !!flags.stop;
+  if (stop) {
+    process.stdout.write('stop requested\n');
+    process.exit(0);
+  }
+  const port = flags.port ? Number(flags.port) : undefined;
+  const session = await core.startPreview(dir, { port, timeoutMs: 20000 });
+  process.stdout.write(`url: ${session.url}\n`);
+  process.stdout.write(`pid: ${session.pid}\n`);
+  process.exit(0);
+}
+
+async function cmdScreenshot(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const url = positional[0];
+  if (!url) failUsage('Missing url');
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const out = flags.out ? String(flags.out) : undefined;
+  const core: any = await import('@virca/core');
+  const result = await core.captureScreenshot(url, { root: dir, out });
+  if (result.available) {
+    process.stdout.write(`screenshot: ${result.path}\n`);
+    process.exit(0);
+  }
+  process.stdout.write(`${result.message}\n`);
+  process.exit(1);
+}
+
+async function cmdAsset(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const sub = positional[0];
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const auth: any = (await import('node:fs')).readFileSync((await import('node:os')).homedir() + '/.virCA/auth.json', 'utf8');
+  let parsed: any = null;
+  try { parsed = JSON.parse(auth); } catch { parsed = null; }
+  const provider = (parsed?.providers ?? []).find((x: any) => x.id === parsed?.activeProviderId) ?? (parsed?.providers ?? [])[0];
+  const core: any = await import('@virca/core');
+  if (sub === 'image') {
+    const prompt = positional.slice(1).join(' ') || positional[1] || '';
+    const out = flags.out ? String(flags.out) : `assets/image-${Date.now()}.png`;
+    const result = await core.generateImage({ baseUrl: provider?.baseUrl, apiKey: provider?.apiKey, prompt, model: flags.model ? String(flags.model) : provider?.model, size: flags.size ? String(flags.size) : undefined, root: dir, out });
+    process.stdout.write(`image: ${result.path} (${result.bytes} bytes)\n`);
+    process.exit(0);
+  }
+  if (sub === 'speech') {
+    const text = positional.slice(1).join(' ') || positional[1] || '';
+    const out = flags.out ? String(flags.out) : `assets/speech-${Date.now()}.mp3`;
+    const result = await core.generateSpeech({ baseUrl: provider?.baseUrl, apiKey: provider?.apiKey, text, model: flags.model ? String(flags.model) : provider?.model, voice: flags.voice ? String(flags.voice) : undefined, root: dir, out });
+    process.stdout.write(`speech: ${result.path} (${result.bytes} bytes)\n`);
+    process.exit(0);
+  }
+  failUsage('Usage: virCA asset <image|speech> ...');
+}
+
+async function cmdJob(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const sub = positional[0];
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  if (sub === 'start') {
+    const command = positional.slice(1).join(' ');
+    const job = core.startJob(dir, command, { timeoutMs: flags.timeout ? Number(flags.timeout) : undefined });
+    process.stdout.write(`job: ${job.id} pid ${job.pid}\n`);
+    process.exit(0);
+  }
+  if (sub === 'list') {
+    const jobs = core.listJobs(dir);
+    process.stdout.write(JSON.stringify(jobs, null, 2) + '\n');
+    process.exit(0);
+  }
+  if (sub === 'status') {
+    const job = core.getJob(dir, positional[1]);
+    process.stdout.write(JSON.stringify(job, null, 2) + '\n');
+    process.exit(0);
+  }
+  if (sub === 'logs') {
+    const result = core.jobLogs(dir, positional[1], flags.lines ? Number(flags.lines) : 200);
+    process.stdout.write(result.lines.join('\n') + '\n');
+    process.exit(0);
+  }
+  if (sub === 'stop') {
+    const job = core.stopJob(dir, positional[1]);
+    process.stdout.write(`stopped: ${job.id}\n`);
+    process.exit(0);
+  }
+  failUsage('Usage: virCA job <start|list|status|logs|stop> ...');
+}
+
+async function cmdResume(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const taskstore: any = await import('@virca/taskstore');
+  const persistence: any = await import('@virca/persistence');
+  let cfg: any = readConfig(dir);
+  if (!cfg) cfg = { persistence: { driver: 'file', dir: '.virca' } };
+  const storeDir = path.resolve(dir, cfg?.persistence?.dir || '.virca');
+  const store = taskstore.createTaskStore({ store: persistence.createFileStore({ dir: storeDir }) });
+  const taskId = positional[0];
+  if (!taskId) {
+    const tasks = store.list ? store.list() : [];
+    const resumable = tasks.filter((t: any) => t.resumable && t.status !== 'completed');
+    process.stdout.write(JSON.stringify(resumable, null, 2) + '\n');
+    process.exit(0);
+  }
+  const task = store.get(taskId);
+  if (!task) {
+    process.stderr.write('Task not found\n');
+    process.exit(1);
+  }
+  const dryRun = !!(flags.status || flags['dry-run'] || flags.dryRun || flags.dry);
+  const state = core.resumeTask(store, taskId, { status: dryRun });
+  if (state.completed && !dryRun) {
+    process.stdout.write('Task already completed.\n');
+    process.exit(0);
+  }
+  if (dryRun) {
+    process.stdout.write(JSON.stringify(state, null, 2) + '\n');
+    process.exit(0);
+  }
+  // attempt real continuation using a runtime when possible
+  try {
+    const { createRuntime } = await import('@virca/runtime');
+    const { createDepartmentRuntime } = await import('@virca/department');
+    let config: any = readConfig(dir);
+    if (!config) config = { profile: 'test', persistence: { driver: 'file', dir: '.virca' }, logging: { level: 'info' }, limits: { maxTaskConcurrency: 1, maxQueueDepth: 100, defaultTimeoutMs: 60000 }, providers: {}, org: { enabledDepartments: [] } };
+    if (!config.org?.enabledDepartments || config.org.enabledDepartments.length === 0) config = { ...config, org: { enabledDepartments: [...CANONICAL_DEPARTMENTS] } };
+    const providerCfg = config?.providers?.provider;
+    const runtime = createRuntime({ config });
+    seedOrganization({ runtime, departments: config.org.enabledDepartments });
+    if (providerCfg) {
+      let providerInstance: any;
+      if (providerCfg.kind === 'fake') {
+        const { createFakeProvider } = await import('@virca/providers');
+        providerInstance = createFakeProvider();
+      } else {
+        const { createOpenAIChatProvider } = await import('@virca/providers');
+        providerInstance = createOpenAIChatProvider({ id: 'provider', name: 'provider', baseUrl: providerCfg.baseUrl, apiKeyEnv: providerCfg.apiKeyEnv, modelDefaults: { model: providerCfg.model } });
+      }
+      for (const dept of config.org.enabledDepartments) {
+        const capability = (DEPARTMENT_CAPABILITY as any)[dept] ?? 'process';
+        seedDemoCapability({ runtime, department: dept, capability, worker: `w-${String(dept).toLowerCase()}`, model: 'm', provider: providerCfg.kind, providerInstance });
+      }
+    }
+    const dr = createDepartmentRuntime({ org: runtime.org, catalog: runtime.capabilityCatalog, workers: runtime.workerRegistry, engine: runtime.workerEngine, tasks: store as any, store: runtime.store, audit: runtime.audit, clock: runtime.clock, policy: runtime.policy, approvals: runtime.approvals });
+    // use file store for tasks instead of runtime's in-memory store
+    const result = await dr.resume(taskId);
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    process.exit(0);
+  } catch {
+    process.stdout.write(JSON.stringify(state, null, 2) + '\n');
+    process.exit(0);
+  }
+}
+
+async function cmdGit(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const sub = positional[0];
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  if (sub === 'status') {
+    process.stdout.write(JSON.stringify(core.gitStatus(dir), null, 2) + '\n');
+    process.exit(0);
+  }
+  if (sub === 'diff') {
+    process.stdout.write(core.gitDiff(dir, { staged: flags.staged }).stdout + '\n');
+    process.exit(0);
+  }
+  if (sub === 'log') {
+    process.stdout.write(core.gitLog(dir, { limit: flags.limit ? Number(flags.limit) : 10 }).stdout + '\n');
+    process.exit(0);
+  }
+  if (sub === 'commit') {
+    const mIndex = argv.indexOf('-m');
+    const message = mIndex >= 0 ? argv[mIndex+1] : positional.slice(1).join(' ');
+    const res = core.gitCommit(dir, String(message));
+    process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    process.exit(0);
+  }
+  if (sub === 'branch') {
+    if (positional[1] === 'create') {
+      const res = core.gitCreateBranch(dir, positional[2]);
+      process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    } else if (positional[1] === 'switch') {
+      const res = core.gitSwitchBranch(dir, positional[2]);
+      process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    } else {
+      process.stdout.write(core.gitBranch(dir).stdout + '\n');
+    }
+    process.exit(0);
+  }
+  failUsage('Usage: virCA git <status|diff|log|commit|branch> ...');
+}
+
+async function cmdInstall(argv: string[]) {
+  const { positional, flags } = parseArgs(argv);
+  const dir = path.resolve(String(flags.dir ?? process.cwd()));
+  const core: any = await import('@virca/core');
+  const res = core.installPackages(dir, positional, {});
+  process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+  process.exit(res.success ? 0 : 1);
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  if (argv[0] === '--version' || argv[0] === '-v') {
+    process.stdout.write(VERSION + '\n');
+    process.exit(0);
+  }
+  if (argv[0] === '--help' || argv[0] === '-h') {
+    process.stdout.write(usage() + '\n');
+    process.exit(0);
+  }
+  if (argv.length === 0) {
+    const { runWebServer } = await import('./web.js');
+    const portFlag = argv.includes('--port') ? Number(argv[argv.indexOf('--port')+1]) : undefined;
+    await runWebServer({ port: portFlag, dir: process.cwd() } as any);
+    return;
+  }
+  const { cmd } = parseArgs(argv);
+  if (cmd === undefined || cmd === 'help') {
+    process.stdout.write(usage() + '\n');
+    process.exit(0);
+  }
+  if (cmd === 'version') {
+    process.stdout.write(VERSION + '\n');
+    process.exit(0);
+  }
+  try {
+    if (cmd === 'init') await cmdInit(argv);
+    else if (cmd === 'status') await cmdStatus(argv);
+    else if (cmd === 'run') await cmdRun(argv);
+    else if (cmd === 'doctor') await cmdDoctor(argv);
+    else if (cmd === 'approvals') await cmdApprovals(argv);
+    else if (cmd === 'approve') await cmdApprove(argv);
+    else if (cmd === 'deny') await cmdDeny(argv);
+    else if (cmd === 'verify') await cmdVerify(argv);
+    else if (cmd === 'rollback') await cmdRollback(argv);
+    else if (cmd === 'inspect') await cmdInspect(argv);
+    else if (cmd === 'map') await cmdMap(argv);
+    else if (cmd === 'undo') await cmdUndo(argv);
+    else if (cmd === 'redo') await cmdRedo(argv);
+    else if (cmd === 'auto-commit') await cmdAutoCommit(argv);
+    else if (cmd === 'commands') await cmdCommands(argv);
+    else if (cmd === 'mcp') await cmdMcp(argv);
+    else if (cmd === 'session') await cmdSession(argv);
+    else if (cmd === 'preview') await cmdPreview(argv);
+    else if (cmd === 'screenshot') await cmdScreenshot(argv);
+    else if (cmd === 'asset') await cmdAsset(argv);
+    else if (cmd === 'job') await cmdJob(argv);
+    else if (cmd === 'resume') await cmdResume(argv);
+    else if (cmd === 'git') await cmdGit(argv);
+    else if (cmd === 'install') await cmdInstall(argv);
+    else if (cmd === 'providers') await cmdProviders(argv);
+    else if (cmd === 'web') { const { flags } = parseArgs(argv); const { runWebServer } = await import('./web.js'); await runWebServer({ dir: flags.dir ? path.resolve(String(flags.dir)) : process.cwd(), port: flags.port ? Number(flags.port) : undefined } as any); }
+    else if (cmd === 'tui') { const { flags } = parseArgs(argv); const { runTui } = await import('./tui.js'); await runTui({ dir: flags.dir ? path.resolve(String(flags.dir)) : process.cwd() } as any); }
+    else failUsage(`Unknown command: ${cmd}`);
+  } catch (err) {
+    failError(err);
+  }
+}
+
+main().catch(failError);

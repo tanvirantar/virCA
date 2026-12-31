@@ -1,0 +1,383 @@
+import { VirError } from '@virca/core';
+import { isSensitiveKey } from '@virca/contracts';
+import type { AppConfig, PersistenceConfig, LoggingConfig, ProviderConfig, ProvidersConfig, SecurityConfig } from './schema.js';
+import { DEFAULT_CONFIG } from './defaults.js';
+
+const ALLOWED_TOP_KEYS = new Set([
+  'profile',
+  'persistence',
+  'logging',
+  'limits',
+  'providers',
+  'org',
+  'projectRoot',
+  'security',
+]);
+const ALLOWED_SECURITY_KEYS = new Set(['severityThreshold', 'exclusions']);
+const ALLOWED_PERSISTENCE_KEYS = new Set(['driver', 'dir']);
+const ALLOWED_LOGGING_KEYS = new Set(['level']);
+const ALLOWED_LIMITS_KEYS = new Set(['maxTaskConcurrency', 'maxQueueDepth', 'defaultTimeoutMs']);
+const ALLOWED_PROVIDERS_KEYS = new Set(['defaultProviderId', 'provider']);
+const ALLOWED_PROVIDER_BLOCK_KEYS = new Set(['kind', 'baseUrl', 'model', 'apiKeyEnv']);
+const ALLOWED_ORG_KEYS = new Set(['enabledDepartments']);
+
+const PROFILES = new Set(['development', 'test', 'production']);
+const DRIVERS = new Set(['memory', 'file']);
+const LEVELS = new Set(['debug', 'info', 'warn', 'error']);
+
+function fail(message: string): never {
+  throw new VirError(message, {
+    code: 'INVALID_CONFIG',
+    category: 'validation',
+    retryable: false,
+  });
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function rejectUnknownKeys(obj: Record<string, unknown>, allowed: Set<string>, ctx: string): void {
+  for (const key of Object.keys(obj)) {
+    if (isSensitiveKey(key)) {
+      fail(`${ctx} contains a prohibited sensitive field`);
+    }
+    if (!allowed.has(key)) {
+      fail(`${ctx} contains unknown field`);
+    }
+  }
+}
+
+function rejectUnknownProviderKeys(obj: Record<string, unknown>, ctx: string): void {
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_PROVIDER_BLOCK_KEYS.has(key)) {
+      fail(`${ctx} contains unknown field`);
+    }
+  }
+}
+
+function validateString(value: unknown, ctx: string): string {
+  if (typeof value !== 'string') fail(`${ctx} must be a string`);
+  return value;
+}
+
+function validatePositiveInt(value: unknown, ctx: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    fail(`${ctx} must be a positive integer`);
+  }
+  return value;
+}
+
+function validateStringArray(value: unknown, ctx: string): string[] {
+  if (!Array.isArray(value)) fail(`${ctx} must be an array of strings`);
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') fail(`${ctx} must contain only strings`);
+    out.push(item);
+  }
+  return out;
+}
+
+function validateConfig(candidate: unknown): AppConfig {
+  if (!isPlainObject(candidate)) fail('Config must be a plain object');
+  rejectUnknownKeys(candidate, ALLOWED_TOP_KEYS, 'Config');
+
+  // profile
+  const profileRaw = candidate['profile'];
+  if (profileRaw === undefined) fail('Config requires profile');
+  if (typeof profileRaw !== 'string' || !PROFILES.has(profileRaw)) {
+    fail('Config.profile must be a valid profile');
+  }
+  const profile = profileRaw as AppConfig['profile'];
+
+  // persistence
+  const persistenceRaw = candidate['persistence'];
+  if (!isPlainObject(persistenceRaw)) fail('Config.persistence must be a plain object');
+  rejectUnknownKeys(persistenceRaw, ALLOWED_PERSISTENCE_KEYS, 'Config.persistence');
+  const driverRaw = persistenceRaw['driver'];
+  if (typeof driverRaw !== 'string' || !DRIVERS.has(driverRaw)) {
+    fail('Config.persistence.driver must be a valid driver');
+  }
+  const dirRaw = persistenceRaw['dir'];
+  if (typeof dirRaw !== 'string') fail('Config.persistence.dir must be a string');
+  const persistence = Object.freeze({
+    driver: driverRaw as PersistenceConfig['driver'],
+    dir: dirRaw,
+  });
+
+  // logging
+  const loggingRaw = candidate['logging'];
+  if (!isPlainObject(loggingRaw)) fail('Config.logging must be a plain object');
+  rejectUnknownKeys(loggingRaw, ALLOWED_LOGGING_KEYS, 'Config.logging');
+  const levelRaw = loggingRaw['level'];
+  if (typeof levelRaw !== 'string' || !LEVELS.has(levelRaw)) {
+    fail('Config.logging.level must be a valid level');
+  }
+  const logging = Object.freeze({ level: levelRaw as LoggingConfig['level'] });
+
+  // limits
+  const limitsRaw = candidate['limits'];
+  if (!isPlainObject(limitsRaw)) fail('Config.limits must be a plain object');
+  rejectUnknownKeys(limitsRaw, ALLOWED_LIMITS_KEYS, 'Config.limits');
+  const maxTaskConcurrency = validatePositiveInt(
+    limitsRaw['maxTaskConcurrency'],
+    'Config.limits.maxTaskConcurrency',
+  );
+  const maxQueueDepth = validatePositiveInt(limitsRaw['maxQueueDepth'], 'Config.limits.maxQueueDepth');
+  const defaultTimeoutMs = validatePositiveInt(
+    limitsRaw['defaultTimeoutMs'],
+    'Config.limits.defaultTimeoutMs',
+  );
+  const limits = Object.freeze({ maxTaskConcurrency, maxQueueDepth, defaultTimeoutMs });
+
+  // providers
+  const providersRaw = candidate['providers'];
+  if (!isPlainObject(providersRaw)) fail('Config.providers must be a plain object');
+  rejectUnknownKeys(providersRaw, ALLOWED_PROVIDERS_KEYS, 'Config.providers');
+  let defaultProviderId: string | undefined;
+  if (providersRaw['defaultProviderId'] !== undefined) {
+    defaultProviderId = validateString(
+      providersRaw['defaultProviderId'],
+      'Config.providers.defaultProviderId',
+    );
+  }
+  let provider: ProviderConfig | undefined;
+  if (providersRaw['provider'] !== undefined) {
+    const providerRaw = providersRaw['provider'];
+    if (!isPlainObject(providerRaw)) fail('Config.providers.provider must be a plain object');
+    rejectUnknownProviderKeys(providerRaw, 'Config.providers.provider');
+    const kindRaw = providerRaw['kind'];
+    if (kindRaw !== 'fake' && kindRaw !== 'openai-compatible') {
+      fail('Config.providers.provider.kind must be fake or openai-compatible');
+    }
+    const kind = kindRaw as ProviderConfig['kind'];
+    let baseUrl: string | undefined;
+    if (providerRaw['baseUrl'] !== undefined) {
+      baseUrl = validateString(providerRaw['baseUrl'], 'Config.providers.provider.baseUrl');
+    }
+    let model: string | undefined;
+    if (providerRaw['model'] !== undefined) {
+      model = validateString(providerRaw['model'], 'Config.providers.provider.model');
+    }
+    let apiKeyEnv: string | undefined;
+    if (providerRaw['apiKeyEnv'] !== undefined) {
+      apiKeyEnv = validateString(providerRaw['apiKeyEnv'], 'Config.providers.provider.apiKeyEnv');
+    }
+    if (kind === 'openai-compatible') {
+      if (!baseUrl) fail('Config.providers.provider.baseUrl is required for openai-compatible');
+      if (!apiKeyEnv) fail('Config.providers.provider.apiKeyEnv is required for openai-compatible');
+    }
+    const providerObj: Record<string, unknown> = { kind };
+    if (baseUrl !== undefined) providerObj['baseUrl'] = baseUrl;
+    if (model !== undefined) providerObj['model'] = model;
+    if (apiKeyEnv !== undefined) providerObj['apiKeyEnv'] = apiKeyEnv;
+    provider = Object.freeze(providerObj) as unknown as ProviderConfig;
+  }
+  const providersObj: Record<string, unknown> = {};
+  if (defaultProviderId !== undefined) providersObj['defaultProviderId'] = defaultProviderId;
+  if (provider !== undefined) providersObj['provider'] = provider;
+  const providers = Object.freeze(providersObj) as ProvidersConfig;
+
+  // org
+  const orgRaw = candidate['org'];
+  if (!isPlainObject(orgRaw)) fail('Config.org must be a plain object');
+  rejectUnknownKeys(orgRaw, ALLOWED_ORG_KEYS, 'Config.org');
+  const enabledDepartments = validateStringArray(
+    orgRaw['enabledDepartments'],
+    'Config.org.enabledDepartments',
+  );
+  const org = Object.freeze({ enabledDepartments: Object.freeze(enabledDepartments) });
+
+  let projectRoot: string | undefined;
+  if (candidate['projectRoot'] !== undefined) {
+    projectRoot = validateString(candidate['projectRoot'], 'Config.projectRoot');
+  }
+
+  let security: SecurityConfig | undefined;
+  if (candidate['security'] !== undefined) {
+    if (!isPlainObject(candidate['security'])) fail('Config.security must be a plain object');
+    rejectUnknownKeys(candidate['security'] as Record<string, unknown>, ALLOWED_SECURITY_KEYS, 'Config.security');
+    const s = candidate['security'] as Record<string, unknown>;
+    const obj: Record<string, unknown> = {};
+    if (s['severityThreshold'] !== undefined) {
+      const v = s['severityThreshold'];
+      if (typeof v !== 'string' || !['low', 'medium', 'high', 'critical'].includes(v)) {
+        fail('Config.security.severityThreshold must be a valid severity');
+      }
+      obj['severityThreshold'] = v;
+    }
+    if (s['exclusions'] !== undefined) {
+      obj['exclusions'] = Object.freeze(validateStringArray(s['exclusions'], 'Config.security.exclusions'));
+    }
+    security = Object.freeze(obj) as unknown as SecurityConfig;
+  }
+
+  const resultObj: Record<string, unknown> = {
+    profile,
+    persistence,
+    logging,
+    limits,
+    providers,
+    org,
+  };
+  if (projectRoot !== undefined) resultObj['projectRoot'] = projectRoot;
+  if (security !== undefined) resultObj['security'] = security;
+  const result: AppConfig = Object.freeze(resultObj) as unknown as AppConfig;
+  return result;
+}
+
+function deepMerge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (isPlainObject(value) && isPlainObject(out[key])) {
+      out[key] = deepMerge(out[key] as Record<string, unknown>, value as Record<string, unknown>);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function applyEnv(base: Record<string, unknown>, env: Record<string, string | undefined>): Record<string, unknown> {
+  const out = deepMerge(base, {});
+  // persistence
+  const p: Record<string, unknown> = isPlainObject(out['persistence']) ? { ...(out['persistence'] as Record<string, unknown>) } : {};
+  if (env['VIRCA_PROFILE'] !== undefined && env['VIRCA_PROFILE'] !== '') {
+    out['profile'] = env['VIRCA_PROFILE'];
+  }
+  if (env['VIRCA_PERSISTENCE_DRIVER'] !== undefined && env['VIRCA_PERSISTENCE_DRIVER'] !== '') {
+    p['driver'] = env['VIRCA_PERSISTENCE_DRIVER'];
+  }
+  if (env['VIRCA_PERSISTENCE_DIR'] !== undefined) {
+    p['dir'] = env['VIRCA_PERSISTENCE_DIR'];
+  }
+  if (Object.keys(p).length > 0) out['persistence'] = deepMerge(out['persistence'] as Record<string, unknown>, p);
+  // logging
+  if (env['VIRCA_LOGGING_LEVEL'] !== undefined && env['VIRCA_LOGGING_LEVEL'] !== '') {
+    const l: Record<string, unknown> = isPlainObject(out['logging']) ? { ...(out['logging'] as Record<string, unknown>) } : {};
+    l['level'] = env['VIRCA_LOGGING_LEVEL'];
+    out['logging'] = deepMerge(out['logging'] as Record<string, unknown>, l);
+  }
+  // limits
+  const lim: Record<string, unknown> = isPlainObject(out['limits']) ? { ...(out['limits'] as Record<string, unknown>) } : {};
+  if (env['VIRCA_MAX_TASK_CONCURRENCY'] !== undefined && env['VIRCA_MAX_TASK_CONCURRENCY'] !== '') {
+    const n = Number(env['VIRCA_MAX_TASK_CONCURRENCY']);
+    lim['maxTaskConcurrency'] = n;
+  }
+  if (env['VIRCA_MAX_QUEUE_DEPTH'] !== undefined && env['VIRCA_MAX_QUEUE_DEPTH'] !== '') {
+    const n = Number(env['VIRCA_MAX_QUEUE_DEPTH']);
+    lim['maxQueueDepth'] = n;
+  }
+  if (env['VIRCA_DEFAULT_TIMEOUT_MS'] !== undefined && env['VIRCA_DEFAULT_TIMEOUT_MS'] !== '') {
+    const n = Number(env['VIRCA_DEFAULT_TIMEOUT_MS']);
+    lim['defaultTimeoutMs'] = n;
+  }
+  if (Object.keys(lim).length > 0) out['limits'] = deepMerge(out['limits'] as Record<string, unknown>, lim);
+  // providers
+  if (env['VIRCA_DEFAULT_PROVIDER_ID'] !== undefined) {
+    const prov: Record<string, unknown> = isPlainObject(out['providers']) ? { ...(out['providers'] as Record<string, unknown>) } : {};
+    prov['defaultProviderId'] = env['VIRCA_DEFAULT_PROVIDER_ID'];
+    out['providers'] = deepMerge(out['providers'] as Record<string, unknown>, prov);
+  }
+  // org
+  if (env['VIRCA_ENABLED_DEPARTMENTS'] !== undefined) {
+    const org: Record<string, unknown> = isPlainObject(out['org']) ? { ...(out['org'] as Record<string, unknown>) } : {};
+    org['enabledDepartments'] = env['VIRCA_ENABLED_DEPARTMENTS']
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    out['org'] = deepMerge(out['org'] as Record<string, unknown>, org);
+  }
+  return out;
+}
+
+export interface LoadConfigOptions {
+  env?: Record<string, string | undefined>;
+  file?: unknown;
+  overrides?: Partial<AppConfig>;
+}
+
+export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
+  const { env, file, overrides } = options;
+
+  // Validate env shape
+  if (env !== undefined) {
+    if (!isPlainObject(env)) fail('env must be a plain object');
+    for (const v of Object.values(env)) {
+      if (v !== undefined && typeof v !== 'string') fail('env values must be strings or undefined');
+    }
+  }
+  // Validate file shape + unknown keys
+  if (file !== undefined) {
+    if (!isPlainObject(file)) fail('file config must be a plain object');
+    rejectUnknownKeys(file, ALLOWED_TOP_KEYS, 'file config');
+    if (isPlainObject(file['persistence'])) {
+      rejectUnknownKeys(file['persistence'] as Record<string, unknown>, ALLOWED_PERSISTENCE_KEYS, 'file config.persistence');
+    }
+    if (isPlainObject(file['logging'])) {
+      rejectUnknownKeys(file['logging'] as Record<string, unknown>, ALLOWED_LOGGING_KEYS, 'file config.logging');
+    }
+    if (isPlainObject(file['limits'])) {
+      rejectUnknownKeys(file['limits'] as Record<string, unknown>, ALLOWED_LIMITS_KEYS, 'file config.limits');
+    }
+    if (isPlainObject(file['providers'])) {
+      rejectUnknownKeys(file['providers'] as Record<string, unknown>, ALLOWED_PROVIDERS_KEYS, 'file config.providers');
+      const prov = (file['providers'] as Record<string, unknown>)['provider'];
+      if (prov !== undefined) {
+        if (!isPlainObject(prov)) fail('file config.providers.provider must be a plain object');
+        rejectUnknownProviderKeys(prov as Record<string, unknown>, 'file config.providers.provider');
+      }
+    }
+    if (isPlainObject(file['org'])) {
+      rejectUnknownKeys(file['org'] as Record<string, unknown>, ALLOWED_ORG_KEYS, 'file config.org');
+    }
+  }
+  // Validate overrides shape + unknown keys
+  if (overrides !== undefined) {
+    if (!isPlainObject(overrides)) fail('overrides must be a plain object');
+    rejectUnknownKeys(overrides as Record<string, unknown>, ALLOWED_TOP_KEYS, 'overrides');
+    const o = overrides as Record<string, unknown>;
+    if (isPlainObject(o['persistence'])) {
+      rejectUnknownKeys(o['persistence'] as Record<string, unknown>, ALLOWED_PERSISTENCE_KEYS, 'overrides.persistence');
+    }
+    if (isPlainObject(o['logging'])) {
+      rejectUnknownKeys(o['logging'] as Record<string, unknown>, ALLOWED_LOGGING_KEYS, 'overrides.logging');
+    }
+    if (isPlainObject(o['limits'])) {
+      rejectUnknownKeys(o['limits'] as Record<string, unknown>, ALLOWED_LIMITS_KEYS, 'overrides.limits');
+    }
+    if (isPlainObject(o['providers'])) {
+      rejectUnknownKeys(o['providers'] as Record<string, unknown>, ALLOWED_PROVIDERS_KEYS, 'overrides.providers');
+      const prov = (o['providers'] as Record<string, unknown>)['provider'];
+      if (prov !== undefined) {
+        if (!isPlainObject(prov)) fail('overrides.providers.provider must be a plain object');
+        rejectUnknownProviderKeys(prov as Record<string, unknown>, 'overrides.providers.provider');
+      }
+    }
+    if (isPlainObject(o['org'])) {
+      rejectUnknownKeys(o['org'] as Record<string, unknown>, ALLOWED_ORG_KEYS, 'overrides.org');
+    }
+  }
+
+  // Merge: defaults < file < env < overrides
+  let candidate: Record<string, unknown> = deepMerge(
+    DEFAULT_CONFIG as unknown as Record<string, unknown>,
+    {},
+  );
+  if (file && isPlainObject(file)) {
+    candidate = deepMerge(candidate, file as Record<string, unknown>);
+  }
+  if (env) {
+    candidate = applyEnv(candidate, env as Record<string, string | undefined>);
+  }
+  if (overrides && isPlainObject(overrides)) {
+    candidate = deepMerge(candidate, overrides as Record<string, unknown>);
+  }
+
+  return validateConfig(candidate);
+}
+
+// re-export type for convenience
+export type { PersistenceConfig, LoggingConfig, LimitsConfig, ProvidersConfig, OrgConfig } from './schema.js';

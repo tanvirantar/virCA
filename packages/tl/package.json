@@ -1,0 +1,23 @@
+{
+  "name": "@virca/tl",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "Team Leader assignment and worker supervision",
+  "main": "./dist/packages/tl/src/index.js",
+  "types": "./dist/packages/tl/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/packages/tl/src/index.d.ts",
+      "import": "./dist/packages/tl/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4"
+  }
+}

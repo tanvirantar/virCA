@@ -1,0 +1,23 @@
+{
+  "name": "@virca/dh",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "Department Head leadership, delegation, and rollup",
+  "main": "./dist/packages/dh/src/index.js",
+  "types": "./dist/packages/dh/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/packages/dh/src/index.d.ts",
+      "import": "./dist/packages/dh/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4"
+  }
+}

@@ -1,0 +1,428 @@
+import { VirError } from '@virca/core';
+import type { RecordStore } from '@virca/persistence';
+import { createEvidenceStore } from '@virca/evidence';
+import { selectModel } from './selection.js';
+
+export class OrchestrationError extends VirError {}
+
+function fail(message: string): never {
+  throw new OrchestrationError(message, { code: 'ORCHESTRATION_ERROR', category: 'validation', retryable: false });
+}
+
+function clone<T>(v: T): T {
+  return structuredClone(v);
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    Object.freeze(value);
+    for (const k of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[k]);
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) deepFreeze(item);
+    }
+  }
+  return value;
+}
+
+function freezeCopy<T>(value: T): T {
+  return deepFreeze(clone(value));
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+export interface Subtask {
+  readonly id: string;
+  readonly title: string;
+  readonly dependsOn: readonly string[];
+  readonly requiredCapabilities: readonly string[];
+  readonly role: 'specialist' | 'reviewer' | 'verifier' | 'synthesizer';
+}
+
+export interface OrchestrationPlan {
+  readonly taskId: string;
+  readonly subtasks: readonly Subtask[];
+  readonly order: readonly string[];
+}
+
+export interface DecomposeOptions {
+  readonly taskId: string;
+  readonly subtasks: readonly {
+    readonly id: unknown;
+    readonly title?: unknown;
+    readonly dependsOn?: unknown;
+    readonly requiredCapabilities?: unknown;
+    readonly role?: unknown;
+  }[];
+}
+
+function validateSubtask(raw: any, index: number): Subtask {
+  if (!isPlainObject(raw)) fail(`subtask ${index} must be an object`);
+  const id = raw.id;
+  if (typeof id !== 'string' || id.trim().length === 0) fail(`subtask ${index} id is required`);
+  const title = typeof raw.title === 'string' ? raw.title : String(raw.title ?? id);
+  const dependsOn = Array.isArray(raw.dependsOn) ? raw.dependsOn.map((d: any) => String(d)) : [];
+  const requiredCapabilities = Array.isArray(raw.requiredCapabilities) ? raw.requiredCapabilities.map((c: any) => String(c)) : [];
+  const roleRaw = raw.role;
+  const role = roleRaw === 'specialist' || roleRaw === 'reviewer' || roleRaw === 'verifier' || roleRaw === 'synthesizer' ? roleRaw : 'specialist';
+  return { id: id.trim(), title, dependsOn, requiredCapabilities, role };
+}
+
+export function decomposeTask(options: DecomposeOptions): OrchestrationPlan {
+  if (!isPlainObject(options)) fail('options must be an object');
+  const taskId = options.taskId;
+  if (typeof taskId !== 'string' || taskId.trim().length === 0) fail('taskId is required');
+  if (!Array.isArray(options.subtasks)) fail('subtasks must be an array');
+
+  const subtasks = options.subtasks.map((s, i) => validateSubtask(s, i));
+
+  // duplicate ids
+  const ids = new Set<string>();
+  for (const s of subtasks) {
+    if (ids.has(s.id)) fail(`duplicate subtask id: ${s.id}`);
+    ids.add(s.id);
+  }
+  // self dependency + unknown dependency
+  for (const s of subtasks) {
+    for (const d of s.dependsOn) {
+      if (d === s.id) fail(`self dependency: ${s.id}`);
+      if (!ids.has(d)) fail(`unknown dependency: ${d} for ${s.id}`);
+    }
+  }
+
+  // topological sort (Kahn), cycle detection
+  const inDegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const s of subtasks) {
+    inDegree.set(s.id, s.dependsOn.length);
+    dependents.set(s.id, []);
+  }
+  for (const s of subtasks) {
+    for (const d of s.dependsOn) {
+      dependents.get(d)!.push(s.id);
+    }
+  }
+  const queue: string[] = [];
+  for (const s of subtasks) {
+    if (inDegree.get(s.id) === 0) queue.push(s.id);
+  }
+  queue.sort();
+  const order: string[] = [];
+  const remaining = new Map(inDegree);
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    order.push(current);
+    const deps = dependents.get(current) ?? [];
+    for (const dep of deps.sort()) {
+      const next = (remaining.get(dep) ?? 0) - 1;
+      remaining.set(dep, next);
+      if (next === 0) queue.push(dep);
+    }
+    queue.sort();
+  }
+  if (order.length !== subtasks.length) {
+    // find a node still with in-degree > 0
+    const cycleNode = subtasks.find((s) => (remaining.get(s.id) ?? 0) > 0)?.id ?? subtasks[0]!.id;
+    fail(`dependency cycle detected: ${cycleNode}`);
+  }
+
+  const plan: OrchestrationPlan = {
+    taskId: taskId.trim(),
+    subtasks: Object.freeze(subtasks.map((s) => freezeCopy(s))) as readonly Subtask[],
+    order: Object.freeze([...order]) as readonly string[],
+  };
+  return freezeCopy(plan) as OrchestrationPlan;
+}
+
+export interface RoleAssignment {
+  readonly specialist: string;
+  readonly reviewer: string;
+  readonly verifier: string;
+  readonly synthesizer: string;
+}
+
+export interface AssignRolesResult {
+  readonly [key: string]: any;
+}
+
+function asModels(value: unknown): any[] {
+  if (Array.isArray(value)) return value;
+  return [];
+}
+
+export function assignRoles(plan: OrchestrationPlan, availableModels: unknown): AssignRolesResult {
+  if (!plan || !Array.isArray(plan.subtasks)) fail('plan is required');
+  const models = asModels(availableModels);
+  if (models.length === 0) fail('availableModels must not be empty');
+
+  const result: Record<string, RoleAssignment> = {};
+  const flat: { subtaskId: string; role: string; modelId: string }[] = [];
+
+  for (const sub of plan.subtasks) {
+    const task = {
+      requiredCapabilities: sub.requiredCapabilities,
+      minContextTokens: 0,
+      sensitivity: false,
+      excludedModels: [] as string[],
+    };
+    let specialistDecision: any;
+    try {
+      specialistDecision = selectModel({ task, models });
+    } catch (err) {
+      fail(`no acceptable model for subtask ${sub.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const specialistId = specialistDecision.modelId;
+
+    // reviewer: exclude specialist
+    let reviewerId = specialistId;
+    try {
+      const d = selectModel({ task: { ...task, excludedModels: [specialistId] }, models });
+      reviewerId = d.modelId;
+    } catch (err) {
+      fail(`no acceptable reviewer for subtask ${sub.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // verifier: exclude specialist and reviewer
+    let verifierId = specialistId;
+    try {
+      const d = selectModel({ task: { ...task, excludedModels: [specialistId] }, models });
+      verifierId = d.modelId;
+    } catch (err) {
+      fail(`no acceptable verifier for subtask ${sub.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // synthesizer: may equal specialist
+    const synthesizerId = specialistId;
+
+    // enforce independence
+    if (verifierId === specialistId || reviewerId === specialistId) {
+      fail(`verifier or reviewer must differ from specialist for subtask ${sub.id}`);
+    }
+
+    const assignment: RoleAssignment = freezeCopy({ specialist: specialistId, reviewer: reviewerId, verifier: verifierId, synthesizer: synthesizerId }) as RoleAssignment;
+    result[sub.id] = assignment;
+    flat.push({ subtaskId: sub.id, role: 'specialist', modelId: specialistId });
+    flat.push({ subtaskId: sub.id, role: 'reviewer', modelId: reviewerId });
+    flat.push({ subtaskId: sub.id, role: 'verifier', modelId: verifierId });
+    flat.push({ subtaskId: sub.id, role: 'synthesizer', modelId: synthesizerId });
+  }
+
+  const out: any = { ...result, assignments: Object.freeze(flat.map((f) => Object.freeze({ ...f }))), bySubtask: result };
+  return freezeCopy(out) as AssignRolesResult;
+}
+
+export function readySubtasks(plan: OrchestrationPlan, completedIds: readonly string[]): readonly Subtask[] {
+  const completed = new Set(completedIds ?? []);
+  const byId = new Map(plan.subtasks.map((s) => [s.id, s]));
+  const ready = plan.subtasks.filter((s) => s.dependsOn.every((d) => completed.has(d)));
+  return Object.freeze(ready.map((s) => freezeCopy(byId.get(s.id)!))) as readonly Subtask[];
+}
+
+export interface HandoffPayload {
+  readonly subtaskId: string;
+  readonly output: unknown;
+  readonly evidenceRefs: readonly string[];
+}
+
+export function validateHandoff(...args: any[]): HandoffPayload {
+  let payload: any;
+  for (const arg of args) {
+    if (isPlainObject(arg) && ('subtaskId' in arg || 'output' in arg || 'evidenceRefs' in arg)) {
+      payload = arg;
+    }
+  }
+  if (!payload) {
+    // maybe first arg is payload even if empty
+    payload = args.find((a) => isPlainObject(a)) ?? {};
+  }
+  if (typeof payload.subtaskId !== 'string' || payload.subtaskId.trim().length === 0) {
+    fail('handoff subtaskId is required');
+  }
+  if (payload.output === undefined) {
+    fail('handoff output is required');
+  }
+  if (!Array.isArray(payload.evidenceRefs)) {
+    fail('handoff evidenceRefs must be an array');
+  }
+  const normalized: HandoffPayload = {
+    subtaskId: payload.subtaskId.trim(),
+    output: payload.output,
+    evidenceRefs: Object.freeze([...payload.evidenceRefs.map((x: any) => String(x))]) as readonly string[],
+  };
+  return freezeCopy(normalized) as HandoffPayload;
+}
+
+export interface ReconcileCandidate {
+  readonly modelId: string;
+  readonly output: unknown;
+  readonly verification: 'passed' | 'failed' | 'inconclusive';
+  readonly confidence: number;
+}
+
+export interface ReconcileResult {
+  readonly subtaskId: string;
+  readonly selected?: ReconcileCandidate;
+  readonly synthesisRequired: boolean;
+  readonly synthesisCandidates?: readonly ReconcileCandidate[];
+  readonly synthesis?: { readonly candidates: readonly ReconcileCandidate[] };
+}
+
+const VERIFICATION_RANK: Record<string, number> = { failed: 0, inconclusive: 1, passed: 2 };
+
+export function reconcile(input: { subtaskId: string; candidates: readonly ReconcileCandidate[] }, storeOrOptions?: any): ReconcileResult {
+  if (!isPlainObject(input)) fail('reconcile input must be an object');
+  const subtaskId = input.subtaskId;
+  if (typeof subtaskId !== 'string' || subtaskId.trim().length === 0) fail('subtaskId is required');
+  if (!Array.isArray(input.candidates)) fail('candidates must be an array');
+
+  const candidates = (input.candidates as any[])
+    .filter((c) => isPlainObject(c))
+    .map((c) => ({
+      modelId: String(c.modelId ?? ''),
+      output: c.output,
+      verification: c.verification === 'passed' || c.verification === 'failed' || c.verification === 'inconclusive' ? c.verification : 'inconclusive',
+      confidence: Number.isFinite(Number(c.confidence)) ? Number(c.confidence) : 0,
+    }))
+    .filter((c) => c.verification !== 'failed');
+
+  if (candidates.length === 0) {
+    fail(`no passing or inconclusive candidates for subtask ${subtaskId}`);
+  }
+
+  const sorted = [...candidates].sort((a, b) => {
+    const vr = (VERIFICATION_RANK[b.verification] ?? 0) - (VERIFICATION_RANK[a.verification] ?? 0);
+    if (vr !== 0) return vr;
+    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    return a.modelId.localeCompare(b.modelId);
+  });
+
+  const top = sorted[0]!;
+  const second = sorted[1];
+  const tie = !!second &&
+    (VERIFICATION_RANK[second.verification] ?? 0) === (VERIFICATION_RANK[top.verification] ?? 0) &&
+    second.confidence === top.confidence;
+
+  let result: ReconcileResult;
+  if (tie) {
+    const synthCandidates = Object.freeze([freezeCopy(top), freezeCopy(second!)]) as readonly ReconcileCandidate[];
+    result = {
+      subtaskId: subtaskId.trim(),
+      synthesisRequired: true,
+      synthesisCandidates: synthCandidates,
+      synthesis: { candidates: synthCandidates },
+    };
+  } else {
+    result = {
+      subtaskId: subtaskId.trim(),
+      selected: freezeCopy(top) as ReconcileCandidate,
+      synthesisRequired: false,
+    };
+  }
+
+  const frozen = freezeCopy(result) as ReconcileResult;
+
+  // Record check evidence when store available.
+  const store = (isPlainObject(storeOrOptions) ? (storeOrOptions.store ?? storeOrOptions) : storeOrOptions) as RecordStore | undefined;
+  const evidenceStore = store && typeof store.list === 'function' ? createEvidenceStore({ store }) : (storeOrOptions?.evidenceStore);
+  if (evidenceStore) {
+    try {
+      evidenceStore.record({
+        taskId: subtaskId.trim(),
+        kind: 'check',
+        summary: tie ? `reconciliation synthesis required for ${subtaskId}` : `reconciled ${top.modelId} for ${subtaskId}`,
+        reference: JSON.stringify(frozen),
+        producedBy: 'multi-model-orchestration',
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  return frozen;
+}
+
+export type RecoveryAction = 'retry_same' | 'replace_model' | 'replan' | 'abort';
+
+export interface RecoveryDecision {
+  readonly action: RecoveryAction;
+  readonly reason: string;
+}
+
+export interface DecideRecoveryOptions {
+  readonly failureKind: string;
+  readonly attempts: number;
+  readonly alternativesAvailable: boolean;
+}
+
+const TRANSIENT_FAILURES = new Set(['provider', 'timeout', 'rate_limit', 'network', 'transient']);
+
+export function decideRecovery(options: DecideRecoveryOptions): RecoveryDecision {
+  if (!isPlainObject(options)) fail('options must be an object');
+  const failureKind = String(options.failureKind ?? 'unknown');
+  const attempts = Number(options.attempts);
+  if (!Number.isFinite(attempts) || attempts < 0) fail('attempts must be a non-negative number');
+  const alternativesAvailable = Boolean(options.alternativesAvailable);
+
+  let action: RecoveryAction;
+  let reason: string;
+
+  if (TRANSIENT_FAILURES.has(failureKind.toLowerCase())) {
+    if (attempts < 1) {
+      action = 'retry_same';
+      reason = 'transient failure allows one retry';
+    } else if (alternativesAvailable) {
+      action = 'replace_model';
+      reason = 'retry exhausted; replacing model';
+    } else {
+      action = 'abort';
+      reason = 'retry exhausted and no alternatives';
+    }
+  } else if (failureKind.toLowerCase() === 'validation' || failureKind.toLowerCase() === 'logic') {
+    if (attempts < 1) {
+      action = 'replan';
+      reason = 'validation failure requires replan';
+    } else {
+      action = 'abort';
+      reason = 'replan exhausted';
+    }
+  } else if (failureKind.toLowerCase() === 'model' || failureKind.toLowerCase() === 'quality') {
+    if (alternativesAvailable) {
+      action = 'replace_model';
+      reason = 'model failure; replacing model';
+    } else if (attempts < 1) {
+      action = 'retry_same';
+      reason = 'no alternatives; retry once';
+    } else {
+      action = 'abort';
+      reason = 'no alternatives available';
+    }
+  } else {
+    action = 'abort';
+    reason = `unknown failure kind: ${failureKind}`;
+  }
+
+  return freezeCopy({ action, reason }) as RecoveryDecision;
+}
+
+export function recordRecoveryDecision(input: { failureKind: string; attempts: number; alternativesAvailable: boolean; store?: RecordStore; evidenceStore?: any; clock?: () => number; taskId?: string; producedBy?: string }, storeArg?: RecordStore): RecoveryDecision {
+  const decision = decideRecovery(input);
+  const store = (input.store ?? storeArg ?? (isPlainObject(input.evidenceStore) ? input.evidenceStore.store : undefined)) as RecordStore | undefined;
+  const evidenceStore = input.evidenceStore ?? (store ? createEvidenceStore({ store, clock: input.clock ?? (() => Date.now()) }) : undefined);
+  if (evidenceStore) {
+    try {
+      evidenceStore.record({
+        taskId: input.taskId ?? 'recovery',
+        kind: 'check',
+        summary: `recovery: ${decision.action} (${input.failureKind})`,
+        reference: JSON.stringify({ decision, failureKind: input.failureKind, attempts: input.attempts, alternativesAvailable: input.alternativesAvailable }),
+        producedBy: input.producedBy ?? 'multi-model-orchestration',
+      });
+    } catch {
+      // ignore
+    }
+  }
+  return decision;
+}

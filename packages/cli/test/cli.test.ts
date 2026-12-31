@@ -1,0 +1,93 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+const BIN = path.join(ROOT, 'dist', 'packages', 'cli', 'src', 'main.js');
+
+function skipIfMissing(t: any) {
+  if (!fs.existsSync(BIN)) {
+    t.skip('dist missing');
+    return true;
+  }
+  return false;
+}
+
+function run(args: string[], cwd: string) {
+  return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
+}
+
+describe('@virca/cli', () => {
+  it('parser rejects unknown command', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    const r = run(['frobnicate'], dir);
+    assert.notEqual(r.status, 0);
+    assert.equal(r.status, 64);
+  });
+
+  it('init writes once and refuses to overwrite', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    const r1 = run(['init', '--dir', dir], dir);
+    assert.equal(r1.status, 0);
+    const cfgPath = path.join(dir, 'virCA.config.json');
+    assert.ok(fs.existsSync(cfgPath));
+    const r2 = run(['init', '--dir', dir], dir);
+    assert.equal(r2.status, 0);
+    // still one file
+    assert.ok(fs.existsSync(cfgPath));
+  });
+
+  it('status on temp dir exits 0 and prints counts', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    run(['init', '--dir', dir], dir);
+    const r = run(['status', '--dir', dir], dir);
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /departments:/);
+  });
+
+  it('run on temp dir exits 0 with completed summary', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    run(['init', '--dir', dir], dir);
+    // enable fake provider for test
+    const cfgPath = path.join(dir, 'virCA.config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    cfg.providers = { provider: { kind: 'fake' } };
+    cfg.org = { enabledDepartments: ['Engineering'] };
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+    const r = run(['run', 'build a feature', '--dir', dir], dir);
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /completed/i);
+    assert.doesNotMatch(r.stderr, /Error:/);
+  });
+
+  it('doctor passes on healthy temp dir', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    run(['init', '--dir', dir], dir);
+    const r = run(['doctor', '--dir', dir], dir);
+    assert.equal(r.status, 0);
+  });
+
+  it('JSON mode output parses as JSON with status and requestId', (t) => {
+    if (skipIfMissing(t)) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-'));
+    run(['init', '--dir', dir], dir);
+    const cfgPath = path.join(dir, 'virCA.config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    cfg.providers = { provider: { kind: 'fake' } };
+    cfg.org = { enabledDepartments: ['Engineering'] };
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+    const r = run(['run', 'build a feature', '--json', '--dir', dir], dir);
+    assert.equal(r.status, 0);
+    const parsed = JSON.parse(r.stdout);
+    assert.ok(parsed.status);
+    assert.ok(parsed.requestId);
+  });
+});

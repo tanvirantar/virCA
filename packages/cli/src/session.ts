@@ -1,0 +1,235 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readConfig } from './io.js';
+
+export const VERSION = '0.3.6';
+
+function authPath(): string { return path.join(os.homedir(), '.virCA', 'auth.json'); }
+
+function normalizeModel(m: any): string { return String(m ?? '').replace(/^models\//i, '').trim(); }
+
+function normalizeProvider(p: any): any {
+  if (!p || typeof p !== 'object') return null;
+  const isGem = p.kind === 'gemini' || p.preset === 'gemini' || /generativelanguage/i.test(String(p.baseUrl ?? ''));
+  let baseUrl = p.baseUrl;
+  if (isGem && /generativelanguage/i.test(String(baseUrl ?? ''))) baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models';
+  const model = normalizeModel(p.model);
+  const models = Array.isArray(p.models) ? p.models.map(normalizeModel).filter(Boolean) : (model ? [model] : []);
+  return {
+    ...p,
+    id: p.id ?? ('p_' + Math.random().toString(36).slice(2)),
+    kind: isGem ? 'gemini' : (p.kind ?? 'openai'),
+    baseUrl,
+    model,
+    models: [...new Set(models)],
+    disabledModels: Array.isArray(p.disabledModels) ? p.disabledModels : [],
+  };
+}
+
+function normalizeCombo(c: any, auth: any): any {
+  if (!c || typeof c !== 'object') return null;
+  let steps: any[] = [];
+  if (Array.isArray(c.steps) && c.steps.length) {
+    steps = c.steps.map((s: any) => ({
+      providerId: String(s?.providerId ?? c.providerId ?? ''),
+      model: normalizeModel(s?.model ?? c.model),
+      weight: Number.isFinite(s?.weight) ? Number(s.weight) : 1,
+    })).filter((s: any) => s.providerId && s.model);
+  } else if (c.providerId && c.model) {
+    steps = [{ providerId: String(c.providerId), model: normalizeModel(c.model), weight: 1 }];
+  }
+  if (!steps.length) return null;
+  // keep only steps whose provider still exists
+  steps = steps.filter((s: any) => (auth?.providers ?? []).some((p: any) => p.id === s.providerId));
+  if (!steps.length) return null;
+  return {
+    id: c.id ?? ('c_' + Math.random().toString(36).slice(2)),
+    name: String(c.name ?? 'combo'),
+    strategy: ['priority', 'round-robin', 'weighted'].includes(c.strategy) ? c.strategy : 'priority',
+    steps,
+    enabled: c.enabled !== false,
+    providerId: steps[0].providerId,
+    model: steps[0].model,
+  };
+}
+
+function normalizeAuth(auth: any): any {
+  if (!auth) return null;
+  if (Array.isArray(auth.providers)) {
+    const providers = auth.providers.map(normalizeProvider).filter(Boolean);
+    const combos = (Array.isArray(auth.combos) ? auth.combos : [])
+      .map((c: any) => normalizeCombo(c, { providers }))
+      .filter(Boolean);
+    const activeComboId = combos.some((c: any) => c.id === auth.activeComboId) ? auth.activeComboId : null;
+    return {
+      ...auth,
+      providers,
+      combos,
+      activeProviderId: providers.some((p: any) => p.id === auth.activeProviderId) ? auth.activeProviderId : (providers[0]?.id ?? null),
+      backupProviderId: providers.some((p: any) => p.id === auth.backupProviderId) ? auth.backupProviderId : null,
+      activeComboId,
+      approvals: auth.approvals ?? 'manual',
+    };
+  }
+  if (auth.preset || auth.baseUrl || auth.apiKey || auth.model) {
+    const id = 'p_legacy';
+    const isGem = auth.preset === 'gemini' || /generativelanguage/i.test(String(auth.baseUrl ?? ''));
+    const model = normalizeModel(auth.model);
+    const providers = [{ id, name: auth.preset ?? 'provider', kind: auth.preset === 'fake' ? 'fake' : (isGem ? 'gemini' : 'openai'), preset: auth.preset, baseUrl: isGem ? 'https://generativelanguage.googleapis.com/v1beta/models' : auth.baseUrl, apiKey: auth.apiKey, model, models: model ? [model] : [], disabledModels: [] }];
+    return { providers, activeProviderId: id, backupProviderId: null, approvals: auth.approvals ?? 'manual', combos: [], activeComboId: null };
+  }
+  return auth;
+}
+
+async function createProviderInstance(p: any) {
+  if (p.kind === 'fake' || p.preset === 'fake') {
+    const { createFakeProvider } = await import('@virca/providers');
+    return createFakeProvider({ responses: { ping: 'pong' } });
+  }
+  const isGemini = p.kind === 'gemini' || p.preset === 'gemini' || /generativelanguage/i.test(String(p.baseUrl ?? ''));
+  const model = normalizeModel(p.model);
+  if (isGemini) {
+    const { createGeminiChatProvider } = await import('@virca/providers');
+    return createGeminiChatProvider({ id: p.id, name: p.name ?? p.id, baseUrl: p.baseUrl, apiKey: p.apiKey, modelDefaults: { model } });
+  }
+  const { createOpenAIChatProvider } = await import('@virca/providers');
+  return createOpenAIChatProvider({ id: p.id, name: p.name ?? p.id, baseUrl: p.baseUrl, apiKey: p.apiKey, modelDefaults: { model: p.model ?? '' } });
+}
+
+async function createComboProvider(combo: any, auth: any, runtime: any) {
+  const steps = (combo.steps ?? []).map((s: any) => {
+    const p = (auth.providers ?? []).find((x: any) => x.id === s.providerId);
+    return p ? { step: s, provider: p } : null;
+  }).filter(Boolean);
+  const instances = await Promise.all(steps.map(async (x: any) => ({ ...x, instance: await createProviderInstance(x.provider) })));
+  let rr = 0;
+  function ordered() {
+    if (combo.strategy === 'round-robin') {
+      const start = rr % Math.max(1, instances.length);
+      rr++;
+      return instances.slice(start).concat(instances.slice(0, start));
+    }
+    if (combo.strategy === 'weighted') {
+      return [...instances].sort((a: any, b: any) => (b.step.weight ?? 1) - (a.step.weight ?? 1));
+    }
+    return instances;
+  }
+  async function run(kind: 'invoke' | 'stream', req: any, onChunk?: (c: string) => void, signal?: AbortSignal) {
+    const list = ordered();
+    let lastErr: any;
+    for (let i = 0; i < list.length; i++) {
+      const x: any = list[i];
+      const target = `${x.provider.name} / ${x.step.model}`;
+      try {
+        runtime.comboAttemptCallback?.({ comboId: combo.id, target, index: i, total: list.length, failed: false });
+        if (kind === 'stream') {
+          let streamed = false;
+          const wrappedChunk = (chunk: string) => { streamed = true; onChunk?.(chunk); };
+          try {
+            const r = await x.instance.stream({ ...req, modelId: x.step.model }, wrappedChunk, signal);
+            runtime.comboSuccessCallback?.({ comboId: combo.id, target });
+            return r;
+          } catch (e) {
+            if (streamed) throw e;
+            throw e;
+          }
+        }
+        const r = await x.instance.invoke({ ...req, modelId: x.step.model }, signal);
+        runtime.comboSuccessCallback?.({ comboId: combo.id, target });
+        return r;
+      } catch (e) {
+        lastErr = e;
+        runtime.comboAttemptCallback?.({ comboId: combo.id, target, index: i, total: list.length, failed: true, error: (e as any)?.message ?? String(e) });
+      }
+    }
+    throw lastErr ?? new Error('combo failed');
+  }
+  return {
+    id: combo.id,
+    name: combo.name,
+    capabilities: ['chat', 'completion'],
+    invoke: (request: any, signal?: AbortSignal) => run('invoke', request, undefined, signal),
+    stream: (request: any, onChunk: (chunk: string) => void, signal?: AbortSignal) => run('stream', request, onChunk, signal),
+  };
+}
+
+export async function createSession(dir: string): Promise<any> {
+  const cfgMod: any = await import('@virca/config');
+  const cfg: any = readConfig(dir) ?? cfgMod.DEFAULT_CONFIG;
+  const { createRuntime, seedOrganization, seedDemoCapability } = await import('@virca/runtime');
+  const candidates = [new URL('../../../ceo-runtime-bridge.js', import.meta.url), new URL('../../../dist/ceo-runtime-bridge.js', import.meta.url)];
+  const bridgeUrl = candidates.find((u) => { try { return fs.existsSync(u.pathname); } catch { return false; } }) ?? candidates[0]!;
+  const bridgeHref = bridgeUrl.href;
+  const { createCEO } = await import(bridgeHref);
+
+  const runtime: any = createRuntime({ config: cfg });
+  const depts = cfg?.org?.enabledDepartments?.length ? cfg.org.enabledDepartments : ['Engineering'];
+  seedOrganization({ runtime, departments: depts });
+
+  let rawAuth: any = null;
+  try { rawAuth = JSON.parse(fs.readFileSync(authPath(), 'utf8')); } catch { rawAuth = null; }
+  const auth = normalizeAuth(rawAuth);
+  if (auth && auth !== rawAuth) {
+    try { fs.mkdirSync(path.dirname(authPath()), { recursive: true }); fs.writeFileSync(authPath(), JSON.stringify(auth, null, 2)); } catch { /* ignore */ }
+  }
+
+  const providers = Array.isArray(auth?.providers) ? auth.providers : [];
+  const activeCombo = auth?.activeComboId ? (auth.combos ?? []).find((c: any) => c.id === auth.activeComboId && c.enabled !== false) : null;
+  const active = activeCombo ? null : (providers.find((p: any) => p.id === auth?.activeProviderId) ?? providers[0]);
+  const backup = providers.find((p: any) => p.id === auth?.backupProviderId);
+
+  if (activeCombo) {
+    const comboProvider = await createComboProvider(activeCombo, auth, runtime);
+    runtime.providers['web'] = comboProvider;
+    for (const dept of depts) {
+      try { seedDemoCapability({ runtime, department: dept, capability: (await import('@virca/runtime')).DEPARTMENT_CAPABILITY?.[dept] ?? 'process', worker: `w-${String(dept).toLowerCase()}`, model: activeCombo.name, provider: 'web', providerInstance: comboProvider }); } catch { /* ignore */ }
+    }
+    runtime.activeProviderId = activeCombo.id;
+    runtime.activeProviderName = activeCombo.name;
+    runtime.activeModel = activeCombo.name;
+    runtime.activeComboId = activeCombo.id;
+  } else if (active) {
+    const siblings = providers.filter((p: any) => p.kind === active.kind);
+    if (siblings.length > 1) {
+      const autoCombo = { id: 'auto-connections', name: active.name ?? active.id, strategy: 'priority', steps: siblings.map((p: any) => ({ providerId: p.id, model: p.model, weight: 1 })), enabled: true };
+      const comboProvider = await createComboProvider(autoCombo, auth, runtime);
+      runtime.providers['web'] = comboProvider;
+      for (const dept of depts) {
+        try { seedDemoCapability({ runtime, department: dept, capability: (await import('@virca/runtime')).DEPARTMENT_CAPABILITY?.[dept] ?? 'process', worker: `w-${String(dept).toLowerCase()}`, model: active.model, provider: 'web', providerInstance: comboProvider }); } catch { /* ignore */ }
+      }
+      runtime.activeProviderId = active.id;
+      runtime.activeProviderName = active.name ?? active.id;
+      runtime.activeModel = active.model;
+      runtime.activeComboId = null;
+    } else {
+      const provider = await createProviderInstance(active);
+      for (const dept of depts) {
+        try { seedDemoCapability({ runtime, department: dept, capability: (await import('@virca/runtime')).DEPARTMENT_CAPABILITY?.[dept] ?? 'process', worker: `w-${String(dept).toLowerCase()}`, model: active.model, provider: 'web', providerInstance: provider }); } catch { /* ignore */ }
+      }
+      runtime.activeProviderId = active.id;
+      runtime.activeProviderName = active.name ?? active.id;
+      runtime.activeModel = active.model;
+      runtime.activeComboId = null;
+    }
+
+    if (backup) {
+      const backupInstance = await createProviderInstance(backup);
+      runtime.providers['web-backup'] = backupInstance;
+      runtime.backupProviderId = backup.id;
+      runtime.backupProviderName = backup.name ?? backup.id;
+      runtime.backupModelMap = runtime.backupModelMap ?? {};
+      for (const dept of depts) {
+        const backupModelId = `${String(dept).toLowerCase()}-${backup.model}-backup`;
+        if (!runtime.modelRegistry.findByKey(backupModelId)) {
+          runtime.modelRegistry.register({ modelId: backupModelId, providerId: 'web-backup', apiModelId: backup.model, capabilities: ['chat'], limits: { maxInputTokens: 1000, maxOutputTokens: 1000 } });
+        }
+        const activeModelId = `${String(dept).toLowerCase()}-${active.model}`;
+        runtime.backupModelMap[activeModelId] = backupModelId;
+      }
+    }
+  }
+
+  runtime.ceo = createCEO({ runtime });
+  return { runtime, dir, auth, cfg };
+}

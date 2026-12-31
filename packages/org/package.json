@@ -1,0 +1,26 @@
+{
+  "name": "@virca/org",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "Organization hierarchy validator and department capability catalog for virCA",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:test": "tsc -p tsconfig.test.json",
+    "pretest": "npm run build && npm run build:test",
+    "test": "node --test 'dist/test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@virca/core": "^0.2.4",
+    "@virca/contracts": "^0.2.4",
+    "@virca/persistence": "^0.2.4",
+    "@virca/registry": "^0.2.4"
+  }
+}
