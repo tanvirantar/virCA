@@ -245,6 +245,42 @@ describe('TUI server registry validation', () => {
 });
 
 
+describe('TUI bounded state ingestion', () => {
+  it('clamps terminal dimensions and rejects invalid resize values', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'resize', cols: 10000, rows: 999 });
+    assert.equal(state.cols, 500);
+    assert.equal(state.rows, 200);
+    state = reduce(state, { type: 'resize', cols: Number.NaN, rows: -1 });
+    assert.equal(state.cols, 500);
+    assert.equal(state.rows, 200);
+  });
+
+  it('sanitizes and bounds messages and stream chunks at ingestion', async () => {
+    const { createTuiState, reduce, TUI_MAX_STREAM_CHARS } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'addMessage', message: { role: 'assistant\\u001b[31m', text: 'hello\\u001b[2J' + 'x'.repeat(TUI_MAX_STREAM_CHARS + 10) } });
+    assert.equal(state.messages.length, 1);
+    assert.equal(state.messages[0]!.role, 'assistant');
+    assert.equal(state.messages[0]!.text.length, TUI_MAX_STREAM_CHARS);
+    state = reduce(state, { type: 'addMessage', message: { role: 'user', text: 42 } });
+    assert.equal(state.messages.length, 1);
+    state = reduce(state, { type: 'startStream' });
+    state = reduce(state, { type: 'appendStream', text: '\\u001b[31mhello' });
+    assert.equal(state.streamingText, 'hello');
+  });
+
+  it('filters malformed message snapshots and rejects unsupported themes', async () => {
+    const { createTuiState, reduce } = await import('../src/tui.js');
+    let state = createTuiState();
+    state = reduce(state, { type: 'setMessages', messages: [{ role: 'assistant', text: 'ok' }, null, { role: 'user', text: 7 }] });
+    assert.equal(state.messages.length, 1);
+    state = reduce(state, { type: 'setTheme', theme: 'untrusted-terminal-theme' });
+    assert.equal(state.theme, 'dark');
+  });
+});
+
 describe('TUI Unicode editing and collection reconciliation', () => {
   it('moves and deletes across Unicode code points without corrupting surrogate pairs', async () => {
     const { createTuiState, reduce } = await import('../src/tui.js');
