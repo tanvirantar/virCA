@@ -1763,7 +1763,7 @@ describe('@virca/persistence - snapshot restore safety', () => {
     const file = join(dir, 'snapshot.json');
     try {
       const store = createMemoryStore();
-      for (const id of ['bad\\u0001id', 'x'.repeat(513)]) {
+      for (const id of ['bad' + String.fromCharCode(1) + 'id', 'x'.repeat(513)]) {
         writeFileSync(file, JSON.stringify({ formatVersion: 1, items: { [id]: { value: 1 } } }));
         assert.throws(() => importSnapshot({ store, path: file }),
           (error: unknown) => error instanceof VirError && error.code === 'INVALID_SNAPSHOT');
@@ -1805,7 +1805,7 @@ describe('@virca/persistence - snapshot restore safety', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('rejects rollback snapshots that exceed the shared value budget before mutation', () => {
+  it('rejects duplicate existing record ids during rollback preflight before mutation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-snapshot-budget-'));
     const file = join(dir, 'snapshot.json');
     try {
