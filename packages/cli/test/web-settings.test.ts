@@ -747,10 +747,10 @@ describe('@virca/cli - agent settings API', () => {
     assert.equal(nested.metadata.note, 'ordinary text');
     assert.equal(nested.metadata.refreshToken, '[REDACTED]');
     assert.match(redactSensitiveText('provider failed with access_token=visible-secret'), /REDACTED/);
-    assert.match(webSource, /appendBoundedJsonLine\\(requestLogPath\\(\\), redactSensitiveValue\\(entry\\)/);
-    assert.match(webSource, /redactSensitiveValue\\(JSON\\.parse\\(l\\)\\)/);
-    assert.match(webSource, /friendly = redactSensitiveText\\(friendly\\)/);
-    assert.match(webSource, /error: redactSensitiveText\\(e\\?\\.message/);
+    assert.match(webSource, /appendBoundedJsonLine\(requestLogPath\(\), redactSensitiveValue\(entry\)/);
+    assert.match(webSource, /redactSensitiveValue\(JSON\.parse\(l\)\)/);
+    assert.match(webSource, /friendly = redactSensitiveText\(friendly\)/);
+    assert.match(webSource, /error: redactSensitiveText\(e\?\.message/);
   });
 
   test('sanitizes streamed result and permission payloads before browser delivery', () => {
