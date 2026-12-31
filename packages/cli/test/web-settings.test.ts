@@ -12,6 +12,8 @@ const webSource = fs.readFileSync(new URL('../src/web.ts', import.meta.url), 'ut
 describe('@virca/cli - agent settings API', () => {
   it('validates and stages combo activation through both provider and combo routes', () => {
     assert.match(webSource, /function resolveActivatableCombo/);
+    assert.match(webSource, /if\(!r \|\| r\._status>=400 \|\| r\.ok===false\)\{ alert\(friendlyError\(r\)\); return; \}/);
+    assert.match(webSource, /async function chooseCombo\(id\)\{ const r=await api/);
     assert.match(webSource, /combo\.enabled === false/);
     assert.match(webSource, /combo\.steps\.find/);
     assert.match(webSource, /This combo has no enabled steps/);
