@@ -265,12 +265,27 @@ function readBody(req: http.IncomingMessage): Promise<any> {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let settled = false;
+    let bodyIdleTimer: ReturnType<typeof setTimeout>;
+    const clearBodyIdleTimer = () => clearTimeout(bodyIdleTimer);
+    const armBodyIdleTimer = () => {
+      clearBodyIdleTimer();
+      bodyIdleTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        chunks.length = 0;
+        reject(new RequestBodyError('Request body was idle for too long', 408));
+        req.resume();
+      }, 30_000);
+    };
+    armBodyIdleTimer();
     req.on('data', (chunk: Buffer | string) => {
       if (settled) return;
+      armBodyIdleTimer();
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += bytes.length;
       if (totalBytes > MAX_REQUEST_BODY_BYTES) {
         settled = true;
+        clearBodyIdleTimer();
         chunks.length = 0;
         reject(new RequestBodyError('Request body exceeds the 24 MiB limit', 413));
         // Drain without retaining more data so the client can receive the
@@ -283,6 +298,7 @@ function readBody(req: http.IncomingMessage): Promise<any> {
     req.on('end', () => {
       if (settled) return;
       settled = true;
+      clearBodyIdleTimer();
       if (totalBytes === 0) {
         resolve({});
         return;
@@ -302,11 +318,13 @@ function readBody(req: http.IncomingMessage): Promise<any> {
     req.on('aborted', () => {
       if (settled) return;
       settled = true;
+      clearBodyIdleTimer();
       reject(new RequestBodyError('Request body was interrupted', 400));
     });
     req.on('error', (error) => {
       if (settled) return;
       settled = true;
+      clearBodyIdleTimer();
       reject(error);
     });
   });
