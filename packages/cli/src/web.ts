@@ -112,6 +112,43 @@ export function normalizeLegacyWebSession(value: unknown, expectedId?: string): 
   };
 }
 
+export function normalizeWebSessionImport(value: unknown): { id: string; title: string; parent?: string; model?: string; created?: number; messages: any[] } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const source = value as Record<string, any>;
+  const id = source.id === undefined ? 's_' + crypto.randomBytes(8).toString('hex') : source.id;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+  if (source.title !== undefined && (typeof source.title !== 'string' || source.title.length > 120)) return null;
+  if (source.parent !== undefined && (typeof source.parent !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(source.parent))) return null;
+  if (source.model !== undefined && (typeof source.model !== 'string' || source.model.length > 120)) return null;
+  if (source.created !== undefined && (!Number.isSafeInteger(source.created) || source.created < 0)) return null;
+  if (source.messages !== undefined && !Array.isArray(source.messages)) return null;
+  const imported = Array.isArray(source.messages) ? source.messages : [];
+  if (imported.length > 10_000) return null;
+  const messages: any[] = [];
+  let totalBytes = 0;
+  for (const message of imported) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
+    const role = message.role;
+    const content = typeof message.text === 'string' ? message.text : message.content;
+    if (!['system', 'user', 'assistant', 'tool'].includes(role) || typeof content !== 'string' || content.length > 1_048_576) return null;
+    totalBytes += Buffer.byteLength(content, 'utf8');
+    if (totalBytes > 16 * 1_048_576) return null;
+    if (message.id !== undefined && (typeof message.id !== 'string' || !message.id.trim() || message.id.length > 128)) return null;
+    if (message.ts !== undefined && (!Number.isSafeInteger(message.ts) || message.ts < 0)) return null;
+    let toolCalls: unknown;
+    if (message.toolCalls !== undefined) {
+      if (!Array.isArray(message.toolCalls) || message.toolCalls.length > 128) return null;
+      try {
+        const serialized = JSON.stringify(message.toolCalls);
+        if (serialized === undefined || Buffer.byteLength(serialized, 'utf8') > 65_536) return null;
+        toolCalls = JSON.parse(serialized);
+      } catch { return null; }
+    }
+    messages.push({ role, content, ...(message.id !== undefined ? { id: message.id } : {}), ...(message.ts !== undefined ? { ts: message.ts } : {}), ...(toolCalls !== undefined ? { toolCalls } : {}) });
+  }
+  return { id, title: typeof source.title === 'string' ? source.title : 'Session', ...(source.parent ? { parent: source.parent } : {}), ...(source.model ? { model: source.model } : {}), ...(source.created !== undefined ? { created: source.created } : {}), messages };
+}
+
 export function normalizeOAuthConnections(value: unknown): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const output: Record<string, any> = Object.create(null);
@@ -2713,44 +2750,31 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/sessions' && req.method === 'POST') {
         const body = await readBody(req);
-        const id = String(body.id || ('s_' + crypto.randomBytes(4).toString('hex')));
+        const imported = normalizeWebSessionImport(body);
+        if (!imported) { json(res, 400, { error: 'Session import contains invalid IDs, metadata, roles, timestamps or message data.' }); return; }
+        const id = imported.id;
         let sessionStore: any = null;
         let createdSession = false;
         try {
           sessionStore = await ensureDurableWebSession(false);
           let session = sessionStore.create({
             id,
-            title: String(body.title || 'Session').slice(0, 120),
+            title: imported.title,
             metadata: {
-              ...(body.parent ? { parentSessionId: String(body.parent) } : {}),
-              ...(body.model ? { model: String(body.model).slice(0, 120) } : {}),
-              ...(Number.isFinite(body.created) ? { legacyCreatedAt: Number(body.created) } : {}),
+              ...(imported.parent ? { parentSessionId: imported.parent } : {}),
+              ...(imported.model ? { model: imported.model } : {}),
+              ...(imported.created !== undefined ? { legacyCreatedAt: imported.created } : {}),
             },
           });
           createdSession = true;
-          if (body.messages !== undefined && !Array.isArray(body.messages)) {
-            sessionStore.delete(id);
-            createdSession = false;
-            json(res, 400, { error: 'messages must be an array' });
-            return;
-          }
-          const importedMessages = Array.isArray(body.messages) ? body.messages : [];
-          if (importedMessages.length > 10000) {
-            sessionStore.delete(id);
-            createdSession = false;
-            json(res, 413, { error: 'session contains too many messages' });
-            return;
-          }
-          for (const message of importedMessages) {
-            const role = String(message?.role ?? '');
-            const content = String(message?.text ?? message?.content ?? '');
-            if (!role.trim() || !content.trim()) continue;
+          for (const message of imported.messages) {
+            if (!message.content.trim()) continue;
             session = sessionStore.append(id, {
-              role, content,
-              ...(message?.id ? { id: String(message.id) } : {}),
+              role: message.role, content: message.content,
+              ...(message.id ? { id: message.id } : {}),
               metadata: {
-                ...(Number.isFinite(message?.ts) ? { legacyTimestamp: Number(message.ts) } : {}),
-                ...(Array.isArray(message?.toolCalls) ? { tool_calls: message.toolCalls } : {}),
+                ...(message.ts !== undefined ? { legacyTimestamp: message.ts } : {}),
+                ...(message.toolCalls ? { tool_calls: message.toolCalls } : {}),
               },
               expectedRevision: session.revision,
             });
@@ -2794,7 +2818,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/session/current' && req.method === 'POST') {
         const body = await readBody(req);
-        const id = String(body.id || '');
+        const id = body.id;
+        if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+          json(res, 400, { error: 'Session ID is invalid.' });
+          return;
+        }
         try {
           const sessionStore = await ensureDurableWebSession(false);
           let s = id ? sessionStore.get(id) : undefined;
@@ -2803,6 +2831,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             json(res, 409, { error: 'completed sessions are read-only; fork the session or create a new one to continue' });
             return;
           }
+          // Persist the restart pointer before changing the live UI state.
+          writeAtomicJsonFile(lastSessionFile, { id }, 1024);
           if (s.status === 'interrupted') s = sessionStore.resume(id);
           activeSessionId = id;
           activeSessionCreated = s.createdAt;
@@ -2812,7 +2842,6 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           })));
           sessionTokens = { input: 0, output: 0 };
           sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
-          try { writeAtomicJsonFile(lastSessionFile, { id }, 1024); } catch {}
           json(res, 200, { ok: true });
         } catch (error: any) { json(res, 500, { error: error?.message || 'session activation failed' }); }
         return;
@@ -2822,12 +2851,16 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const sessionStore = await ensureDurableWebSession(false);
           const id = 's_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
           const session = sessionStore.create({ id, title: 'Session' });
+          try { writeAtomicJsonFile(lastSessionFile, { id }, 1024); }
+          catch (error) {
+            try { sessionStore.delete(id); } catch { /* preserve pointer-write error */ }
+            throw error;
+          }
           activeSessionId = session.id;
           activeSessionCreated = session.createdAt;
           messages.length = 0;
           sessionTokens = { input: 0, output: 0 };
           sessionMemory = { goal: '', files: [], decisions: [], errors: [], summary: '' };
-          try { writeAtomicJsonFile(lastSessionFile, { id }, 1024); } catch {}
           json(res, 200, { ok: true, id });
         } catch (error: any) { json(res, 500, { error: error?.message || 'session create failed' }); }
         return;
