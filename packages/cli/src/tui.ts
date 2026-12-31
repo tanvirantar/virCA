@@ -432,29 +432,37 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   const write = (s: string) => { process.stdout.write(s); };
 
   let refreshInFlight = false;
-  let activeRunController: AbortController | null = null;
   const refresh = async () => {
     if (refreshInFlight) return;
     refreshInFlight = true;
+    const loadSnapshot = async (endpoint: string): Promise<any | null> => {
+      try {
+        const response = await fetch(`${current.url}${endpoint}?token=${current.token}`, {
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return await commandJson(response);
+      } catch {
+        // Keep the last valid snapshot for this section; other sections still refresh.
+        return null;
+      }
+    };
     try {
-      const requestOptions = { signal: AbortSignal.timeout(5_000) };
-      const r = await fetch(`${current.url}/api/state?token=${current.token}`, requestOptions);
-      if (r.ok) {
-        const j: any = await r.json();
-        current = reduce(current, { type: 'setTasks', tasks: j.tasks ?? [] });
+      const state = await loadSnapshot('/api/state');
+      if (state && Array.isArray(state.tasks)) {
+        current = reduce(current, { type: 'setTasks', tasks: state.tasks });
       }
-      const ar = await fetch(`${current.url}/api/approvals?token=${current.token}`, requestOptions);
-      if (ar.ok) {
-        const j: any = await ar.json();
-        current = reduce(current, { type: 'setApprovals', approvals: j.approvals ?? [] });
+      const approvals = await loadSnapshot('/api/approvals');
+      if (approvals && Array.isArray(approvals.approvals)) {
+        current = reduce(current, { type: 'setApprovals', approvals: approvals.approvals });
       }
-      const mr = await fetch(`${current.url}/api/messages?token=${current.token}`, requestOptions);
-      if (mr.ok) {
-        const j: any = await mr.json();
-        current = reduce(current, { type: 'setMessages', messages: j.messages ?? [] });
+      const messages = await loadSnapshot('/api/messages');
+      if (messages && Array.isArray(messages.messages)) {
+        current = reduce(current, { type: 'setMessages', messages: messages.messages });
       }
-    } catch { /* transient refresh failure; retain the last valid UI snapshot */ }
-    finally { refreshInFlight = false; }
+    } finally {
+      refreshInFlight = false;
+    }
     write(render(current));
   };
 
