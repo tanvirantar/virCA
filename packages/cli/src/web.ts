@@ -1458,9 +1458,15 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         }
         if (pathname === '/api/permission/resolve' && req.method === 'POST') {
           const body = await readBody(req);
+          const id = typeof body?.id === 'string' ? body.id.trim() : '';
+          const decision = typeof body?.decision === 'string' ? body.decision : '';
+          if (!id || id.length > 128 || !['allow', 'always', 'deny'].includes(decision)) {
+            json(res, 400, { ok: false, error: 'A valid permission id and decision (allow, always, deny) are required.' });
+            return;
+          }
           const core = await import('@virca/core');
-          const ok = (core as any).resolvePendingPermission(String(body.id ?? ''), String(body.decision ?? 'deny'));
-          json(res, 200, { ok });
+          const ok = (core as any).resolvePendingPermission(id, decision);
+          json(res, ok ? 200 : 409, { ok, ...(!ok ? { error: 'This permission request is no longer pending. Refresh the request list and try again.' } : {}) });
           return;
         }
         if (pathname === '/api/git/diff' && req.method === 'GET') {
@@ -3770,7 +3776,39 @@ let contextPercent=0;
 function formatTokens(n){ n=Number(n||0); if(n>=1000000) return (n/1000000).toFixed(1)+'M'; if(n>=1000) return (n/1000).toFixed(1)+'k'; return String(n); }
 function updateFooter(inp,out,pct){ if(typeof inp!=='number') inp=sessionTokens.input; if(typeof out!=='number') out=sessionTokens.output; if(typeof pct!=='number') pct=contextPercent; const el=document.getElementById('chatfooter'); if(!el) return; const p=Number(pct||0); const color=p>90?'#f85149':p>70?'#d29922':'var(--muted)'; el.style.color=color; const pctText = p <= 0 ? '0%' : (p < 1 ? '<1%' : p.toFixed(0)+'%'); el.textContent='↑'+formatTokens(inp)+' ↓'+formatTokens(out)+'  Ctx '+pctText+' / 1M  '+(currentModelLabel||''); }
 
-function api(path, opts){ opts=opts||{}; opts.headers=Object.assign({'X-Virca-Token':TOKEN,'Content-Type':'application/json'}, opts.headers||{}); return fetch(path, opts).then(async r=>{ const d=await r.json().catch(()=>({})); if(d && typeof d==='object') d._status=r.status; return d; }).catch(()=>({})); }
+async function api(path, opts){
+  const options=opts||{};
+  const timeoutMs=Number.isFinite(options.timeoutMs)?Math.max(1,Math.min(120000,Math.floor(options.timeoutMs))):30000;
+  const controller=new AbortController();
+  const externalSignal=options.signal;
+  const onExternalAbort=()=>controller.abort(externalSignal.reason);
+  if(externalSignal){ if(externalSignal.aborted) onExternalAbort(); else externalSignal.addEventListener('abort',onExternalAbort,{once:true}); }
+  const timeout=setTimeout(()=>controller.abort(new Error('Request timed out')),timeoutMs);
+  const fetchOptions={...options,headers:Object.assign({'X-Virca-Token':TOKEN,'Content-Type':'application/json'},options.headers||{}),signal:controller.signal};
+  delete fetchOptions.timeoutMs;
+  try{
+    const response=await fetch(path,fetchOptions);
+    const raw=await response.text();
+    let data={};
+    if(raw){
+      try{ data=JSON.parse(raw); }
+      catch{ data={error:'Server returned an invalid response. Please retry or check the server logs.'}; }
+    }
+    if(!data||typeof data!=='object'||Array.isArray(data)) data={data};
+    data._status=response.status;
+    data._ok=response.ok;
+    if(!response.ok&&!data.error) data.error='Request failed with HTTP '+response.status+'.';
+    return data;
+  }catch(error){
+    const message=controller.signal.aborted
+      ? (externalSignal?.aborted?'Request was cancelled.':'Request timed out or was interrupted. Please retry.')
+      : (error&&error.message?String(error.message):'Server could not be reached. Please check your connection.');
+    return {_status:0,_ok:false,_error:message,error:message};
+  }finally{
+    clearTimeout(timeout);
+    if(externalSignal) externalSignal.removeEventListener('abort',onExternalAbort);
+  }
+}
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function showScreen(name){
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
@@ -3859,12 +3897,27 @@ function renderMarkdown(el,text){
   }
 }
 function showPermissionCard(d){
+  if(!d||typeof d.id!=='string'||!d.id) return;
+  if(chatEl.querySelector('[data-permid="'+CSS.escape(d.id)+'"]')) return;
   const card=document.createElement('div'); card.className='card'; card.dataset.permid=d.id;
   const title=document.createElement('div'); title.style.fontWeight='bold'; title.textContent='Permission required'; card.appendChild(title);
   const info=document.createElement('div'); info.style.fontSize='13px'; info.style.marginTop='4px'; info.textContent=(d.tool||'tool')+' '+(d.command||d.path||''); card.appendChild(info);
   if(d.reason){ const r=document.createElement('div'); r.style.fontSize='12px'; r.style.color='var(--muted)'; r.textContent=d.reason; card.appendChild(r); }
+  const status=document.createElement('div'); status.style.fontSize='12px'; status.style.marginTop='6px'; status.setAttribute('role','status'); card.appendChild(status);
   const row=document.createElement('div'); row.style.display='flex'; row.style.gap='8px'; row.style.marginTop='8px';
-  function btn(label, decision){ const b=document.createElement('button'); b.textContent=label; b.onclick=async()=>{ try{ await fetch('/api/permission/resolve?token='+TOKEN,{method:'POST',headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN},body:JSON.stringify({id:d.id,decision})}); }catch{} card.remove(); }; return b; }
+  const buttons=[];
+  function btn(label, decision){
+    const b=document.createElement('button'); b.textContent=label; buttons.push(b);
+    b.onclick=async()=>{
+      if(buttons.some(x=>x.disabled)) return;
+      buttons.forEach(x=>x.disabled=true); status.textContent='Submitting permission decision…';
+      const result=await api('/api/permission/resolve?token='+TOKEN,{method:'POST',headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN},body:JSON.stringify({id:d.id,decision}),timeoutMs:10000});
+      if(result._ok&&result.ok===true){ card.remove(); return; }
+      status.textContent=result.error||result._error||'Permission decision was not confirmed. Please retry.';
+      buttons.forEach(x=>x.disabled=false);
+    };
+    return b;
+  }
   row.appendChild(btn('Allow once','allow'));
   row.appendChild(btn('Always allow','always'));
   const denyBtn=btn('Deny','deny'); denyBtn.className='secondary'; row.appendChild(denyBtn);
