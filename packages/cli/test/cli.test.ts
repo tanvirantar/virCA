@@ -637,3 +637,17 @@ describe('TUI independent bounded state refresh', () => {
     assert.doesNotMatch(refresh, /\.json\(\)/);
   });
 });
+
+
+describe('TUI refresh latency and failed response cleanup', () => {
+  it('loads independent snapshots concurrently and cancels failed command response bodies', () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    const refresh = source.slice(source.indexOf('const refresh = async'), source.indexOf('const sendPrompt'));
+    assert.match(refresh, /Promise\.all\(\[/);
+    assert.match(refresh, /loadSnapshot\('\/api\/state'\)/);
+    assert.match(refresh, /loadSnapshot\('\/api\/approvals'\)/);
+    assert.match(refresh, /loadSnapshot\('\/api\/messages'\)/);
+    const commandFetch = source.slice(source.indexOf('const commandFetch'), source.indexOf('const commandJson'));
+    assert.match(commandFetch, /await response\.body\?\.cancel\(\)\.catch\(\(\) => \{\}\)/);
+  });
+});
