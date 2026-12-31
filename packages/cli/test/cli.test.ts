@@ -285,9 +285,9 @@ describe('TUI task, approval, connection and diff ingestion', () => {
   it('sanitizes bounded task, approval and activity snapshots', async () => {
     const { createTuiState, reduce } = await import('../src/tui.js');
     let state = createTuiState();
-    state = reduce(state, { type: 'setTasks', tasks: [{ id: 'task\\u001b[31m', detail: 'safe\\u001b[2J', nested: { secret: 'not copied' } }, null] });
-    state = reduce(state, { type: 'setApprovals', approvals: [{ id: 'approval', reason: 'review\\u001b[31m' }] });
-    state = reduce(state, { type: 'setActivity', activity: ['ok\\u001b[2J', 9, 'done'] });
+    state = reduce(state, { type: 'setTasks', tasks: [{ id: 'task\u001b[31m', detail: 'safe\u001b[2J', nested: { secret: 'not copied' } }, null] });
+    state = reduce(state, { type: 'setApprovals', approvals: [{ id: 'approval', reason: 'review\u001b[31m' }] });
+    state = reduce(state, { type: 'setActivity', activity: ['ok\u001b[2J', 9, 'done'] });
     assert.equal(state.tasks.length, 1);
     assert.equal(state.tasks[0]!.id, 'task');
     assert.equal(state.tasks[0]!.nested, undefined);
@@ -298,10 +298,10 @@ describe('TUI task, approval, connection and diff ingestion', () => {
   it('validates connection metadata and normalizes diff paths and lines', async () => {
     const { createTuiState, reduce } = await import('../src/tui.js');
     let state = createTuiState();
-    state = reduce(state, { type: 'setConnection', url: 'http://localhost\\u001b[2J', token: 'secret\\u0000value' });
+    state = reduce(state, { type: 'setConnection', url: 'http://localhost\u001b[2J', token: 'secret\u0000value' });
     assert.equal(state.url, 'http://localhost');
     assert.equal(state.token, '');
-    state = reduce(state, { type: 'setDiffs', diffs: [null, { path: 'src/a.ts\\u001b[31m', added: 2, removed: -1, lines: [{ type: 'add', text: 'new\\u001b[2J' }, { type: 'bad', text: 'drop' }] }] });
+    state = reduce(state, { type: 'setDiffs', diffs: [null, { path: 'src/a.ts\u001b[31m', added: 2, removed: -1, lines: [{ type: 'add', text: 'new\u001b[2J' }, { type: 'bad', text: 'drop' }] }] });
     assert.equal(state.diffs.length, 1);
     assert.equal(state.diffs[0]!.path, 'src/a.ts');
     assert.equal(state.diffs[0]!.removed, 0);
@@ -478,7 +478,7 @@ describe('CLI doctor safe diagnostics', () => {
   it('bounds and sanitizes diagnostic errors and verifies probe identity before cleanup', () => {
     const source = fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'src', 'main.ts'), 'utf8');
     assert.ok(source.includes('function diagnosticMessage(error: unknown, maxChars = 500)'));
-    assert.ok(source.includes("raw.replace(/[\\u0000-\\u001f\\u007f]/g, ' ')"));
+    assert.ok(source.includes("raw.replace(/[\u0000-\\u001f\\u007f]/g, ' ')"));
     assert.ok(source.includes('current.dev !== probeIdentity.dev || current.ino !== probeIdentity.ino'));
     assert.ok(source.includes('write probe path changed before cleanup'));
     assert.ok(source.includes('store dir writable: fail ('));
