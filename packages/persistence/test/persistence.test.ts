@@ -879,6 +879,27 @@ describe('@virca/persistence - Backup', () => {
     }
   });
 
+  it('refuses to publish a mixed-time snapshot when a record changes during export', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-backup-race-'));
+    const file = join(dir, 'snap.json');
+    try {
+      const backing = createMemoryStore();
+      backing.put('items', 'a', { n: 1 });
+      let reads = 0;
+      const store = {
+        ...backing,
+        get(collection: string, id: string) {
+          reads++;
+          const value = backing.get(collection, id);
+          return reads === 2 ? { n: 2 } : value;
+        },
+      };
+      assert.throws(() => exportSnapshot({ store, path: file }),
+        (error: unknown) => error instanceof VirError && error.code === 'SNAPSHOT_EXPORT_FAILED');
+      assert.equal(existsSync(file), false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('export then import restores everything', () => {
     const dir = mkdtempSync(join(tmpdir(), 'virca-backup-'));
     const path = join(dir, 'snap.json');
