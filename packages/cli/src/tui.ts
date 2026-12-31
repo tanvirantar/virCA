@@ -312,7 +312,7 @@ function wrap(text: string, width: number): string[] {
 export function render(state: TuiState): string {
   const cols = Number.isSafeInteger(state?.cols) ? Math.min(500, Math.max(20, state.cols)) : 80;
   const rows = Number.isSafeInteger(state?.rows) ? Math.min(200, Math.max(10, state.rows)) : 24;
-  const chatHeight = rows - 6;
+  const chatHeight = rows - 5;
   const chatLines: string[] = [];
   const appendWrapped = (value: unknown, prefix = '', maxChars = 8_192) => {
     const safe = sanitizeTerminalText(value, maxChars);
