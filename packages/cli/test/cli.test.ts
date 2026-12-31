@@ -260,14 +260,14 @@ describe('TUI bounded state ingestion', () => {
   it('sanitizes and bounds messages and stream chunks at ingestion', async () => {
     const { createTuiState, reduce, TUI_MAX_STREAM_CHARS } = await import('../src/tui.js');
     let state = createTuiState();
-    state = reduce(state, { type: 'addMessage', message: { role: 'assistant\\u001b[31m', text: 'hello\\u001b[2J' + 'x'.repeat(TUI_MAX_STREAM_CHARS + 10) } });
+    state = reduce(state, { type: 'addMessage', message: { role: 'assistant\u001b[31m', text: 'hello\u001b[2J' + 'x'.repeat(TUI_MAX_STREAM_CHARS + 10) } });
     assert.equal(state.messages.length, 1);
     assert.equal(state.messages[0]!.role, 'assistant');
     assert.equal(state.messages[0]!.text.length, TUI_MAX_STREAM_CHARS);
     state = reduce(state, { type: 'addMessage', message: { role: 'user', text: 42 } });
     assert.equal(state.messages.length, 1);
     state = reduce(state, { type: 'startStream' });
-    state = reduce(state, { type: 'appendStream', text: '\\u001b[31mhello' });
+    state = reduce(state, { type: 'appendStream', text: '\u001b[31mhello' });
     assert.equal(state.streamingText, 'hello');
   });
 
