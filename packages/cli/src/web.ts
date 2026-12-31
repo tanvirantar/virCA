@@ -2891,9 +2891,23 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             return;
           }
           if (action === 'poll') {
-            const body = await readBody(req).catch(() => ({}));
-            const code = (url.searchParams.get('code') || body?.code || '').trim();
-            const callbackUrl = (url.searchParams.get('callbackUrl') || body?.callbackUrl || '').trim();
+            const body = await readBody(req);
+            const codeInput = url.searchParams.get('code') ?? body?.code ?? '';
+            const callbackInput = url.searchParams.get('callbackUrl') ?? body?.callbackUrl ?? '';
+            if (typeof codeInput !== 'string' || codeInput.length > 8192) {
+              json(res, 400, { error: 'OAuth authorization code must be text of at most 8192 characters.' });
+              return;
+            }
+            if (typeof callbackInput !== 'string' || callbackInput.length > 4096) {
+              json(res, 400, { error: 'OAuth callback URL must be text of at most 4096 characters.' });
+              return;
+            }
+            if (body?.token !== undefined && typeof body.token !== 'string') {
+              json(res, 400, { error: 'OAuth token must be text.' });
+              return;
+            }
+            const code = codeInput.trim();
+            const callbackUrl = callbackInput.trim();
             const tokenInput = typeof body?.token === 'string' ? body.token.trim() : '';
             const pending = getWebOAuthPending(pid);
             let parsedCode = code;
