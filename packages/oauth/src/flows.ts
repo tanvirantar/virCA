@@ -48,8 +48,31 @@ export interface ProviderConfig {
 export interface PendingAuth { providerId: string; state: string; verifier: string; createdAt: number; }
 
 const pending = new Map<string, PendingAuth>();
-export function getPending(state: string): PendingAuth | undefined { return pending.get(state); }
-export function setPending(p: PendingAuth): void { pending.set(p.state, p); }
+const PENDING_AUTH_TTL_MS = 10 * 60_000;
+const MAX_PENDING_AUTH = 128;
+
+function prunePendingAuth(now = Date.now()): void {
+  for (const [state, entry] of pending) {
+    if (!Number.isFinite(entry.createdAt) || entry.createdAt > now + 60_000 || now - entry.createdAt > PENDING_AUTH_TTL_MS) {
+      pending.delete(state);
+    }
+  }
+  while (pending.size > MAX_PENDING_AUTH) {
+    const oldestState = pending.keys().next().value;
+    if (oldestState === undefined) break;
+    pending.delete(oldestState);
+  }
+}
+
+export function getPending(state: string): PendingAuth | undefined {
+  prunePendingAuth();
+  return pending.get(state);
+}
+export function setPending(p: PendingAuth): void {
+  pending.delete(p.state);
+  pending.set(p.state, p);
+  prunePendingAuth();
+}
 export function clearPending(state: string): void { pending.delete(state); }
 
 export async function startAuthorizationCode(cfg: ProviderConfig): Promise<{ url: string; state: string; verifier: string }> {
