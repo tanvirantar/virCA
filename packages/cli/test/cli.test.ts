@@ -284,18 +284,18 @@ describe('TUI bounded state ingestion', () => {
 describe('TUI stream and permission recovery safeguards', () => {
   it('bounds SSE buffering and never retries a failed run request implicitly', async () => {
     const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
-    assert.match(source, /receivedBytes > 16 \\* 1024 \\* 1024/);
-    assert.match(source, /buffer\\.length > 1_048_576/);
-    assert.match(source, /chunk\\.length > 1_048_576/);
-    assert.doesNotMatch(source, /catch \\(e: any\\) \\{\\s*try \\{ await fetch\\(esUrl\\)/);
-    assert.match(source, /reader\\.releaseLock\\(\\)/);
+    assert.match(source, /receivedBytes > 16 \* 1024 \* 1024/);
+    assert.match(source, /buffer\.length > 1_048_576/);
+    assert.match(source, /chunk\.length > 1_048_576/);
+    assert.doesNotMatch(source, /catch \(e: any\) \{\s*try \{ await fetch\(esUrl\)/);
+    assert.match(source, /reader\.releaseLock\(\)/);
   });
 
   it('reports permission submission failures rather than claiming approval was applied', async () => {
     const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
     assert.match(source, /Permission response failed; approval state may be unchanged/);
-    assert.match(source, /permissionResponse\\.ok/);
-    assert.match(source, /AbortSignal\\.timeout\\(5_000\\)/);
+    assert.match(source, /permissionResponse\.ok/);
+    assert.match(source, /AbortSignal\.timeout\(5_000\)/);
   });
 });
 
