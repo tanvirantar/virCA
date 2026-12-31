@@ -141,7 +141,12 @@ function snapshotConfigInput(value: unknown, ctx: string): unknown {
     seen.delete(item);
     return result;
   };
-  return visit(value, 0);
+  try {
+    return visit(value, 0);
+  } catch (error) {
+    if (error instanceof VirError) throw error;
+    fail(`${ctx} could not be safely inspected`);
+  }
 }
 
 function validateConfig(candidate: unknown): AppConfig {
@@ -401,8 +406,9 @@ export interface LoadConfigOptions {
 }
 
 export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
-  if (!isPlainObject(options)) fail('options must be a plain object');
-  const raw = snapshotConfigInput(options, 'options') as LoadConfigOptions;
+  const rawValue = snapshotConfigInput(options, 'options');
+  if (!isPlainObject(rawValue)) fail('options must be a plain object');
+  const raw = rawValue as LoadConfigOptions;
   const env = raw.env === undefined ? undefined : snapshotConfigInput(raw.env, 'env') as Record<string, string | undefined>;
   const file = raw.file === undefined ? undefined : snapshotConfigInput(raw.file, 'file config');
   const overrides = raw.overrides === undefined ? undefined : snapshotConfigInput(raw.overrides, 'overrides') as Partial<AppConfig>;
