@@ -11,7 +11,10 @@ const webSource = fs.readFileSync(new URL('../src/web.ts', import.meta.url), 'ut
 
 describe('@virca/cli - agent settings API', () => {
   it('validates and stages combo activation through both provider and combo routes', () => {
-    assert.match(webSource, /const primary = Array\.isArray\(combo\.steps\) \? combo\.steps\[0\] : undefined/);
+    assert.match(webSource, /function resolveActivatableCombo/);
+    assert.match(webSource, /combo\.enabled === false/);
+    assert.match(webSource, /combo\.steps\.find/);
+    assert.match(webSource, /This combo has no enabled steps/);
     assert.match(webSource, /Combo configuration is invalid; repair or remove this combo before activation\./);
     assert.match(webSource, /const auth = \{ \.\.\.current, providers: \(current\?\.providers \?\? \[\]\)\.map/);
     assert.match(webSource, /A provider can have at most 100 models\./);
