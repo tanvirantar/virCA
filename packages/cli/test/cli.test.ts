@@ -407,3 +407,20 @@ describe('CLI resume failure reporting', () => {
     assert.equal(catchBlock.includes('process.exit(0)'), false);
   });
 });
+
+
+describe('CLI doctor safe diagnostics', () => {
+  it('loads and validates configuration before filesystem probes', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'src', 'main.ts'), 'utf8');
+    const start = source.indexOf('async function cmdDoctor');
+    const end = source.indexOf('async function cmdApprovals', start);
+    assert.ok(start >= 0 && end > start);
+    const doctor = source.slice(start, end);
+    const configRead = doctor.indexOf('config = readConfig(dir)');
+    const directoryCreate = doctor.indexOf('fs.mkdirSync(storeDir');
+    assert.ok(configRead >= 0 && directoryCreate > configRead);
+    assert.match(doctor, /openSync\(probePath, 'wx', 0o600\)/);
+    assert.match(doctor, /finally \{[\s\S]*?fs\.unlinkSync\(probePath\)/);
+    assert.doesNotMatch(doctor, /catch \{\s*\/\/ ignore/);
+  });
+});
