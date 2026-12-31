@@ -107,7 +107,11 @@ export function reduce(state: TuiState, action: any): TuiState {
   const s = { ...state };
   switch (action.type) {
     case 'resize':
-      s.cols = action.cols; s.rows = action.rows; return s;
+      if (Number.isSafeInteger(action.cols) && Number.isSafeInteger(action.rows)) {
+        s.cols = Math.min(500, Math.max(20, action.cols));
+        s.rows = Math.min(200, Math.max(10, action.rows));
+      }
+      return s;
     case 'input':
       { const ch = sanitizeTerminalText(action.ch, TUI_MAX_INPUT_CHARS); if (s.input.length + ch.length > TUI_MAX_INPUT_CHARS) return s; s.input = s.input.slice(0, s.cursor) + ch + s.input.slice(s.cursor); s.cursor += ch.length; return s; }
     case 'backspace':
@@ -119,9 +123,36 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'clearInput':
       s.input = ''; s.cursor = 0; return s;
     case 'setMessages':
-      s.messages = Array.isArray(action.messages) ? action.messages.slice(-TUI_MAX_MESSAGES) : s.messages; return s;
-    case 'addMessage':
-      s.messages = [...s.messages, action.message].slice(-TUI_MAX_MESSAGES); return s;
+      if (Array.isArray(action.messages)) {
+        s.messages = action.messages.slice(-TUI_MAX_MESSAGES).flatMap((message: unknown) => {
+          if (!message || typeof message !== 'object' || Array.isArray(message)) return [];
+          const item = message as Record<string, unknown>;
+          if (typeof item.role !== 'string' || typeof item.text !== 'string') return [];
+          const normalized: TuiMessage = {
+            role: sanitizeTerminalText(item.role, 32),
+            text: sanitizeTerminalText(item.text, TUI_MAX_STREAM_CHARS),
+          };
+          if (typeof item.id === 'string') normalized.id = sanitizeTerminalText(item.id, 128);
+          if (typeof item.source === 'string') normalized.source = sanitizeTerminalText(item.source, 128);
+          if (typeof item.ts === 'number' && Number.isSafeInteger(item.ts) && item.ts >= 0) normalized.ts = item.ts;
+          return [normalized];
+        });
+      }
+      return s;
+    case 'addMessage': {
+      const message = action.message;
+      if (!message || typeof message !== 'object' || Array.isArray(message) ||
+          typeof message.role !== 'string' || typeof message.text !== 'string') return s;
+      const normalized: TuiMessage = {
+        role: sanitizeTerminalText(message.role, 32),
+        text: sanitizeTerminalText(message.text, TUI_MAX_STREAM_CHARS),
+      };
+      if (typeof message.id === 'string') normalized.id = sanitizeTerminalText(message.id, 128);
+      if (typeof message.source === 'string') normalized.source = sanitizeTerminalText(message.source, 128);
+      if (typeof message.ts === 'number' && Number.isSafeInteger(message.ts) && message.ts >= 0) normalized.ts = message.ts;
+      s.messages = [...s.messages, normalized].slice(-TUI_MAX_MESSAGES);
+      return s;
+    }
     case 'setActivity':
       s.activity = Array.isArray(action.activity) ? action.activity.slice(-TUI_MAX_ACTIVITY) : s.activity; return s;
     case 'addActivity':
@@ -131,7 +162,8 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'setApprovals':
       s.approvals = Array.isArray(action.approvals) ? action.approvals.slice(0, 200) : s.approvals; return s;
     case 'setStatus':
-      s.status = action.status ?? s.status; return s;
+      if (typeof action.status === 'string') s.status = sanitizeTerminalText(action.status, 128);
+      return s;
     case 'setRunning':
       s.running = !!action.running; return s;
     case 'clear':
@@ -141,7 +173,8 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'setConnection':
       s.url = action.url ?? s.url; s.token = action.token ?? s.token; return s;
     case 'setTheme':
-      s.theme = action.theme ?? s.theme; return s;
+      if (typeof action.theme === 'string' && THEMES.includes(action.theme as any)) s.theme = action.theme;
+      return s;
     case 'startStream':
     case 'streamStart':
     case 'beginStream':
@@ -153,7 +186,7 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'appendStreaming':
     case 'stream':
       {
-        const chunk = String(action.text ?? action.chunk ?? action.delta ?? action.content ?? '');
+        const chunk = sanitizeTerminalText(action.text ?? action.chunk ?? action.delta ?? action.content ?? '', TUI_MAX_STREAM_CHARS);
         if (s.streamingText.length + chunk.length > TUI_MAX_STREAM_CHARS) return s; s.streamingText += chunk; s.streamText = s.streamingText; s.streamedText = s.streamingText; return s;
       }
     case 'endStream':
