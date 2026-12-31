@@ -65,10 +65,10 @@ describe('persistent recovery memory', () => {
   it('rejects unsafe project and tool identifiers before persistence', () => {
     const store = createMemoryStore();
     const memory = createPersistentRecoveryMemoryStore({ store, now: () => 1 });
-    for (const projectId of ['\\nproject', 'x'.repeat(201), '   ']) {
+    for (const projectId of [String.fromCharCode(10) + 'project', 'x'.repeat(201), '   ']) {
       assert.throws(() => memory.recordFailure({ projectId, toolName: 'tool', category: 'unknown', args: {} }));
     }
-    for (const toolName of ['tool\\u0000name', 'x'.repeat(201), '  ']) {
+    for (const toolName of ['tool' + String.fromCharCode(0) + 'name', 'x'.repeat(201), '  ']) {
       assert.throws(() => memory.recordFailure({ projectId: 'project', toolName, category: 'unknown', args: {} }));
     }
     assert.equal(store.ids('agent_recovery_memory').length, 0);
@@ -79,7 +79,7 @@ describe('persistent recovery memory', () => {
     const base = { id: 'recovery_00000000-0000-4000-8000-000000000000', projectId: 'p', toolName: 't',
       category: 'unknown', fingerprint: 'a'.repeat(64), failures: 1, firstSeenAt: 1, lastSeenAt: 1 };
     for (const patch of [
-      { projectId: 'bad\\nproject' }, { toolName: 'bad\\u0000tool' }, { firstSeenAt: Number.NaN },
+      { projectId: 'bad' + String.fromCharCode(10) + 'project' }, { toolName: 'bad' + String.fromCharCode(0) + 'tool' }, { firstSeenAt: Number.NaN },
       { lastSeenAt: 0 }, { failures: Number.MAX_SAFE_INTEGER + 1 }, { id: '../escape' },
     ]) {
       const candidate = { ...base, ...patch };
