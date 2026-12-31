@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readConfig, writeConfigIfAbsent } from '../src/io.js';
+import { readConfig, writeConfigIfAbsent, readBoundedFileBase64 } from '../src/io.js';
 
 const ROOT = process.cwd();
 const BIN = path.join(ROOT, 'dist', 'packages', 'cli', 'src', 'main.js');
@@ -366,5 +366,27 @@ describe('CLI dangling config path handling', () => {
     assert.throws(() => readConfig(dir), /regular, non-symlink/);
     const result = writeConfigIfAbsent(dir);
     assert.equal(result.written, false);
+  });
+});
+
+
+describe('CLI bounded file input reads', () => {
+  it('reads valid files without allocating or returning beyond the configured limit', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-bounded-input-'));
+    const file = path.join(dir, 'image.bin');
+    const content = Buffer.from('safe image bytes');
+    fs.writeFileSync(file, content);
+    assert.equal(Buffer.from(readBoundedFileBase64(file, 64), 'base64').toString(), content.toString());
+    assert.throws(() => readBoundedFileBase64(file, 4), /regular, non-symlink/);
+  });
+
+  it('rejects symlinks and invalid read limits', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'virca-bounded-input-link-'));
+    const target = path.join(dir, 'target.bin');
+    const link = path.join(dir, 'link.bin');
+    fs.writeFileSync(target, 'content');
+    fs.symlinkSync(target, link);
+    assert.throws(() => readBoundedFileBase64(link, 64), /regular, non-symlink/);
+    assert.throws(() => readBoundedFileBase64(target, 0), /Invalid file read limit/);
   });
 });
