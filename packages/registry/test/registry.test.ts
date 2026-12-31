@@ -163,3 +163,67 @@ describe('@virca/registry - factories', () => {
     assert.equal(b.findByKey('m1'), undefined);
   });
 });
+
+describe('@virca/registry - integrity and lifecycle boundaries', () => {
+  it('does not allow callers to override identity or lifecycle fields during registration', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    assert.throws(() => reg.register({ key: 'unsafe', id: 'chosen', status: 'active' }));
+    assert.equal(reg.list().length, 0);
+  });
+
+  it('rejects reserved update fields and leaves the stored record unchanged', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    const created = reg.register({ key: 'safe', name: 'Original' });
+    assert.throws(() => reg.update(created.id, { id: 'replacement' }));
+    assert.throws(() => reg.update(created.id, { status: 'retired' }));
+    assert.throws(() => reg.update(created.id, { history: [] }));
+    assert.equal(reg.get(created.id)?.name, 'Original');
+    assert.equal(reg.get(created.id)?.revision, 1);
+  });
+
+  it('rejects accessor and circular input without invoking getters', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    let invoked = false;
+    const input: Record<string, unknown> = { key: 'safe' };
+    Object.defineProperty(input, 'name', { enumerable: true, get() { invoked = true; return 'unsafe'; } });
+    assert.throws(() => reg.register(input));
+    assert.equal(invoked, false);
+    const circular: Record<string, unknown> = { key: 'cycle' };
+    circular.self = circular;
+    assert.throws(() => reg.register(circular));
+    assert.equal(reg.list().length, 0);
+  });
+
+  it('rejects malformed status filters and invalid transitions without mutation', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    const created = reg.register({ key: 'safe', name: 'Original' });
+    assert.throws(() => reg.list({ status: 'unknown' as any }));
+    assert.throws(() => reg.setStatus(created.id, 'unknown' as any));
+    assert.equal(reg.get(created.id)?.status, 'draft');
+    assert.equal(reg.get(created.id)?.revision, 1);
+  });
+
+  it('rejects corrupted persisted records rather than returning partial registry data', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    const created = reg.register({ key: 'safe', name: 'Original' });
+    store.put('items', created.id, { ...created, revision: 9 }, { replace: true });
+    assert.throws(() => reg.get(created.id));
+    assert.throws(() => reg.list());
+  });
+
+  it('bounds registry history and prevents revision overflow', () => {
+    const store = createMemoryStore();
+    const reg = createRegistry({ store, collection: 'items', kind: 'model', validate: () => {} });
+    const created = reg.register({ key: 'safe', name: 'Original' });
+    store.put('items', created.id, { ...created, revision: 1000, history: Array.from({ length: 1000 }, (_, i) => ({
+      revision: i + 1, at: new Date(0).toISOString(), changes: {},
+    })) }, { replace: true });
+    assert.throws(() => reg.update(created.id, { name: 'Next' }));
+    assert.equal(reg.get(created.id)?.revision, 1000);
+  });
+});
