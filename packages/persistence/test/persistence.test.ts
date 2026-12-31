@@ -1665,3 +1665,80 @@ describe('@virca/persistence - symlink-safe fresh reads', () => {
     // A worker may still release its lease during shutdown after an ancestor stops.
     assert.equal(store.releaseExecutionLease(child.id, 'nested-worker', leased.executionLease!.token).executionLease, undefined);
   });
+
+
+describe('@virca/persistence - durable task input and history bounds', () => {
+  it('rejects unsafe task, parent, and session identifiers before persistence', () => {
+    const store = createTaskStore({ store: createMemoryStore() });
+    for (const id of ['../escape', 'nested\\child', 'bad\\u0000id', 'x'.repeat(257)]) {
+      assert.throws(() => store.create({ id, title: 'Unsafe id' }), (error: unknown) =>
+        error instanceof VirError && error.code === 'INVALID_ID');
+    }
+    assert.throws(() => store.create({ id: 'child', title: 'Child', parentTaskId: '../parent' }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_ID');
+    assert.throws(() => store.create({ id: 'session-child', title: 'Child', sessionId: 'bad\\u0001session' }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_TASK');
+  });
+
+  it('bounds task titles and lifecycle reasons without storing partial records', () => {
+    const backing = createMemoryStore();
+    const store = createTaskStore({ store: backing });
+    assert.throws(() => store.create({ id: 'long-title', title: 'x'.repeat(501) }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_TASK');
+    const task = store.create({ id: 'bounded-reason', title: 'Bounded reason' });
+    store.transition(task.id, { status: 'running' });
+    const before = store.get(task.id);
+    assert.throws(() => store.transition(task.id, { status: 'failed', error: { message: 'failed' }, reason: 'x'.repeat(2001) }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_TASK_REASON');
+    assert.deepEqual(store.get(task.id), before);
+  });
+
+  it('rejects oversized task list requests while retaining normal pagination bounds', () => {
+    const store = createTaskStore({ store: createMemoryStore() });
+    assert.throws(() => store.list({ limit: 1001 }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_LIMIT');
+    assert.deepEqual(store.list({ limit: 1 }), []);
+  });
+
+  it('keeps task timestamps monotonic when the system clock moves backwards', () => {
+    let time = 1000;
+    const store = createTaskStore({ store: createMemoryStore(), now: () => time });
+    const task = store.create({ id: 'monotonic-task', title: 'Monotonic task' });
+    time = 900;
+    const running = store.transition(task.id, { status: 'running' });
+    assert.equal(running.updatedAt, 1000);
+    assert.equal(running.events.at(-1)?.at, 1000);
+    time = 800;
+    const failed = store.transition(task.id, { status: 'failed', error: { message: 'expected failure' } });
+    assert.equal(failed.updatedAt, 1000);
+    assert.equal(failed.finishedAt, 1000);
+  });
+
+  it('rejects invalid clocks and non-safe persisted timestamps', () => {
+    const invalidClock = createTaskStore({ store: createMemoryStore(), now: () => Number.NaN });
+    assert.throws(() => invalidClock.create({ title: 'Invalid clock' }),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_CLOCK');
+    const backing = createMemoryStore();
+    const store = createTaskStore({ store: backing });
+    const task = store.create({ id: 'unsafe-time', title: 'Unsafe time' });
+    const corrupt = backing.get('agent_tasks', task.id) as Record<string, unknown>;
+    corrupt.updatedAt = Number.MAX_SAFE_INTEGER + 1;
+    backing.put('agent_tasks', task.id, corrupt);
+    assert.throws(() => store.get(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'INVALID_TASK');
+  });
+
+  it('stops lifecycle growth before the event history can become unbounded', () => {
+    const backing = createMemoryStore();
+    const store = createTaskStore({ store: backing });
+    const task = store.create({ id: 'event-limit', title: 'Event limit' });
+    const current = backing.get('agent_tasks', task.id) as Record<string, unknown>;
+    current.events = Array.from({ length: 1000 }, (_, index) => ({
+      id: `event-${index}`, from: index === 0 ? null : 'queued', to: 'queued', at: task.createdAt,
+    }));
+    backing.put('agent_tasks', task.id, current);
+    assert.throws(() => store.transition(task.id, { status: 'running' }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_EVENT_LIMIT_REACHED');
+    assert.equal(store.get(task.id)?.status, 'queued');
+  });
+});
