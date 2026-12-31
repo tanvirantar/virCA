@@ -197,9 +197,12 @@ describe('@virca/audit - Audit Log', () => {
 });
 
 describe('@virca/audit - bounded audit and safe logging regressions', () => {
+  function expectAuditValidation(fn: () => void, phrase: string): void {
+    assert.throws(fn, (error: unknown) => error instanceof VirError && error.message.includes(phrase));
+  }
   it('rejects sensitive keys nested inside arrays and objects', () => {
     const log = createAuditLog();
-    expectValidationError(() => log.record(validAuditInput({ details: { nested: [{ accessToken: 'secret' }] } })), 'sensitive');
+    expectAuditValidation(() => log.record(validAuditInput({ details: { nested: [{ accessToken: 'secret' }] } })), 'sensitive');
   });
 
   it('copies details before freezing so caller-owned objects stay mutable', () => {
@@ -215,10 +218,10 @@ describe('@virca/audit - bounded audit and safe logging regressions', () => {
     const log = createAuditLog();
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    expectValidationError(() => log.record(validAuditInput({ details: circular })), 'circular');
-    expectValidationError(() => log.record(validAuditInput({ details: { text: 'x'.repeat(4097) } })), 'oversized string');
+    expectAuditValidation(() => log.record(validAuditInput({ details: circular })), 'circular');
+    expectAuditValidation(() => log.record(validAuditInput({ details: { text: 'x'.repeat(4097) } })), 'oversized string');
     const accessor = Object.defineProperty({}, 'secret', { enumerable: true, get: () => 'value' });
-    expectValidationError(() => log.record(validAuditInput({ details: accessor })), 'accessor');
+    expectAuditValidation(() => log.record(validAuditInput({ details: accessor })), 'accessor');
   });
 
   it('bounds retained events and returns the newest entries', () => {
@@ -248,8 +251,8 @@ describe('@virca/audit - bounded audit and safe logging regressions', () => {
 
   it('rejects control characters and oversized identity fields', () => {
     const log = createAuditLog();
-    expectValidationError(() => log.record(validAuditInput({ actor: 'user' + String.fromCharCode(10) + 'x' })), 'control characters');
-    expectValidationError(() => log.record(validAuditInput({ target: 'x'.repeat(1025) })), 'control characters');
+    expectAuditValidation(() => log.record(validAuditInput({ actor: 'user' + String.fromCharCode(10) + 'x' })), 'control characters');
+    expectAuditValidation(() => log.record(validAuditInput({ target: 'x'.repeat(1025) })), 'control characters');
   });
 
   it('redacts credentials in log messages and bounds nested log values', () => {
@@ -269,7 +272,7 @@ describe('@virca/audit - bounded audit and safe logging regressions', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     logger.info('safe', cyclic);
-    assert.equal((sink[0]!.self as Record<string, unknown>).self, '[CIRCULAR]');
+    assert.equal(sink[0]!.self, '[CIRCULAR]');
   });
 });
 
