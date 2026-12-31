@@ -141,7 +141,7 @@ export function createAuditLog(options: AuditLogOptions = {}): AuditLog {
       const details = cloneDetails(input.details);
       if (sequence >= Number.MAX_SAFE_INTEGER) fail('audit sequence limit reached');
       const timestamp = clock();
-      if (!Number.isSafeInteger(timestamp) || timestamp < 0) fail('audit clock must return a non-negative safe integer');
+      if (!Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > 8_640_000_000_000_000) fail('audit clock must return a valid non-negative date timestamp');
       const event: AuditEvent = deepFreeze({
         id: generateId('aud'),
         sequence: sequence + 1,
