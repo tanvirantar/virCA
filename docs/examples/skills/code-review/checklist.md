@@ -1,4 +1,0 @@
-- [ ] Logic correct
-- [ ] Errors handled
-- [ ] No secrets
-- [ ] Style consistent
