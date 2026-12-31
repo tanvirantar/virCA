@@ -441,3 +441,63 @@ describe('@virca/worker - runBounded', () => {
   });
 
 });
+
+describe('@virca/worker - output isolation and safety', () => {
+  it('returns a defensive frozen output without freezing worker-owned objects', async () => {
+    const original = { nested: { value: 'before' } };
+    const registry = new Map<string, Worker>();
+    registry.set('w1', makeWorker({ execute: async () => original }));
+    const result = await createWorkerEngine({ registry }).run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'output-copy',
+    });
+    assert.equal(result.status, 'success');
+    assert.notEqual(result.output, original);
+    assert.equal(Object.isFrozen(original), false);
+    original.nested.value = 'after';
+    assert.equal((result.output as typeof original).nested.value, 'before');
+    assert.equal(Object.isFrozen(result.output), true);
+    assert.equal(Object.isFrozen((result.output as typeof original).nested), true);
+  });
+
+  it('rejects circular output without throwing from result freezing', async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const registry = new Map<string, Worker>();
+    registry.set('w1', makeWorker({ execute: async () => circular }));
+    const result = await createWorkerEngine({ registry }).run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'circular-output',
+    });
+    assert.equal(result.status, 'failure');
+    assert.equal(result.output, undefined);
+    assert.equal(result.error?.code, 'INVALID_OUTPUT');
+  });
+
+  it('rejects output accessors without invoking them', async () => {
+    let invoked = false;
+    const output: Record<string, unknown> = {};
+    Object.defineProperty(output, 'secret', {
+      enumerable: true,
+      get() { invoked = true; return 'must-not-run'; },
+    });
+    const registry = new Map<string, Worker>();
+    registry.set('w1', makeWorker({ execute: async () => output }));
+    const result = await createWorkerEngine({ registry }).run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'accessor-output',
+    });
+    assert.equal(result.status, 'failure');
+    assert.equal(invoked, false);
+    assert.equal(result.error?.code, 'INVALID_OUTPUT');
+  });
+
+  it('bounds deeply nested and oversized worker output', async () => {
+    let nested: Record<string, unknown> = { value: 'end' };
+    for (let i = 0; i < 20; i++) nested = { child: nested };
+    const registry = new Map<string, Worker>();
+    registry.set('w1', makeWorker({ execute: async () => nested }));
+    const result = await createWorkerEngine({ registry }).run({
+      workerId: 'w1', input: {}, actor: { id: 'u' }, correlationId: 'deep-output',
+    });
+    assert.equal(result.status, 'failure');
+    assert.equal(result.error?.code, 'OUTPUT_LIMIT_EXCEEDED');
+  });
+});
