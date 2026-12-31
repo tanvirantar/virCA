@@ -98,6 +98,52 @@ function validateStringArray(value: unknown, ctx: string): string[] {
   return out;
 }
 
+function snapshotConfigInput(value: unknown, ctx: string): unknown {
+  const seen = new WeakSet<object>();
+  let nodes = 0;
+  const visit = (item: unknown, depth: number): unknown => {
+    nodes += 1;
+    if (nodes > 10_000 || depth > 16) fail(`${ctx} exceeds supported structural complexity`);
+    if (item === null || item === undefined || typeof item === 'string' || typeof item === 'boolean') return item;
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) fail(`${ctx} contains a non-finite number`);
+      return item;
+    }
+    if (typeof item !== 'object') fail(`${ctx} contains an unsupported value`);
+    if (seen.has(item)) fail(`${ctx} must not contain circular references`);
+    seen.add(item);
+    if (Array.isArray(item)) {
+      if (item.length > 1_000) fail(`${ctx} contains an oversized array`);
+      const result: unknown[] = [];
+      for (let i = 0; i < item.length; i += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, String(i));
+        if (!descriptor || !('value' in descriptor)) fail(`${ctx} arrays must not contain holes or accessors`);
+        result.push(visit(descriptor.value, depth + 1));
+      }
+      for (const key of Reflect.ownKeys(item)) {
+        if (key !== 'length' && (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= item.length)) {
+          fail(`${ctx} arrays must not contain extra properties`);
+        }
+      }
+      seen.delete(item);
+      return result;
+    }
+    const proto = Object.getPrototypeOf(item);
+    if (proto !== Object.prototype && proto !== null) fail(`${ctx} must contain only plain objects`);
+    const keys = Reflect.ownKeys(item);
+    if (keys.length > 256 || keys.some((key) => typeof key !== 'string')) fail(`${ctx} contains unsupported object keys`);
+    const result: Record<string, unknown> = {};
+    for (const key of keys as string[]) {
+      const descriptor = Object.getOwnPropertyDescriptor(item, key);
+      if (!descriptor || !('value' in descriptor)) fail(`${ctx} objects must not contain accessor properties`);
+      result[key] = visit(descriptor.value, depth + 1);
+    }
+    seen.delete(item);
+    return result;
+  };
+  return visit(value, 0);
+}
+
 function validateConfig(candidate: unknown): AppConfig {
   if (!isPlainObject(candidate)) fail('Config must be a plain object');
   rejectUnknownKeys(candidate, ALLOWED_TOP_KEYS, 'Config');
@@ -355,7 +401,7 @@ export interface LoadConfigOptions {
 }
 
 export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
-  const { env, file, overrides } = options;
+  const raw = options as LoadConfigOptions;\n  const env = raw.env === undefined ? undefined : snapshotConfigInput(raw.env, 'env') as Record<string, string | undefined>;\n  const file = raw.file === undefined ? undefined : snapshotConfigInput(raw.file, 'file config');\n  const overrides = raw.overrides === undefined ? undefined : snapshotConfigInput(raw.overrides, 'overrides') as Partial<AppConfig>;
 
   // Validate env shape
   if (env !== undefined) {
