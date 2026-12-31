@@ -10,6 +10,14 @@ import { readBoundedJsonFile } from '../src/session.js';
 const webSource = fs.readFileSync(new URL('../src/web.ts', import.meta.url), 'utf8');
 
 describe('@virca/cli - agent settings API', () => {
+  it('validates and stages combo activation through both provider and combo routes', () => {
+    assert.match(webSource, /const primary = Array\.isArray\(combo\.steps\) \? combo\.steps\[0\] : undefined/);
+    assert.match(webSource, /Combo configuration is invalid; repair or remove this combo before activation\./);
+    assert.match(webSource, /const auth = \{ \.\.\.current, providers: \(current\?\.providers \?\? \[\]\)\.map/);
+    assert.match(webSource, /A provider can have at most 100 models\./);
+    assert.match(webSource, /auth\.activeProviderId = providerId/);
+  });
+
   it('validates provider and model before changing combo activation state', () => {
     assert.match(webSource, /Provider ID is invalid\./);
     assert.match(webSource, /Model name must be 1–256 characters\./);
