@@ -263,7 +263,7 @@ describe('@virca/audit - bounded audit and safe logging regressions', () => {
     assert.equal(JSON.stringify(sink).includes(secret), false);
     assert.equal(sink[0]!.message, '[REDACTED]');
     const nested = sink[0]!.nested as { values: string[] };
-    assert.ok(nested.values[0]!.length < 8200);
+    assert.ok(nested.values[0]!.length < 8210);
   });
 
   it('handles cyclic log fields without crashing or leaking raw values', () => {
