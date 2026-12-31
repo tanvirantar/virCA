@@ -83,8 +83,8 @@ describe('web chat hi regression', () => {
         } catch {}
       }
       // also check assistant events
-      if (!hasReply && /assistant/.test(text)) hasReply = true;
       assert.equal(errors.length, 0, errors.join('; '));
+      assert.ok(hasReply || /assistant/.test(text), 'expected a non-empty assistant reply');
       assert.match(text, /assistant|result/);
     }
   });

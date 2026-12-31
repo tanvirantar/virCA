@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+type EventListener = (event: MessageEvent) => void;
 
 describe('web ui clicks (jsdom)', () => {
   let tmp = '';
@@ -16,14 +19,12 @@ describe('web ui clicks (jsdom)', () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uiclickshome-'));
     process.env.HOME = tmp;
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'uiclickswork-'));
-    try {
-      const { execSync } = require('node:child_process');
-      execSync('git init', { cwd: work });
-      execSync('git config user.email t@t.com', { cwd: work });
-      execSync('git config user.name t', { cwd: work });
-      fs.writeFileSync(path.join(work, 'a.txt'), 'hi');
-      execSync('git add a.txt && git commit -m init', { cwd: work, shell: true });
-    } catch {}
+    execFileSync('git', ['init'], { cwd: work });
+    execFileSync('git', ['config', 'user.email', 't@t.com'], { cwd: work });
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: work });
+    fs.writeFileSync(path.join(work, 'a.txt'), 'hi');
+    execFileSync('git', ['add', 'a.txt'], { cwd: work });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: work });
     const authPath = path.join(tmp, '.virCA', 'auth.json');
     fs.mkdirSync(path.dirname(authPath), { recursive: true });
     fs.writeFileSync(authPath, JSON.stringify({
@@ -49,14 +50,14 @@ describe('web ui clicks (jsdom)', () => {
         window.addEventListener('error', (e: any) => window.__consoleErrors.push(e.message));
         window.addEventListener('unhandledrejection', (e: any) => window.__consoleErrors.push(String(e.reason)));
         window.EventSource = class {
-          listeners: Record<string, Function[]> = {};
+          listeners: Record<string, EventListener[]> = {};
           constructor() {
             setTimeout(() => {
               (this.listeners['assistant'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ text: 'Done' }) }));
               (this.listeners['result'] || []).forEach((fn: any) => fn({ data: JSON.stringify({ status: 'completed', tasks: [], artifacts: [], diffs: [], provider: 'fake', model: 'm', comboId: null }) }));
             }, 50);
           }
-          addEventListener(ev: string, fn: Function) { (this.listeners[ev] ||= []).push(fn); }
+          addEventListener(ev: string, fn: EventListener) { (this.listeners[ev] ||= []).push(fn); }
           close() {}
         };
       },
@@ -66,7 +67,7 @@ describe('web ui clicks (jsdom)', () => {
   });
 
   after(() => {
-    try { dom?.window?.close?.(); } catch {}
+    dom?.window?.close?.();
     server?.closeAllConnections?.(); server?.close?.();
   });
 

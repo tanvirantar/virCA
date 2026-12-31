@@ -6,13 +6,14 @@ import path from 'node:path';
 import http from 'node:http';
 
 describe('web chat pdf pipeline', () => {
+  let requestCount = 0;
+
   it('creates a real PDF via create_pdf aliases', async () => {
     const fake = http.createServer((req, res) => {
       let body = '';
       req.on('data', (c) => body += c);
       req.on('end', () => {
-        let n = 0;
-        try { n = (fake as any).__n = ((fake as any).__n || 0) + 1; } catch {}
+        const n = ++requestCount;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         if (n === 1) {
           res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'create_pdf', arguments: JSON.stringify({ input_file: 'project_summary.md', output_file: 'project_summary.pdf' }) } }] }, finish_reason: 'tool_calls' }] }));
