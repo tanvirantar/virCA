@@ -35,7 +35,7 @@ for (const dir of packageDirs) {
 
 const completed = new Set();
 const pending = new Map(packages);
-const concurrency = 4;
+const concurrency = 2;
 
 function compile(pkg) {
   return new Promise((resolve, reject) => {
