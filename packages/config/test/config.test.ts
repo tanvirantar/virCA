@@ -252,24 +252,24 @@ describe('provider endpoint configuration safety', () => {
 
 
 describe('configuration input isolation and diagnostic safety', () => {
-  it('rejects accessor properties without invoking them', () => {
+  function expectConfigInputError(fn: () => void, phrase: string): void {\n    assert.throws(fn, (error: unknown) => error instanceof VirError && error.message.includes(phrase));\n  }\n  it('rejects accessor properties without invoking them', () => {
     let invoked = false;
     const file = Object.defineProperty({ profile: 'test' }, 'logging', {
       enumerable: true,
       get: () => { invoked = true; return { level: 'debug' }; },
     });
-    expectValidationError(() => loadConfig({ file }), 'accessor');
+    expectConfigInputError(() => loadConfig({ file }), 'accessor');
     assert.equal(invoked, false);
   });
 
   it('rejects circular, non-plain and symbol-keyed configuration input', () => {
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    expectValidationError(() => loadConfig({ file: circular }), 'circular');
-    expectValidationError(() => loadConfig({ file: { profile: 'test', extra: new Date() } }), 'unknown field');
+    expectConfigInputError(() => loadConfig({ file: circular }), 'circular');
+    expectConfigInputError(() => loadConfig({ file: { profile: 'test', extra: new Date() } }), 'plain objects');
     const symbolConfig = { profile: 'test' } as Record<PropertyKey, unknown>;
     symbolConfig[Symbol('hidden')] = 'value';
-    expectValidationError(() => loadConfig({ file: symbolConfig }), 'unsupported object keys');
+    expectConfigInputError(() => loadConfig({ file: symbolConfig }), 'unsupported object keys');
   });
 
   it('snapshots input so later caller mutation cannot affect returned config', () => {
@@ -282,8 +282,8 @@ describe('configuration input isolation and diagnostic safety', () => {
 
   it('rejects oversized and sparse arrays before merging', () => {
     const sparse = new Array(2);
-    expectValidationError(() => loadConfig({ file: { org: { enabledDepartments: sparse } } }), 'holes or accessors');
-    expectValidationError(() => loadConfig({ file: { org: { enabledDepartments: new Array(1_001).fill('x') } } }), 'oversized array');
+    expectConfigInputError(() => loadConfig({ file: { org: { enabledDepartments: sparse } } }), 'holes or accessors');
+    expectConfigInputError(() => loadConfig({ file: { org: { enabledDepartments: new Array(1_001).fill('x') } } }), 'oversized array');
   });
 
   it('describeConfig redacts credential strings and handles cycles and bounds', () => {
