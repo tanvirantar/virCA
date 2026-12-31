@@ -103,6 +103,40 @@ function nextCodePointOffset(value: string, offset: number): number {
   return offset + (point !== undefined && point > 0xffff ? 2 : 1);
 }
 
+function normalizeTuiRecords(value: unknown, limit = 200): any[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, limit).flatMap((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(entry as Record<string, unknown>).slice(0, 40)) {
+      const safeKey = sanitizeTerminalText(key, 80);
+      if (!safeKey) continue;
+      if (typeof item === 'string') output[safeKey] = sanitizeTerminalText(item, 2_048);
+      else if (typeof item === 'number' && Number.isFinite(item)) output[safeKey] = item;
+      else if (typeof item === 'boolean' || item === null) output[safeKey] = item;
+    }
+    return [output];
+  });
+}
+
+function normalizeTuiDiff(value: unknown): any | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.path !== 'string' || !item.path.trim()) return null;
+  const lines = Array.isArray(item.lines) ? item.lines.slice(0, 2_000).flatMap((line) => {
+    if (!line || typeof line !== 'object' || Array.isArray(line)) return [];
+    const entry = line as Record<string, unknown>;
+    if (typeof entry.text !== 'string' || !['add', 'remove', 'context'].includes(String(entry.type))) return [];
+    return [{ type: entry.type, text: sanitizeTerminalText(entry.text, 4_096) }];
+  }) : [];
+  return {
+    path: sanitizeTerminalText(item.path, 1_024),
+    added: Number.isSafeInteger(item.added) && Number(item.added) >= 0 ? Number(item.added) : 0,
+    removed: Number.isSafeInteger(item.removed) && Number(item.removed) >= 0 ? Number(item.removed) : 0,
+    lines,
+  };
+}
+
 export function reduce(state: TuiState, action: any): TuiState {
   const s = { ...state };
   switch (action.type) {
@@ -154,13 +188,16 @@ export function reduce(state: TuiState, action: any): TuiState {
       return s;
     }
     case 'setActivity':
-      s.activity = Array.isArray(action.activity) ? action.activity.slice(-TUI_MAX_ACTIVITY) : s.activity; return s;
+      if (Array.isArray(action.activity)) s.activity = action.activity.slice(-TUI_MAX_ACTIVITY).filter((item: unknown) => typeof item === 'string').map((item: string) => sanitizeTerminalText(item, 4_096));
+      return s;
     case 'addActivity':
       s.activity = [...s.activity, sanitizeTerminalText(action.text, 4_096)].slice(-TUI_MAX_ACTIVITY); return s;
     case 'setTasks':
-      s.tasks = Array.isArray(action.tasks) ? action.tasks.slice(0, 200) : s.tasks; return s;
+      if (Array.isArray(action.tasks)) s.tasks = normalizeTuiRecords(action.tasks);
+      return s;
     case 'setApprovals':
-      s.approvals = Array.isArray(action.approvals) ? action.approvals.slice(0, 200) : s.approvals; return s;
+      if (Array.isArray(action.approvals)) s.approvals = normalizeTuiRecords(action.approvals);
+      return s;
     case 'setStatus':
       if (typeof action.status === 'string') s.status = sanitizeTerminalText(action.status, 128);
       return s;
@@ -171,7 +208,9 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'toggleHelp':
       s.help = !s.help; return s;
     case 'setConnection':
-      s.url = action.url ?? s.url; s.token = action.token ?? s.token; return s;
+      if (typeof action.url === 'string' && action.url.length <= 2_048) s.url = sanitizeTerminalText(action.url, 2_048);
+      if (typeof action.token === 'string' && action.token.length <= 4_096 && !/[\\u0000-\\u001f\\u007f]/.test(action.token)) s.token = action.token;
+      return s;
     case 'setTheme':
       if (typeof action.theme === 'string' && THEMES.includes(action.theme as any)) s.theme = action.theme;
       return s;
@@ -201,7 +240,7 @@ export function reduce(state: TuiState, action: any): TuiState {
     case 'setChanges':
       {
         const d = action.diffs ?? action.changedFiles ?? action.fileDiffs ?? action.changes ?? action.files ?? [];
-        s.diffs = Array.isArray(d) ? d.slice(0, TUI_MAX_DIFFS) : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; if (s.selectedDiffPath) { s.selectedDiff = s.diffs.find((item: any) => item?.path === s.selectedDiffPath) ?? null; if (!s.selectedDiff) s.selectedDiffPath = ''; } return s;
+        s.diffs = Array.isArray(d) ? d.slice(0, TUI_MAX_DIFFS).flatMap((item: unknown) => { const normalized = normalizeTuiDiff(item); return normalized ? [normalized] : []; }) : []; s.changedFiles = s.diffs; s.fileDiffs = s.diffs; if (s.selectedDiffPath) { s.selectedDiff = s.diffs.find((item: any) => item?.path === s.selectedDiffPath) ?? null; if (!s.selectedDiff) s.selectedDiffPath = ''; } return s;
       }
     case 'addDiff':
     case 'addDiffs':
@@ -209,7 +248,8 @@ export function reduce(state: TuiState, action: any): TuiState {
       {
         const d = action.diff ?? action.changedFile ?? action.file ?? action.diffs ?? action.changedFiles ?? action.files;
         const arr = Array.isArray(d) ? d : (d ? [d] : []);
-        s.diffs = [...s.diffs, ...arr].slice(0, TUI_MAX_DIFFS); s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
+        const normalized = arr.flatMap((item: unknown) => { const entry = normalizeTuiDiff(item); return entry ? [entry] : []; });
+        s.diffs = [...s.diffs, ...normalized].slice(0, TUI_MAX_DIFFS); s.changedFiles = s.diffs; s.fileDiffs = s.diffs; return s;
       }
     case 'clearDiffs':
     case 'clearChanges':
