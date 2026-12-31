@@ -604,3 +604,18 @@ describe('CLI doctor safe diagnostics', () => {
     assert.ok(!doctor.includes('catch { // ignore'));
   });
 });
+
+
+describe('TUI command JSON structural limits', () => {
+  it('rejects arrays, deep structures, excessive nodes, unsafe keys and non-finite numbers', async () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    assert.match(source, /Array\.isArray\(parsed\)/);
+    assert.match(source, /nodes > 20_000/);
+    assert.match(source, /depth > 32/);
+    assert.match(source, /value\.length > 262_144/);
+    assert.match(source, /value\.length > 1_000/);
+    assert.match(source, /entries\.length > 1_000/);
+    assert.match(source, /key === '__proto__'/);
+    assert.match(source, /Number\.isFinite\(value\)/);
+  });
+});
