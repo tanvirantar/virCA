@@ -24,7 +24,7 @@ function hasControlCharacters(value: string): boolean {
   return false;
 }
 function validText(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\\u0000-\\u001f\\u007f]/.test(value)) throw new Error(field + ' must be a safe non-blank string up to 200 characters');
+  if (typeof value !== 'string' || !value.trim() || value.length > 200 || hasControlCharacters(value)) throw new Error(field + ' must be a safe non-blank string up to 200 characters');
   return value.trim();
 }
 function stable(value: unknown): string {
@@ -85,7 +85,7 @@ function validateRecord(value: unknown): RecoveryMemoryEntry {
   if (typeof item.id !== 'string' || !/^recovery_[a-f0-9-]{36}$/.test(item.id) ||
       typeof item.projectId !== 'string' || typeof item.toolName !== 'string' ||
       !item.projectId.trim() || !item.toolName.trim() || item.projectId.length > 200 || item.toolName.length > 200 ||
-      /[\\u0000-\\u001f\\u007f]/.test(item.projectId + item.toolName) ||
+      hasControlCharacters(item.projectId + item.toolName) ||
       !categories.includes(item.category as RecoveryMemoryCategory) || typeof item.fingerprint !== 'string' ||
       !/^[a-f0-9]{64}$/.test(item.fingerprint) || !Number.isSafeInteger(item.failures) || (item.failures as number) < 1 ||
       !Number.isSafeInteger(item.firstSeenAt) || (item.firstSeenAt as number) < 0 ||
