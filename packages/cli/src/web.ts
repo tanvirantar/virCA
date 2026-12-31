@@ -741,7 +741,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           ? (await import('@virca/providers')).createGeminiChatProvider({ id: 't', name: 't', baseUrl, apiKey: body.apiKey, modelDefaults: { model: (String(model||'').startsWith('models/')?String(model||'').slice(7):String(model||'')) } })
           : (await import('@virca/providers')).createOpenAIChatProvider({ id: 't', name: 't', baseUrl, apiKey: body.apiKey, modelDefaults: { model } });
         try {
-          await provider.invoke({ modelId: model, prompt: 'ping', correlationId: 'c' });
+          await invokeProviderWithDeadline(provider, { modelId: model, prompt: 'ping', correlationId: 'c' }, providerOperationTimeoutMs());
           json(res, 200, { ok: true });
         } catch (e: any) {
           json(res, 200, { ok: false, error: e?.message ?? String(e) });
@@ -1303,7 +1303,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           for (const p of providers) {
             const start = Date.now();
             let ok = false;
-            try { const prov = await createProviderInstance(p); await prov.invoke({ modelId: p.model, prompt: 'ping', correlationId: 'ac' }); ok = true; } catch {}
+            try { const prov = await createProviderInstance(p); await invokeProviderWithDeadline(prov, { modelId: p.model, prompt: 'ping', correlationId: 'ac' }, Math.min(providerOperationTimeoutMs(), 10_000)); ok = true; } catch {}
             const latency = Date.now() - start;
             const score = ok ? Math.max(1, Math.round(100 - latency / 10)) : 0;
             scores.push({ id: p.id, name: p.name, score, latencyMs: latency, ok, reason: ok ? 'ping ok' : 'ping failed' });
