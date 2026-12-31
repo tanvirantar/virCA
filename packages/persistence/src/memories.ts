@@ -110,7 +110,7 @@ function check(value: unknown): MemoryRecord {
   if (!KINDS.includes(memory.kind as MemoryKind) || !SCOPES.includes(memory.scope as MemoryScope)) {
     bad('INVALID_MEMORY', 'Invalid memory kind or scope');
   }
-  if (memory.scopeId !== undefined && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim() || memory.scopeId.length > 256 || /[\\u0000-\\u001f\\u007f]/u.test(memory.scopeId))) {
+  if (memory.scopeId !== undefined && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim() || memory.scopeId.length > 256 || memory.scopeId.includes('/') || memory.scopeId.includes(String.fromCharCode(92)) || /[\\u0000-\\u001f\\u007f]/u.test(memory.scopeId))) {
     bad('INVALID_MEMORY', 'scopeId must be a valid non-blank identifier');
   }
   if (memory.scope !== 'global' && (typeof memory.scopeId !== 'string' || !memory.scopeId.trim())) {
@@ -286,7 +286,7 @@ export function createPersistentMemoryStore(options: {
     }
     if (previous) {
       try {
-        saveRevision(previous, { ...previous, supersededBy: memory.id, updatedAt: timestamp });
+        saveRevision(previous, { ...previous, supersededBy: memory.id, updatedAt: Math.max(previous.updatedAt, timestamp) });
       } catch (error) {
         // CAS makes only one concurrent successor authoritative. Remove this
         // candidate only if it is still the exact revision created above.
@@ -382,7 +382,7 @@ export function createPersistentMemoryStore(options: {
       const memory = get(id);
       if (!memory || memory.forgottenAt !== undefined) return false;
       const timestamp = readClock();
-      saveRevision(memory, { ...memory, forgottenAt: timestamp, updatedAt: timestamp });
+      saveRevision(memory, { ...memory, forgottenAt: timestamp, updatedAt: Math.max(memory.updatedAt, timestamp) });
       return true;
     },
     list,
