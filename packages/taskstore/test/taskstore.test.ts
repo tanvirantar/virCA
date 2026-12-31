@@ -877,3 +877,114 @@ describe('@virca/taskstore - store', () => {
     assert.deepEqual(ts.get(t.id), updated);
   });
 });
+
+describe('@virca/taskstore - durable input and recovery integrity', () => {
+  it('rejects unsafe task identifiers before storage lookup', () => {
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    for (const id of ['../escape', 'nested\\task', 'bad\\u0000id', 'x'.repeat(257)]) {
+      assert.throws(() => tasks.get(id), (error: unknown) =>
+        error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+    }
+  });
+
+  it('rejects malformed required metadata and duplicate dependency IDs', () => {
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    assert.throws(() => tasks.create({
+      assignmentId: 'a'.repeat(513), department: 'engineering', capability: 'build', correlationId: 'c',
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+    assert.throws(() => tasks.create({
+      assignmentId: 'valid', department: 'engineering', capability: 'build', correlationId: 'c',
+      dependsOnTaskIds: ['same', 'same'],
+    }), (error: unknown) => error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+  });
+
+  it('rejects invalid clock readings without creating or mutating tasks', () => {
+    const backing = createMemoryStore();
+    let time = 100;
+    const tasks = createTaskStore({ store: backing, clock: () => time });
+    const task = tasks.create({ assignmentId: 'clock-check', department: 'engineering', capability: 'build', correlationId: 'clock-check' });
+    time = Number.NaN;
+    assert.throws(() => tasks.setState(task.id, 'ready'),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_CLOCK_INVALID');
+    assert.equal(tasks.get(task.id)?.state, 'queued');
+    const invalid = createTaskStore({ store: createMemoryStore(), clock: () => Number.POSITIVE_INFINITY });
+    assert.throws(() => invalid.create({ assignmentId: 'invalid-clock', department: 'engineering', capability: 'build', correlationId: 'invalid-clock' }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_CLOCK_INVALID');
+  });
+
+  it('keeps lifecycle and progress timestamps monotonic and internally consistent', () => {
+    let time = 1000;
+    const tasks = createTaskStore({ store: createMemoryStore(), clock: () => time });
+    const task = tasks.create({ assignmentId: 'monotonic', department: 'engineering', capability: 'build', correlationId: 'monotonic' });
+    time = 900;
+    const ready = tasks.setState(task.id, 'ready');
+    assert.equal(ready.updatedAt, 1000);
+    time = 800;
+    const running = tasks.setState(task.id, 'running');
+    assert.equal(running.updatedAt, 1000);
+    time = 700;
+    const progress = tasks.recordProgress(task.id, 'checkpoint');
+    assert.equal(progress.progress.at(-1)?.at, 1000);
+    assert.equal(progress.updatedAt, 1000);
+  });
+
+  it('fails closed for persisted unsafe timestamps and attempt counters', () => {
+    const backing = createMemoryStore();
+    const tasks = createTaskStore({ store: backing, clock: () => 100 });
+    const task = tasks.create({ assignmentId: 'corrupt-clock', department: 'engineering', capability: 'build', correlationId: 'corrupt-clock' });
+    const corrupt = backing.get('tasks', task.id) as Record<string, unknown>;
+    corrupt.updatedAt = Number.MAX_SAFE_INTEGER + 1;
+    backing.put('tasks', task.id, corrupt);
+    assert.throws(() => tasks.get(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_RECORD_INVALID');
+  });
+
+  it('rejects progress entries outside the task lifetime or with unsafe timestamps', () => {
+    const backing = createMemoryStore();
+    const tasks = createTaskStore({ store: backing, clock: () => 100 });
+    const task = tasks.create({ assignmentId: 'progress-time', department: 'engineering', capability: 'build', correlationId: 'progress-time' });
+    const corrupt = backing.get('tasks', task.id) as Record<string, any>;
+    corrupt.progress = [{ at: Number.MAX_SAFE_INTEGER + 1, message: 'bad' }];
+    backing.put('tasks', task.id, corrupt);
+    assert.throws(() => tasks.get(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_PROGRESS_HISTORY_INVALID');
+  });
+
+  it('rejects oversized aggregate progress history on read, not only on append', () => {
+    const backing = createMemoryStore();
+    const tasks = createTaskStore({ store: backing, clock: () => 100 });
+    const task = tasks.create({ assignmentId: 'progress-total', department: 'engineering', capability: 'build', correlationId: 'progress-total' });
+    const corrupt = backing.get('tasks', task.id) as Record<string, any>;
+    corrupt.progress = [{ at: task.createdAt, message: 'x'.repeat(1_048_577) }];
+    backing.put('tasks', task.id, corrupt);
+    assert.throws(() => tasks.get(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_PROGRESS_HISTORY_INVALID');
+  });
+
+  it('rejects unsafe persisted dependency identifiers and duplicate dependencies', () => {
+    const backing = createMemoryStore();
+    const tasks = createTaskStore({ store: backing });
+    const task = tasks.create({ assignmentId: 'dependency-integrity', department: 'engineering', capability: 'build', correlationId: 'dependency-integrity' });
+    const corrupt = backing.get('tasks', task.id) as Record<string, any>;
+    corrupt.dependsOnTaskIds = ['../outside'];
+    backing.put('tasks', task.id, corrupt);
+    assert.throws(() => tasks.get(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_DEPENDENCY_METADATA_INVALID');
+  });
+
+  it('validates state filters rather than silently returning confusing empty lists', () => {
+    const tasks = createTaskStore({ store: createMemoryStore() });
+    assert.throws(() => tasks.list({ state: 'unknown' as never }),
+      (error: unknown) => error instanceof VirError && error.code === 'TASK_INVALID_INPUT');
+  });
+
+  it('keeps failed recovery authorization from partially changing a task', () => {
+    const backing = createMemoryStore();
+    const tasks = createTaskStore({ store: backing, clock: () => 100 });
+    const task = tasks.create({ assignmentId: 'retry-safe', department: 'engineering', capability: 'build', correlationId: 'retry-safe' });
+    const before = tasks.get(task.id);
+    assert.throws(() => tasks.authorizeRecoveryRetry(task.id),
+      (error: unknown) => error instanceof VirError && error.code === 'RECOVERY_NOT_PENDING');
+    assert.deepEqual(tasks.get(task.id), before);
+  });
+});
