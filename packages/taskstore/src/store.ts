@@ -89,8 +89,19 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
   const maxTaskIdLength = 256;
   const maxMetadataLength = 512;
 
+  function hasControlCharacters(value: string): boolean {
+    return [...value].some((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 31 || code === 127;
+    });
+  }
+
+  function hasUnsafeIdentifierCharacters(value: string): boolean {
+    return value.includes('/') || value.includes(String.fromCharCode(92)) || hasControlCharacters(value);
+  }
+
   function validateIdentifier(value: unknown, field: string): asserts value is string {
-    if (typeof value !== 'string' || !value.trim() || value.length > maxTaskIdLength || /[/\\\\]/.test(value)) {
+    if (typeof value !== 'string' || !value.trim() || value.length > maxTaskIdLength || hasUnsafeIdentifierCharacters(value)) {
       throw new VirError(`Task ${field} must be a safe non-blank identifier of at most ${maxTaskIdLength} characters`, {
         code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false, details: { field },
       });
@@ -170,19 +181,19 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
     }
     for (const field of ['assignmentId', 'department', 'capability', 'correlationId'] as const) {
       const value = record[field];
-      if (typeof value !== 'string' || !value.trim() || value.length > maxMetadataLength || /[\\x00-\\x1f\\x7f]/.test(value)) {
+      if (typeof value !== 'string' || !value.trim() || value.length > maxMetadataLength || hasControlCharacters(value)) {
         throw new VirError('Stored task contains invalid required metadata', {
           code: 'TASK_RECORD_INVALID', category: 'storage', retryable: false, details: { taskId, field },
         });
       }
     }
-    if (record.parentTaskId !== undefined && (typeof record.parentTaskId !== 'string' || !record.parentTaskId.trim() || record.parentTaskId.length > maxTaskIdLength || /[/\\\\]/.test(record.parentTaskId))) {
+    if (record.parentTaskId !== undefined && (typeof record.parentTaskId !== 'string' || !record.parentTaskId.trim() || record.parentTaskId.length > maxTaskIdLength || hasUnsafeIdentifierCharacters(record.parentTaskId))) {
       throw new VirError('Stored task parent identifier is invalid', {
         code: 'TASK_RECORD_INVALID', category: 'storage', retryable: false, details: { taskId },
       });
     }
     if (record.dependsOnTaskIds !== undefined && (!Array.isArray(record.dependsOnTaskIds) || record.dependsOnTaskIds.length > 256 ||
-        record.dependsOnTaskIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || /[/\\\\]/.test(id)) ||
+        record.dependsOnTaskIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || hasUnsafeIdentifierCharacters(id)) ||
         new Set(record.dependsOnTaskIds).size !== record.dependsOnTaskIds.length)) {
       throw new VirError('Stored task dependency metadata is invalid', {
         code: 'TASK_DEPENDENCY_METADATA_INVALID', category: 'storage', retryable: false, details: { taskId },
@@ -371,7 +382,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
         ['correlationId', input.correlationId],
       ];
       for (const [field, value] of requiredFields) {
-        if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxMetadataLength || /[\\x00-\\x1f\\x7f]/.test(value)) {
+        if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxMetadataLength || hasControlCharacters(value)) {
           throw new VirError(`Task ${field} must be a non-empty string`, {
             code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
             details: { field },
@@ -397,7 +408,7 @@ export function createTaskStore(options: { store: RecordStore; clock?: () => num
           details: { maxDependencies: 256, supplied: suppliedDependencies.length },
         });
       }
-      if (suppliedDependencies.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || /[/\\\\]/.test(id))) {
+      if (suppliedDependencies.some((id) => typeof id !== 'string' || !id.trim() || id.length > maxTaskIdLength || hasUnsafeIdentifierCharacters(id))) {
         throw new VirError('Every task dependency ID must be a non-empty string', {
           code: 'TASK_INVALID_INPUT', category: 'validation', retryable: false,
           details: { field: 'dependsOnTaskIds' },
