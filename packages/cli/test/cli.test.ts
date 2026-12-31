@@ -281,6 +281,20 @@ describe('TUI bounded state ingestion', () => {
   });
 });
 
+describe('TUI bounded command response parsing', () => {
+  it('caps command response bytes and rejects malformed or non-object JSON', () => {
+    const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    assert.match(source, /const commandJson = async/);
+    assert.match(source, /1_048_576/);
+    assert.match(source, /response\.body\.getReader\(\)/);
+    assert.match(source, /new TextDecoder\('utf-8', \{ fatal: true \}\)/);
+    assert.match(source, /Command returned invalid JSON/);
+    assert.match(source, /Command returned an invalid response/);
+    assert.match(source, /await commandJson\(r\)/);
+    assert.doesNotMatch(source.slice(source.indexOf('const handleCommand'), source.indexOf('// raw mode')), /\.json\(\)/);
+  });
+});
+
 describe('TUI command feedback and request deadlines', () => {
   it('applies bounded HTTP deadlines and surfaces command failures in the UI', async () => {
     const source = fs.readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
