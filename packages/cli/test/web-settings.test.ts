@@ -605,4 +605,16 @@ describe('@virca/cli - agent settings API', () => {
     assert.ok(webSource.indexOf('mergedModels.length > 100') < webSource.indexOf('p.models = mergedModels'));
   });
 
+  test('provider test, health and playground calls enforce abortable deadlines and bounded playground input', () => {
+    assert.match(webSource, /function providerOperationTimeoutMs\(\)/);
+    assert.match(webSource, /Math\.min\(120_000, Math\.floor\(configured\)\)/);
+    assert.match(webSource, /async function invokeProviderWithDeadline\(/);
+    assert.match(webSource, /provider\.invoke\(request, controller\.signal\)/);
+    assert.match(webSource, /controller\.abort\(\)/);
+    assert.match(webSource, /invokeProviderWithDeadline\(prov, \{ modelId: p\.model, prompt: 'ping', correlationId: 'c' \}/);
+    assert.match(webSource, /Math\.min\(providerOperationTimeoutMs\(\), 10_000\)/);
+    assert.match(webSource, /Playground message exceeds the 1,000,000 character limit/);
+    assert.match(webSource, /Model name must be 1–256 characters/);
+  });
+
 });
