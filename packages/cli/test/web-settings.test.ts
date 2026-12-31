@@ -735,4 +735,22 @@ describe('@virca/cli - agent settings API', () => {
     assert.match(webSource, /querySelectorAll\('\[data-permid\]'\)/);
   });
 
+  test('redacts nested request-log fields, legacy records and browser-facing errors', async () => {
+    const { redactSensitiveText, redactSensitiveValue } = await import('../src/web.js');
+    const nested = redactSensitiveValue({
+      prompt: 'Please use api_key=prompt-secret',
+      reply: 'Authorization: Bearer reply-secret',
+      metadata: { refreshToken: 'stored-refresh-secret', note: 'ordinary text' },
+      items: [{ client_secret: 'nested-client-secret' }],
+    }) as any;
+    assert.doesNotMatch(JSON.stringify(nested), /prompt-secret|reply-secret|stored-refresh-secret|nested-client-secret/);
+    assert.equal(nested.metadata.note, 'ordinary text');
+    assert.equal(nested.metadata.refreshToken, '[REDACTED]');
+    assert.match(redactSensitiveText('provider failed with access_token=visible-secret'), /REDACTED/);
+    assert.match(webSource, /appendBoundedJsonLine\\(requestLogPath\\(\\), redactSensitiveValue\\(entry\\)/);
+    assert.match(webSource, /redactSensitiveValue\\(JSON\\.parse\\(l\\)\\)/);
+    assert.match(webSource, /friendly = redactSensitiveText\\(friendly\\)/);
+    assert.match(webSource, /error: redactSensitiveText\\(e\\?\\.message/);
+  });
+
 });
