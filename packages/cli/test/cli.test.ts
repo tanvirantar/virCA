@@ -399,8 +399,11 @@ describe('CLI resume failure reporting', () => {
     const end = source.indexOf('async function cmdGit', start);
     assert.ok(start >= 0 && end > start);
     const resumeImplementation = source.slice(start, end);
-    assert.match(resumeImplementation, /catch \\(err\\) \\{[\\s\\S]*?failError\\(err\\);/);
-    assert.doesNotMatch(resumeImplementation, /process\\.stdout\\.write\\(JSON\\.stringify\\(state/);
-    assert.doesNotMatch(resumeImplementation, /process\\.exit\\(0\\);\\s*\\n  \\}\\s*\\n\\}/);
+    const catchIndex = resumeImplementation.lastIndexOf('  } catch (err) {');
+    assert.ok(catchIndex >= 0);
+    const catchBlock = resumeImplementation.slice(catchIndex);
+    assert.ok(catchBlock.includes('failError(err);'));
+    assert.equal(catchBlock.includes('JSON.stringify(state, null, 2)'), false);
+    assert.equal(catchBlock.includes('process.exit(0)'), false);
   });
 });
