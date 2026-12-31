@@ -675,4 +675,11 @@ describe('@virca/cli - agent settings API', () => {
     assert.doesNotMatch(webSource, /readBody\(req\)\.catch\(\(\) => \(\{\}\)\)/);
   });
 
+  test('OAuth status exposes bounded automatic refresh errors for user recovery', () => {
+    assert.match(webSource, /let refreshError: string \| null = null/);
+    assert.match(webSource, /refreshError = redactText\(error\?\.message \?\? String\(error\)\)\.slice\(0, 300\)/);
+    assert.match(webSource, /connected: !!c, refreshError, connection:/);
+    assert.match(webSource, /Connected, but automatic refresh failed:/);
+  });
+
 });
