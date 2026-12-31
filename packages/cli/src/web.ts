@@ -65,6 +65,18 @@ export function redactSensitiveText(value: unknown): string {
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]');
 }
 
+export function redactSensitiveValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (value === null || typeof value !== 'object' || depth >= 8) return value;
+  if (Array.isArray(value)) return value.slice(0, 500).map((item) => redactSensitiveValue(item, depth + 1));
+  const output: Record<string, unknown> = Object.create(null);
+  for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 200)) {
+    if (/(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|authorization|secret|private[_-]?key)/i.test(key)) output[key] = '[REDACTED]';
+    else output[key] = redactSensitiveValue(item, depth + 1);
+  }
+  return output;
+}
+
 export function normalizeLegacyWebSession(value: unknown, expectedId?: string): any | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const source = value as any;
@@ -127,9 +139,7 @@ export function publicOAuthResult(result: any): any {
   const safe: Record<string, unknown> = {};
   for (const key of ['status', 'connected', 'verificationUri', 'verificationUrl', 'userCode', 'user_code', 'expiresIn', 'interval', 'message', 'error', 'error_description']) {
     const value = result[key];
-    if (typeof value === 'string') safe[key] = value.slice(0, 2048)
-      .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
-      .replace(/(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})/g, '[REDACTED]');
+    if (typeof value === 'string') safe[key] = redactSensitiveText(value).slice(0, 2048);
     else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) safe[key] = value;
   }
   if (result.pending && typeof result.pending === 'object') {
@@ -543,9 +553,8 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
 
   function requestLogPath() { return path.join(dir, '.virCA', 'request-log.jsonl'); }
   function appendRequestLog(entry: any) {
-    // Stop accepting new records at the fixed cap rather than following a
-    // project-controlled symlink or growing without bound.
-    appendBoundedJsonLine(requestLogPath(), entry, 5 * 1_048_576);
+    // Sanitize nested prompt/reply/error data before durable persistence.
+    appendBoundedJsonLine(requestLogPath(), redactSensitiveValue(entry), 5 * 1_048_576);
   }
   try { fs.mkdirSync(sessionsDir, { recursive: true }); } catch {}
 
@@ -764,7 +773,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
     for (const l of lines) {
       try {
         const e = JSON.parse(l);
-        logRing.push(e);
+        logRing.push(redactSensitiveValue(e));
         if (logRing.length > MAX_LOG) logRing.shift();
         if (typeof e.id === 'number' && e.id > logSeq) logSeq = e.id;
       } catch { /* ignore */ }
@@ -909,7 +918,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       if (pathname === '/api/analytics' && req.method === 'GET') {
         try {
           const raw = readBoundedTextFile(requestLogPath(), 5 * 1_048_576);
-          const lines = (raw ?? '').trim().split(/\n/).filter(Boolean).map((l:any) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+          const lines = (raw ?? '').trim().split(/\n/).filter(Boolean).map((l:any) => { try { return redactSensitiveValue(JSON.parse(l)); } catch { return null; } }).filter(Boolean);
           const byDay: Record<string, any> = {};
           for (const e of lines) {
             const day = new Date(e.ts || Date.now()).toISOString().slice(0,10);
@@ -2558,6 +2567,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
             }
             if (!direct) sse(res, 'step', { id: 'eng', label: 'Engineering working', status: 'error' });
             sse(res, 'step', { id: 'thinking', label: 'Thinking', status: 'error' });
+            friendly = redactSensitiveText(friendly);
             sse(res, 'error', { message: friendly, details: 'logs' });
             sse(res, 'status', { text: 'Failed' });
             messages.push({ id: crypto.randomUUID(), role: 'assistant', text: friendly, source: 'system', ts: Date.now() });
@@ -2608,6 +2618,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           } else if (/provider unavailable/i.test(combined)) {
             friendly = 'Provider unreachable. Check your connection and base URL.';
           }
+          friendly = redactSensitiveText(friendly);
           sse(res, 'step', { id: 'thinking', label: 'Thinking', status: 'error' });
           sse(res, 'error', { message: friendly, details: 'logs' });
           try { persistActiveSession(); } catch {}
@@ -2827,7 +2838,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/logs/requests' && req.method === 'GET') {
         let entries: any[] = [];
-        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return redactSensitiveValue(JSON.parse(l)); } catch { return null; } }).filter(Boolean); } catch {}
         const q = String(url.searchParams.get('q') ?? '').toLowerCase();
         const status = String(url.searchParams.get('status') ?? 'all');
         const model = String(url.searchParams.get('model') ?? '');
@@ -2845,7 +2856,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
       }
       if (pathname === '/api/costs' && req.method === 'GET') {
         let entries: any[] = [];
-        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+        try { entries = (readBoundedTextFile(requestLogPath(), 5 * 1_048_576) ?? '').split('\n').filter(Boolean).map(l => { try { return redactSensitiveValue(JSON.parse(l)); } catch { return null; } }).filter(Boolean); } catch {}
         const range = String(url.searchParams.get('range') ?? '7d');
         const now = Date.now();
         const ms = range === '1d' ? 86400000 : range === '30d' ? 30*86400000 : 7*86400000;
@@ -3043,7 +3054,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         return;
       }
       const status = e instanceof RequestBodyError ? e.status : 500;
-      json(res, status, { error: e?.message ?? String(e) });
+      json(res, status, { error: redactSensitiveText(e?.message ?? String(e)).slice(0, 500) });
     }
   });
 
