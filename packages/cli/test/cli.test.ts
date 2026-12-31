@@ -390,3 +390,17 @@ describe('CLI bounded file input reads', () => {
     assert.throws(() => readBoundedFileBase64(target, 0), /Invalid file read limit/);
   });
 });
+
+
+describe('CLI resume failure reporting', () => {
+  it('does not turn a failed resume attempt into a successful stale-state response', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'src', 'main.ts'), 'utf8');
+    const start = source.indexOf('async function cmdResume');
+    const end = source.indexOf('async function cmdGit', start);
+    assert.ok(start >= 0 && end > start);
+    const resumeImplementation = source.slice(start, end);
+    assert.match(resumeImplementation, /catch \\(err\\) \\{[\\s\\S]*?failError\\(err\\);/);
+    assert.doesNotMatch(resumeImplementation, /process\\.stdout\\.write\\(JSON\\.stringify\\(state/);
+    assert.doesNotMatch(resumeImplementation, /process\\.exit\\(0\\);\\s*\\n  \\}\\s*\\n\\}/);
+  });
+});
