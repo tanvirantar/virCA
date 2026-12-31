@@ -176,6 +176,24 @@ function normalizeComboSteps(value: unknown, providers: any[]): { steps: any[]; 
   return { steps, error: null };
 }
 
+
+function resolveActivatableCombo(combo: any): { providerId: string; model: string; error: string | null } {
+  if (!combo || typeof combo !== 'object' || Array.isArray(combo)) return { providerId: '', model: '', error: 'Combo configuration is invalid; repair or remove this combo before activation.' };
+  if (combo.enabled === false) return { providerId: '', model: '', error: 'This combo is disabled. Enable it before activation.' };
+  let primary: any;
+  if (combo.steps !== undefined) {
+    if (!Array.isArray(combo.steps) || combo.steps.length < 1 || combo.steps.length > 32) return { providerId: '', model: '', error: 'Combo steps are invalid; repair this combo before activation.' };
+    primary = combo.steps.find((step: any) => step && typeof step === 'object' && step.enabled !== false);
+    if (!primary) return { providerId: '', model: '', error: 'This combo has no enabled steps. Enable at least one step before activation.' };
+  }
+  const providerId = primary?.providerId ?? combo.providerId;
+  const model = primary?.model ?? combo.model;
+  if (typeof providerId !== 'string' || !providerId.trim() || providerId.length > 128 || typeof model !== 'string' || !model.trim() || model.length > 256) {
+    return { providerId: '', model: '', error: 'Combo configuration is invalid; repair or remove this combo before activation.' };
+  }
+  return { providerId, model, error: null };
+}
+
 function validateProviderSetupInput(body: any): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Provider settings must be a JSON object.';
   if (typeof body.preset !== 'string' || (!Object.prototype.hasOwnProperty.call(PRESETS, body.preset) && body.preset !== 'fake')) {
@@ -1668,12 +1686,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (body.comboId !== undefined) {
           const combo = auth.combos.find((c: any) => c.id === body.comboId);
           if (!combo) { json(res, 404, { error: 'combo not found' }); return; }
-          const primary = Array.isArray(combo.steps) ? combo.steps[0] : undefined;
-          const providerId = primary?.providerId ?? combo.providerId;
-          const model = primary?.model ?? combo.model;
-          if (typeof providerId !== 'string' || !providerId.trim() || typeof model !== 'string' || !model.trim() || model.length > 256) {
-            json(res, 409, { error: 'Combo configuration is invalid; repair or remove this combo before activation.' }); return;
-          }
+          const resolved = resolveActivatableCombo(combo);
+          if (resolved.error) { json(res, 409, { error: resolved.error }); return; }
+          const { providerId, model } = resolved;
           const provider = auth.providers.find((item: any) => item.id === providerId);
           if (!provider) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
           const models = Array.isArray(provider.models) ? [...provider.models] : [];
@@ -1811,12 +1826,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         const auth = { ...current, providers: (current?.providers ?? []).map((provider: any) => ({ ...provider })), combos: (current?.combos ?? []).map((item: any) => ({ ...item })) };
         const combo = auth.combos.find((x: any) => x.id === id);
         if (!combo) { json(res, 404, { error: 'not found' }); return; }
-        const primary = Array.isArray(combo.steps) ? combo.steps[0] : undefined;
-        const providerId = primary?.providerId ?? combo.providerId;
-        const model = primary?.model ?? combo.model;
-        if (typeof providerId !== 'string' || !providerId.trim() || typeof model !== 'string' || !model.trim() || model.length > 256) {
-          json(res, 409, { error: 'Combo configuration is invalid; repair or remove this combo before activation.' }); return;
-        }
+        const resolved = resolveActivatableCombo(combo);
+        if (resolved.error) { json(res, 409, { error: resolved.error }); return; }
+        const { providerId, model } = resolved;
         const p = auth.providers.find((x: any) => x.id === providerId);
         if (!p) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
         const models = Array.isArray(p.models) ? [...p.models] : [];
@@ -1839,16 +1851,17 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const auth = loadAuth();
           const combo = (auth?.combos ?? []).find((x: any) => x.id === body.comboId);
           if (!combo) { json(res, 404, { error: 'not found' }); return; }
-          const p = (auth?.providers ?? []).find((x: any) => x.id === combo.providerId);
+          const resolved = resolveActivatableCombo(combo);
+          if (resolved.error) { json(res, 409, { error: resolved.error }); return; }
+          const p = (auth?.providers ?? []).find((x: any) => x.id === resolved.providerId);
           if (!p) { json(res, 409, { error: 'Combo provider is missing; repair or remove this combo before activation.' }); return; }
-          if (typeof combo.model !== 'string' || !combo.model.trim() || combo.model.length > 256) { json(res, 409, { error: 'Combo model is invalid; repair this combo before activation.' }); return; }
           const models = Array.isArray(p.models) ? [...p.models] : [];
-          if (!models.includes(combo.model)) models.push(combo.model);
+          if (!models.includes(resolved.model)) models.push(resolved.model);
           if (models.length > 100) { json(res, 413, { error: 'A provider can have at most 100 models.' }); return; }
           p.models = models;
-          p.model = combo.model;
+          p.model = resolved.model;
           auth.activeComboId = combo.id;
-          auth.activeProviderId = combo.providerId;
+          auth.activeProviderId = resolved.providerId;
           saveAuth(auth);
           runtime = await buildRuntime();
           json(res, 200, { ok: true });
