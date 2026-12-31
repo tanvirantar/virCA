@@ -432,6 +432,7 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   const write = (s: string) => { process.stdout.write(s); };
 
   let refreshInFlight = false;
+  let activeRunController: AbortController | null = null;
   const refresh = async () => {
     if (refreshInFlight) return;
     refreshInFlight = true;
@@ -458,12 +459,14 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
   };
 
   const sendPrompt = async (prompt: string) => {
+    const runController = new AbortController();
+    activeRunController = runController;
     current = reduce(current, { type: 'setRunning', running: true });
     current = reduce(current, { type: 'setStatus', status: 'running' });
     write(render(current));
     const esUrl = `${current.url}/api/run?token=${current.token}&prompt=${encodeURIComponent(prompt)}&source=tui`;
     try {
-      const res = await fetch(esUrl);
+      const res = await fetch(esUrl, { signal: runController.signal });
       if (!res.ok || !res.body) throw new Error('stream unavailable');
       current = reduce(current, { type: 'startStream' });
       write(render(current));
@@ -551,9 +554,10 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
       }
       if (!sawResult) await refresh();
     } catch (e: any) {
-      current = reduce(current, { type: 'addActivity', text: 'Run stream failed: ' + (e instanceof Error ? e.message : 'unknown error') });
+      current = reduce(current, { type: 'addActivity', text: runController.signal.aborted ? 'Run cancelled by user.' : 'Run stream failed: ' + (e instanceof Error ? e.message : 'unknown error') });
       await refresh();
     } finally {
+      if (activeRunController === runController) activeRunController = null;
       current = reduce(current, { type: 'endStream' });
       current = reduce(current, { type: 'setRunning', running: false });
       current = reduce(current, { type: 'setStatus', status: 'idle' });
@@ -788,7 +792,14 @@ export async function runTui(opts: TuiOptions = {}): Promise<void> {
 
   let inputQueue: Promise<void> = Promise.resolve();
   process.stdin.on('data', (d) => {
-    inputQueue = inputQueue.then(() => onData(String(d))).catch(() => {});
+    const chunk = String(d);
+    if (chunk.includes('\\u0003')) {
+      if (activeRunController) activeRunController.abort();
+      else if (!current.running) { process.exit(0); return; }
+    }
+    const input = chunk.replaceAll('\\u0003', '');
+    if (!input) return;
+    inputQueue = inputQueue.then(() => onData(input)).catch(() => {});
   });
 
   process.stdout.on('resize', () => {
