@@ -4,18 +4,19 @@ import { attachRpcPermissionBridge, type RpcPermissionRequest } from '../src/rpc
 
 describe('RPC permission bridge', () => {
   it('emits requests and resolves explicit allow/deny responses', () => {
-    let notifier: ((request: RpcPermissionRequest) => void) | null = null;
+    const notifiers: Array<((request: RpcPermissionRequest) => void) | null> = [];
     const resolved: Array<{ id: string; answer: 'allow' | 'deny' }> = [];
     const events: Array<Record<string, unknown>> = [];
     const core = {
-      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifier = value; },
+      setPermissionNotifier(value: ((request: RpcPermissionRequest) => void) | null) { notifiers.push(value); },
       resolvePendingPermission(id: string, answer: 'allow' | 'deny') { resolved.push({ id, answer }); return true; },
     };
     const receive = attachRpcPermissionBridge(core, (event) => events.push(event));
     const request: RpcPermissionRequest = { id: 'perm-1', tool: 'run_command', path: 'package.json', command: 'npm test', reason: 'approval required', createdAt: 1 };
 
+    const notifier = notifiers.at(-1);
     assert.ok(notifier);
-    notifier!(request);
+    notifier(request);
     assert.deepEqual(events, [{ type: 'permission_request', ...request }]);
     assert.equal(receive({ type: 'permission_response', id: 'perm-1', answer: 'allow' }), true);
     assert.deepEqual(resolved, [{ id: 'perm-1', answer: 'allow' }]);
@@ -30,8 +31,9 @@ describe('RPC permission bridge', () => {
     };
     attachRpcPermissionBridge(core, (event) => events.push(event));
 
+    const notifier = notifiers.at(-1);
     assert.ok(notifier);
-    notifier!({ id: 'perm-optional', tool: 'read', reason: 'approval required', createdAt: 2 });
+    notifier({ id: 'perm-optional', tool: 'read', reason: 'approval required', createdAt: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(events[0])), {
       type: 'permission_request',
       id: 'perm-optional',
