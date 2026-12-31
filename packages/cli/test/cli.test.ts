@@ -281,6 +281,18 @@ describe('TUI bounded state ingestion', () => {
   });
 });
 
+describe('TUI polling and input ordering safeguards', () => {
+  it('serializes incoming terminal chunks and bounds polling requests', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../src/tui.ts', import.meta.url), 'utf8');
+    assert.match(source, /let inputQueue: Promise<void> = Promise\.resolve\(\)/);
+    assert.match(source, /inputQueue = inputQueue\.then\(\(\) => onData\(String\(d\)\)\)/);
+    assert.match(source, /if \(refreshInFlight\) return/);
+    assert.match(source, /AbortSignal\.timeout\(5_000\)/);
+    assert.match(source, /pollTimer\.unref\?\.\(\)/);
+  });
+});
+
 describe('TUI bounded rendering and malformed-state resilience', () => {
   it('keeps terminal output bounded by safe dimensions and viewport size', async () => {
     const { createTuiState, reduce, render } = await import('../src/tui.js');
