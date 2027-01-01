@@ -29,7 +29,7 @@ describe('web ui logs (jsdom)', () => {
       window.EventSource = class { addEventListener(){} close(){} };
     } });
   });
-  after(() => { if (server) server.close(); });
+  after(() => { if (server) { server.closeAllConnections?.(); server.close(); } });
 
   it('logs screen exists with controls', () => {
     const d = dom.window.document;

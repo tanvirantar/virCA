@@ -56,7 +56,7 @@ describe('web chat multi-step task', () => {
     const pdf = fs.readFileSync(path.join(work, 'note.pdf'));
     assert.ok(pdf.length > 0 && pdf.toString('latin1').startsWith('%PDF'));
 
-    info.close();
-    fake.close();
+    info.closeAllConnections?.(); info.close();
+    fake.closeAllConnections?.(); fake.close();
   });
 });

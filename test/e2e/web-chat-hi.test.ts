@@ -55,8 +55,14 @@ describe('web chat hi regression', () => {
   });
 
   after(() => {
-    if (serverInfo) serverInfo.close();
-    if (mock) mock.close();
+    if (serverInfo) {
+      serverInfo.closeAllConnections?.();
+      serverInfo.close();
+    }
+    if (mock) {
+      mock.closeAllConnections?.();
+      mock.close();
+    }
   });
 
   it('sends hi twice with no error reply', async () => {
@@ -80,11 +86,13 @@ describe('web chat hi regression', () => {
           if (j.message) errors.push(String(j.message));
           if (typeof j.text === 'string' && j.text.trim()) hasReply = true;
           // assistant event may be in 'assistant' event; check raw for assistant text
-        } catch {}
+        } catch {
+          continue;
+        }
       }
       // also check assistant events
-      if (!hasReply && /assistant/.test(text)) hasReply = true;
       assert.equal(errors.length, 0, errors.join('; '));
+      assert.ok(hasReply || /assistant/.test(text), 'expected a non-empty assistant reply');
       assert.match(text, /assistant|result/);
     }
   });
