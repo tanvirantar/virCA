@@ -13,7 +13,7 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
-    "build": "npm run generate:features && tsc -p packages/core && tsc -p packages/contracts && tsc -p packages/config && tsc -p packages/audit && tsc -p packages/persistence && tsc -p packages/registry && tsc -p packages/policy && tsc -p packages/evidence && tsc -p packages/models-department && tsc -p packages/research-department && tsc -p packages/data-department && tsc -p packages/integration-department && tsc -p packages/creative-department && tsc -p packages/quality-department && tsc -p packages/security-department && tsc -p packages/infrastructure-department && tsc -p packages/experience-department && tsc -p packages/engineering-department && tsc -p packages/providers && tsc -p packages/worker && tsc -p packages/taskstore && tsc -p packages/scheduler && tsc -p packages/dh && tsc -p packages/unit && tsc -p packages/ul && tsc -p packages/team && tsc -p packages/tl && tsc -p packages/org && tsc -p packages/department && tsc -p packages/coo && tsc -p packages/runtime && tsc -p packages/flow && tsc -p packages/oauth && tsc -p packages/cli && tsc && tsc -p tsconfig.ceo.json",
+    "build": "npm run generate:features && node scripts/build-workspaces.mjs && tsc && tsc -p tsconfig.ceo.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
