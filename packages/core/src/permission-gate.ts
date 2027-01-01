@@ -119,9 +119,11 @@ function persistAlwaysAllow(ctx: { tool: string; path?: string | undefined; path
     ? paths.map((path) => ({ effect: 'allow', tool: ctx.tool, path, reason: reason ?? 'always allowed by user' }))
     : [{ effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' }];
   if (ctx.command) {
-    const escaped = ctx.command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = ctx.command.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
     for (const rule of newRules) {
-      rule.command = '^' + escaped + '
+      rule.command = '^' + escaped + '$';
+      rule.commandMatchMode = 'exact';
+    }
   }
   rules.unshift(...newRules);
   savePermissionRules(permissionRoot, rules);
