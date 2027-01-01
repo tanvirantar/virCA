@@ -52,8 +52,8 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
 
 function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
 
-export async function requestPermission(ctx: { tool: string; path?: string; command?: string }): Promise<PermissionAnswer> {
-  const root = process.env.VIRCA_ROOT || process.cwd();
+export async function requestPermission(ctx: { tool: string; path?: string; command?: string; root?: string }): Promise<PermissionAnswer> {
+  const root = ctx.root ?? process.env.VIRCA_ROOT ?? process.cwd();
   const rules = loadPermissionRules(root);
   const decision = checkPermission(rules, ctx);
   if (decision.effect === 'deny') return 'deny';
