@@ -42,4 +42,25 @@ describe('provider streaming', () => {
     assert.equal(res.text, 'hello');
     assert.equal(chunks.length, 1);
   });
+
+  it('does not switch to a fallback model after caller cancellation', async () => {
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'primary', providerId: 'primary-provider', apiModelId: 'p', capabilities: ['chat'], limits: { maxInputTokens: 10, maxOutputTokens: 10 } });
+    models.register({ modelId: 'backup', providerId: 'backup-provider', apiModelId: 'b', capabilities: ['chat'], limits: { maxInputTokens: 10, maxOutputTokens: 10 } });
+    const primary = {
+      id: 'primary-provider', name: 'Primary', capabilities: ['chat'],
+      invoke: async () => ({ modelId: 'primary', text: '' }),
+      stream: async (_request: any, _onChunk: any, signal?: AbortSignal) => new Promise<any>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+    };
+    const backup = { ...createFakeProvider({ streamChunks: ['must not run'] }), id: 'backup-provider' };
+    const runtime = createProviderRuntime({ models, providers: [primary as any, backup] });
+    const controller = new AbortController();
+    const pending = runtime.stream({ modelId: 'primary', prompt: 'p', correlationId: 'cancel-fallback', options: { fallbackModelIds: ['backup'] } }, () => {}, controller.signal);
+    controller.abort();
+    await assert.rejects(() => pending);
+    assert.equal(backup.calls.length, 0);
+  });
 });
