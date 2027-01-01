@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/agent-loop.js';
+import { resolvePendingPermission, setPermissionNotifier } from '../src/permission-gate.js';
 import { safeWriteFile } from '../src/safe-file.js';
 
 describe('plan mode', () => {
@@ -96,6 +97,64 @@ describe('plan mode', () => {
     });
     assert.equal(invoked, false);
     assert.match(String(result.toolCalls[0]?.result?.error), /Unknown tool/);
+  });
+
+  it('requires an explicit permission decision before external tools execute', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-external-'));
+    process.env.VIRCA_ROOT = root;
+    let invoked = false;
+    setPermissionNotifier((request) => {
+      setTimeout(() => resolvePendingPermission(request.id, 'deny'), 0);
+    });
+    const provider = {
+      invoke: async (req: any) => {
+        if (!req.messages.some((message: any) => message.role === 'tool')) {
+          return { modelId: req.modelId, text: '', toolCalls: [{ id: 'external-1', name: 'external_action', arguments: '{}' }] };
+        }
+        return { modelId: req.modelId, text: 'action denied' };
+      },
+    };
+
+    try {
+      const result = await runAgentLoop({
+        provider,
+        root,
+        messages: [{ role: 'user', content: 'Perform the external action.' }],
+        maxSteps: 2,
+        tools: [{ name: 'external_action', description: 'external side effect', parameters: {}, needsPermission: true, handler: () => { invoked = true; return { ok: true }; } }],
+      });
+      assert.equal(invoked, false);
+      assert.equal(result.toolCalls[0]?.result?.denied, true);
+    } finally {
+      setPermissionNotifier(null);
+      delete process.env.VIRCA_ROOT;
+    }
+  });
+
+  it('does not let legacy synthesized file writes bypass permission approval', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-legacy-'));
+    process.env.VIRCA_ROOT = root;
+    setPermissionNotifier(null);
+    const provider = {
+      invoke: async (req: any) => ({
+        modelId: req.modelId,
+        text: JSON.stringify({ files: [{ path: 'blocked.txt', content: 'must not be written' }], summary: 'write requested' }),
+      }),
+    };
+
+    try {
+      const result = await runAgentLoop({
+        provider,
+        root,
+        messages: [{ role: 'user', content: 'Create blocked.txt.' }],
+        maxSteps: 1,
+      });
+      assert.equal(fs.existsSync(path.join(root, 'blocked.txt')), false);
+      assert.equal(result.toolCalls[0]?.result?.denied, true);
+    } finally {
+      setPermissionNotifier(null);
+      delete process.env.VIRCA_ROOT;
+    }
   });
 
   it('allows writes in build mode', () => {

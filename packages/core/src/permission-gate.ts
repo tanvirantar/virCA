@@ -52,7 +52,8 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
 
 function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
 
-export async function requestPermission(ctx: { tool: string; path?: string; command?: string; root?: string }): Promise<PermissionAnswer> {
+export async function requestPermission(ctx: { tool: string; path?: string; command?: string; root?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
+  if (ctx.signal?.aborted) return 'deny';
   const root = ctx.root ?? process.env.VIRCA_ROOT ?? process.cwd();
   const rules = loadPermissionRules(root);
   const decision = checkPermission(rules, ctx);
@@ -72,14 +73,24 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
     createdAt: Date.now(),
   };
   return new Promise<PermissionAnswer>((resolve) => {
+    const onAbort = () => resolvePendingPermission(req.id, 'deny');
+    const finish = (answer: PermissionAnswer) => {
+      ctx.signal?.removeEventListener('abort', onAbort);
+      resolve(answer);
+    };
     const timer = setTimeout(() => {
       if (pending.has(req.id)) {
         pending.delete(req.id);
         if (logger) logger('permission auto-denied (timeout): ' + req.id);
-        resolve('deny');
+        finish('deny');
       }
     }, timeoutMs());
-    pending.set(req.id, { req, resolve, timer });
+    pending.set(req.id, { req, resolve: finish, timer });
+    ctx.signal?.addEventListener('abort', onAbort, { once: true });
+    if (ctx.signal?.aborted) {
+      onAbort();
+      return;
+    }
     if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
     try {
       notifier!(req);

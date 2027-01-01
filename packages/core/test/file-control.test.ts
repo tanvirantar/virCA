@@ -1,11 +1,18 @@
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/index.js';
+import { resolvePendingPermission, setPermissionNotifier } from '../src/permission-gate.js';
 
 describe('file control tool', () => {
+  beforeEach(() => {
+    setPermissionNotifier((request) => {
+      setTimeout(() => resolvePendingPermission(request.id, 'allow'), 0);
+    });
+  });
+  afterEach(() => setPermissionNotifier(null));
   it('creates, copies, renames and deletes files and folders', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-'));
     let calls = 0;
@@ -51,7 +58,8 @@ describe('file control tool', () => {
     };
     const r: any = await runAgentLoop({ provider, root, prompt: 'delete file', maxSteps: 5, timeoutMs: 30000 });
     const fc = r.toolCalls.find((t: any) => t.name === 'file_control');
-    assert.ok(fc && fc.result && fc.result.error);
-    assert.match(fc.result.error, /escapes project root/i);
+    assert.ok(fc && fc.result);
+    assert.equal(fc.result.denied, true, 'path traversal must be rejected by the permission gate before tool execution');
+    assert.equal(fs.existsSync(path.resolve(root, '../escape')), false, 'rejected path must not create anything outside the project root');
   });
 });
