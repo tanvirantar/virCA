@@ -47,7 +47,7 @@ test('denying a repeated MCP startup cleans up the previously connected process'
     const script = [
       "const fs=require('node:fs');",
       "process.on('SIGTERM',()=>{fs.writeFileSync("+JSON.stringify(marker)+",'stopped');process.exit(0)});",
-      "let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{input+=chunk;let i;while((i=input.indexOf('\\n'))>=0){const line=input.slice(0,i);input=input.slice(i+1);try{const m=JSON.parse(line);if(m.id!==undefined){const result=m.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{},serverInfo:{name:'test',version:'1'}}:{tools:[]};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')}}catch{}}});",
+      "let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{input+=chunk;let i;while((i=input.indexOf(String.fromCharCode(10)))>=0){const line=input.slice(0,i);input=input.slice(i+1);try{const m=JSON.parse(line);if(m.id!==undefined){const result=m.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{},serverInfo:{name:'test',version:'1'}}:{tools:[]};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+String.fromCharCode(10))}}catch{}}});",
     ].join("");
     saveMcpConfig(root, [{ name: 'repeat-server', command: process.execPath, args: ['-e', script] }]);
     const { connectMcpServer } = await import('../src/mcp.js');
