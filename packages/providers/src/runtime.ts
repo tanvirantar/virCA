@@ -145,47 +145,47 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
           continue;
         }
 
-        const controller = new AbortController();
-        const abortFromCaller = () => controller.abort();
-        signal?.addEventListener('abort', abortFromCaller, { once: true });
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
         let emitted = false;
         const guardedChunk = (chunk: string) => { emitted = true; onChunk(chunk); };
         const attemptLimit = index === 0 ? 2 : 1;
         for (let attemptNo = 1; attemptNo <= attemptLimit; attemptNo++) {
-        try {
-          if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
-          let res: ProviderResponse;
-          if (typeof target.provider.stream === 'function') {
-            res = await target.provider.stream({ ...request, modelId }, guardedChunk, controller.signal);
-          } else {
-            res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
-            guardedChunk(res.text);
+          const controller = new AbortController();
+          const abortFromCaller = () => controller.abort();
+          signal?.addEventListener('abort', abortFromCaller, { once: true });
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
+            let res: ProviderResponse;
+            if (typeof target.provider.stream === 'function') {
+              res = await target.provider.stream({ ...request, modelId }, guardedChunk, controller.signal);
+            } else {
+              res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
+              guardedChunk(res.text);
+            }
+            try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
+            auditEvent(options.audit, {
+              actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'success',
+              correlationId: request.correlationId || generateId('cor'),
+              details: { providerId: target.model.providerId, fallbackIndex: index, attempt: attemptNo },
+            });
+            return { ...res, modelId };
+          } catch (err) {
+            const ne = err instanceof VirError ? err : normalizeProviderError(err);
+            lastErr = ne;
+            auditEvent(options.audit, {
+              actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'failure',
+              correlationId: request.correlationId || generateId('cor'),
+              details: { providerId: target.model.providerId, fallbackIndex: index, attempt: attemptNo, code: ne.code },
+            });
+            // Retry a primary-model rate limit once, but never after output or cancellation.
+            if (ne.code === 'RATE_LIMIT' && attemptNo < attemptLimit && !signal?.aborted && !emitted) continue;
+            // Never switch models after emitting output: doing so would corrupt the stream.
+            if (signal?.aborted || emitted || !ne.retryable || index === ids.length - 1) throw ne;
+            break;
+          } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abortFromCaller);
           }
-          try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
-          auditEvent(options.audit, {
-            actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'success',
-            correlationId: request.correlationId || generateId('cor'),
-            details: { providerId: target.model.providerId, fallbackIndex: index },
-          });
-          return { ...res, modelId };
-        } catch (err) {
-          const ne = err instanceof VirError ? err : normalizeProviderError(err);
-          lastErr = ne;
-          auditEvent(options.audit, {
-            actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'failure',
-            correlationId: request.correlationId || generateId('cor'),
-            details: { providerId: target.model.providerId, fallbackIndex: index, code: ne.code },
-          });
-          // Retry a primary-model rate limit once, but never after output or cancellation.
-          if (ne.code === 'RATE_LIMIT' && attemptNo < attemptLimit && !signal?.aborted && !emitted) continue;
-          // Never switch models after emitting output: doing so would corrupt the stream.
-          if (signal?.aborted || emitted || !ne.retryable || index === ids.length - 1) throw ne;
-          break;
-        } finally {
-          clearTimeout(timer);
-          signal?.removeEventListener('abort', abortFromCaller);
-        }
         }
         if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
       }
