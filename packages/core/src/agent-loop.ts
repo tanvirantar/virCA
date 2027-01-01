@@ -109,7 +109,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
   }
 
   // mcp
-  try { await startMcpServers(root); } catch {}
+  try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
   const mcpTools = getMcpTools(root);
   for (const mt of mcpTools) {
     tools.push({
@@ -174,7 +174,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   try {
     const rm = buildRepoMap({ root });
     if (rm?.text) sysParts.push('Repo map:\n' + rm.text);
-  } catch {}
+  } catch { /* Repository mapping is optional and must not block the agent loop. */ }
   const skillsCtx = buildSkillsContext(root, disabledSkills);
   if (skillsCtx) sysParts.push(skillsCtx);
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
@@ -233,7 +233,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
             calls = obj.files.map((f: any, i: number) => ({ id: 'legacy_' + i, name: 'write_file', arguments: JSON.stringify({ path: f.path, content: f.content ?? '' }) }));
             if (obj.summary) text = String(obj.summary);
           }
-        } catch {}
+        } catch { /* Ignore non-JSON model output and continue with text parsing. */ }
       }
       if (calls.length === 0 && !retried && text.includes('{')) {
         retried = true;
@@ -266,8 +266,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
-      let args: any = {};
-      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = {}; }
+      let args: any;
+      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = Object.create(null); }
       if (options.onToolCall) options.onToolCall(name, args);
 
       const tool = toolByName.get(name) ?? (!options.planMode && handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
