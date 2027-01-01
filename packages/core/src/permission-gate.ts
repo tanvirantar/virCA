@@ -81,7 +81,12 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
     }, timeoutMs());
     pending.set(req.id, { req, resolve, timer });
     if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
-    try { notifier!(req); } catch {}
+    try {
+      notifier!(req);
+    } catch {
+      // A notifier failure must not silently approve the requested action.
+      resolvePendingPermission(req.id, 'deny');
+    }
   });
 }
 
