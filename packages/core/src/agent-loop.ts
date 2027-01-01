@@ -18,6 +18,7 @@ export interface AgentTool {
   parameters: Record<string, unknown>;
   handler: (args: any, ctx: AgentLoopContext) => Promise<any> | any;
   needsPermission?: boolean;
+  readOnly?: boolean;
 }
 
 export interface AgentLoopContext {
@@ -58,32 +59,32 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
-async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null): Promise<AgentTool[]> {
+async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true): Promise<AgentTool[]> {
   const tools: AgentTool[] = [];
 
   // file tools
-  tools.push({ name: 'read_file', description: 'Read a file (or range). offset is 1-based line number. Image files are returned as base64 in the image field.', parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] }, handler: (a) => { try { const imgExts = ['.png','.jpg','.jpeg','.gif','.webp','.bmp']; const ext = String(a.path ?? '').toLowerCase().slice(String(a.path ?? '').lastIndexOf('.')); if (imgExts.includes(ext)) { const full = path.resolve(root, a.path); const buf = fs.readFileSync(full); const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.png' ? 'image/png' : ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'application/octet-stream'; return { ok: true, path: a.path, image: buf.toString('base64'), mimeType: mime, bytes: buf.length }; } const r = readFileRange(root, a.path, a.offset, a.limit); if (!r || r.totalLines === 0) return { ok: false, error: 'file not found or empty: ' + a.path }; return { ok: true, path: r.path, content: r.content, startLine: r.startLine, endLine: r.endLine, totalLines: r.totalLines, hasMore: r.hasMore }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
+  tools.push({ name: 'read_file', description: 'Read a file (or range). offset is 1-based line number. Image files are returned as base64 in the image field.', parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] }, handler: (a) => { try { const imgExts = ['.png','.jpg','.jpeg','.gif','.webp','.bmp']; const ext = String(a.path ?? '').toLowerCase().slice(String(a.path ?? '').lastIndexOf('.')); if (imgExts.includes(ext)) { const full = path.resolve(root, a.path); const buf = fs.readFileSync(full); const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.png' ? 'image/png' : ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'application/octet-stream'; return { ok: true, path: a.path, image: buf.toString('base64'), mimeType: mime, bytes: buf.length }; } const r = readFileRange(root, a.path, a.offset, a.limit); if (!r || r.totalLines === 0) return { ok: false, error: 'file not found or empty: ' + a.path }; return { ok: true, path: r.path, content: r.content, startLine: r.startLine, endLine: r.endLine, totalLines: r.totalLines, hasMore: r.hasMore }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false, readOnly: true });
   tools.push({ name: 'write_file', description: 'Write a file (creates parent dirs). If path ends in .pdf, content becomes a real PDF. Paths outside the project root are refused. Use create_pdf for PDFs when possible.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = safeWriteFile(root, a.path, String(a.path).toLowerCase().endsWith('.pdf') ? textToPdf(String(a.content ?? '')) : String(a.content ?? ''), { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); if (!fs.existsSync(full)) return { ok: false, error: 'write did not happen: ' + a.path }; const sz = fs.statSync(full).size; return { ok: true, path: a.path, bytes: sz }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
   tools.push({ name: 'create_pdf', description: 'Create a real PDF file from text content. Arguments: path (or output/output_file/file) for the .pdf file and content (or text/input/input_file) for the text. If only an input file is given, its contents are converted to PDF. Call this directly when the user asks for a PDF. Do not tell the user to install libraries or run scripts; you have this tool.', parameters: { type: 'object', properties: { path: { type: 'string' }, output: { type: 'string' }, output_file: { type: 'string' }, file: { type: 'string' }, content: { type: 'string' }, text: { type: 'string' }, input: { type: 'string' }, input_file: { type: 'string' } }, required: [] }, handler: (a) => { try { const outPath = a?.path ?? a?.output ?? a?.output_file ?? a?.file ?? a?.out ?? 'document.pdf'; const inPath = a?.input_file ?? a?.input ?? a?.source; let content = a?.content ?? a?.text ?? a?.body ?? a?.data; if (content == null && inPath) { try { const fullIn = path.resolve(root, inPath); resolveConfinedPath(root, inPath); content = fs.readFileSync(fullIn, 'utf8'); } catch (e: any) { return { ok: false, error: 'could not read input file: ' + (e?.message ?? String(e)) }; } }  if (content == null) content = ''; const full = path.resolve(root, outPath); resolveConfinedPath(root, outPath); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, textToPdf(String(content))); if (!fs.existsSync(full)) return { ok: false, error: 'pdf write did not happen' }; const sz = fs.statSync(full).size; if (!sz) return { ok: false, error: 'pdf write produced an empty file' }; return { ok: true, path: outPath, bytes: sz }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
   tools.push({ name: 'edit_file', description: 'Replace exact text in a file. Supports an edits array for batched multi-edit in one call. Errors if old text not found or path escapes root.', parameters: { type: 'object', properties: { path: { type: 'string' }, old: { type: 'string' }, new: { type: 'string' }, edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old','new'] } } }, required: ['path'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = path.resolve(root, a.path); if (!fs.existsSync(full)) return { ok: false, error: 'file not found: ' + a.path }; let c = fs.readFileSync(full, 'utf8'); const edits = Array.isArray(a.edits) && a.edits.length ? a.edits : (a.old !== undefined ? [{ old: a.old, new: a.new }] : []); if (!edits.length) return { ok: false, error: 'no edits provided' }; for (const e of edits) { if (!c.includes(e.old)) return { ok: false, error: 'old text not found: ' + String(e.old).slice(0,60) }; c = c.replace(e.old, e.new); } safeWriteFile(root, a.path, c, { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); return { ok: true, path: a.path, edits: edits.length }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
   tools.push({ name: 'multi_edit', description: 'Apply multiple exact-text edits to one file in a single call.', parameters: { type: 'object', properties: { path: { type: 'string' }, edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old','new'] } } }, required: ['path','edits'] }, handler: (a) => { try { resolveConfinedPath(root, a.path); const full = path.resolve(root, a.path); if (!fs.existsSync(full)) return { ok: false, error: 'file not found: ' + a.path }; let c = fs.readFileSync(full, 'utf8'); const edits = Array.isArray(a.edits) ? a.edits : []; if (!edits.length) return { ok: false, error: 'no edits provided' }; for (const e of edits) { if (!c.includes(e.old)) return { ok: false, error: 'old text not found: ' + String(e.old).slice(0,60) }; c = c.replace(e.old, e.new); } safeWriteFile(root, a.path, c, { overwrite: true, allowOverwrite: true, allowExisting: true, approved: true, recursive: true }); return { ok: true, path: a.path, edits: edits.length }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
-  tools.push({ name: 'list_dir', description: 'List directory contents.', parameters: { type: 'object', properties: { path: { type: 'string' } } }, handler: (a) => listDirectory(root, a.path || '.'), needsPermission: false });
-  tools.push({ name: 'glob', description: 'Glob files by pattern.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => globFiles(root, a.pattern), needsPermission: false });
-  tools.push({ name: 'grep', description: 'Grep file contents.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => grepFiles(root, a.pattern), needsPermission: false });
+  tools.push({ name: 'list_dir', description: 'List directory contents.', parameters: { type: 'object', properties: { path: { type: 'string' } } }, handler: (a) => listDirectory(root, a.path || '.'), needsPermission: false, readOnly: true });
+  tools.push({ name: 'glob', description: 'Glob files by pattern.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => globFiles(root, a.pattern), needsPermission: false, readOnly: true });
+  tools.push({ name: 'grep', description: 'Grep file contents.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] }, handler: (a) => grepFiles(root, a.pattern), needsPermission: false, readOnly: true });
 
   // shell
   tools.push({ name: 'run_command', description: 'Run a shell command.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] }, handler: (a) => { try { const cmd = String(a?.command ?? ''); if (!cmd.trim()) return { ok: false, error: 'command is required' }; const out = execSync(cmd, { cwd: root, shell: '/bin/sh', encoding: 'utf8', timeout: 120000, maxBuffer: 1024*1024, stdio: ['ignore', 'pipe', 'pipe'] }); return { ok: true, output: out }; } catch (e: any) { return { ok: false, error: String(e?.stderr || e?.message || e), stdout: e?.stdout, stderr: e?.stderr }; } }, needsPermission: true });
 
   // skills
-  tools.push({ name: 'list_skills', description: 'List available skills (names + descriptions).', parameters: { type: 'object', properties: {} }, handler: () => discoverSkills(root).filter((s) => !disabledSkills.includes(s.name)).map((s) => ({ name: s.name, description: s.description })), needsPermission: false });
-  tools.push({ name: 'read_skill', description: 'Read a skill fully.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, handler: (a) => readSkill(root, a.name), needsPermission: false });
-  tools.push({ name: 'read_skill_file', description: 'Read a file inside a skill folder.', parameters: { type: 'object', properties: { name: { type: 'string' }, path: { type: 'string' } }, required: ['name', 'path'] }, handler: (a) => readSkillFile(root, a.name, a.path), needsPermission: false });
+  tools.push({ name: 'list_skills', description: 'List available skills (names + descriptions).', parameters: { type: 'object', properties: {} }, handler: () => discoverSkills(root).filter((s) => !disabledSkills.includes(s.name)).map((s) => ({ name: s.name, description: s.description })), needsPermission: false, readOnly: true });
+  tools.push({ name: 'read_skill', description: 'Read a skill fully.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, handler: (a) => readSkill(root, a.name), needsPermission: false, readOnly: true });
+  tools.push({ name: 'read_skill_file', description: 'Read a file inside a skill folder.', parameters: { type: 'object', properties: { name: { type: 'string' }, path: { type: 'string' } }, required: ['name', 'path'] }, handler: (a) => readSkillFile(root, a.name, a.path), needsPermission: false, readOnly: true });
 
   // git
   tools.push({ name: 'file_control', description: 'Create, remove, rename, move or copy files and folders inside the project root. Actions: mkdir, delete, rename, move, copy. Paths outside the project root are refused with a clear error.', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['mkdir','delete','rename','move','copy'] }, path: { type: 'string' }, target: { type: 'string' } }, required: ['action','path'] }, handler: (a) => { try { const act = String(a?.action || '').toLowerCase(); const pth = a?.path; resolveConfinedPath(root, pth); const full = path.resolve(root, pth); if (act === 'mkdir') { fs.mkdirSync(full, { recursive: true }); return { ok: true, action: act, path: pth }; } if (act === 'delete') { if (!fs.existsSync(full)) return { ok: false, error: 'path not found: ' + pth }; fs.rmSync(full, { recursive: true, force: true }); return { ok: true, action: act, path: pth }; } if (act === 'rename' || act === 'move') { if (!a?.target) return { ok: false, error: 'target required' }; resolveConfinedPath(root, a.target); const to = path.resolve(root, a.target); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(full, to); return { ok: true, action: act, path: pth, target: a.target }; } if (act === 'copy') { if (!a?.target) return { ok: false, error: 'target required' }; resolveConfinedPath(root, a.target); const to = path.resolve(root, a.target); fs.mkdirSync(path.dirname(to), { recursive: true }); const st = fs.statSync(full); if (st.isDirectory()) { fs.cpSync(full, to, { recursive: true }); } else { fs.copyFileSync(full, to); } return { ok: true, action: act, path: pth, target: a.target }; } return { ok: false, error: 'unknown action: ' + act }; } catch (e: any) { return { ok: false, error: e?.message ?? String(e) }; } }, needsPermission: false });
-  tools.push({ name: 'git_status', description: 'Git status.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git status --porcelain', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
-  tools.push({ name: 'git_diff', description: 'Git diff.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git diff', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
-  tools.push({ name: 'git_log', description: 'Git log.', parameters: { type: 'object', properties: { n: { type: 'number' } } }, handler: (a) => { try { return execSync(`git log -${Number(a?.n || 10)} --oneline`, { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false });
+  tools.push({ name: 'git_status', description: 'Git status.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git status --porcelain', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false, readOnly: true });
+  tools.push({ name: 'git_diff', description: 'Git diff.', parameters: { type: 'object', properties: {} }, handler: () => { try { return execSync('git diff', { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false, readOnly: true });
+  tools.push({ name: 'git_log', description: 'Git log.', parameters: { type: 'object', properties: { n: { type: 'number' } } }, handler: (a) => { try { return execSync(`git log -${Number(a?.n || 10)} --oneline`, { cwd: root, encoding: 'utf8' }); } catch (e: any) { return { error: e?.message }; } }, needsPermission: false, readOnly: true });
   tools.push({ name: 'git_commit', description: 'Git commit.', parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] }, handler: (a) => { try { execSync('git add -A', { cwd: root, stdio: 'ignore' }); execSync(`git commit -m ${JSON.stringify(a.message)}`, { cwd: root, encoding: 'utf8' }); return { ok: true }; } catch (e: any) { return { ok: false, error: e?.message }; } }, needsPermission: true });
 
   // subagent tool (depth 0 only)
@@ -95,7 +96,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       handler: async (a) => {
         const def = getSubagent(root, String(a.agent));
         if (!def) return { error: 'Unknown subagent: ' + a.agent };
-        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider);
+        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan');
         const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
@@ -107,17 +108,21 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
     });
   }
 
-  // mcp
-  try { await startMcpServers(root); } catch {}
-  const mcpTools = getMcpTools(root);
-  for (const mt of mcpTools) {
-    tools.push({
-      name: mt.name,
-      description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
-      parameters: mt.inputSchema || { type: 'object', properties: {} },
-      handler: async (a) => callMcpTool(root, mt.name, a),
-      needsPermission: false,
-    });
+  // MCP servers can execute code and perform side effects during initialize/tools/list.
+  // Do not even start them in plan mode; filtering their tools later is too late.
+  if (includeMcp) {
+    try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
+    const mcpTools = getMcpTools(root);
+    for (const mt of mcpTools) {
+      tools.push({
+        name: mt.name,
+        description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
+        parameters: mt.inputSchema || { type: 'object', properties: {} },
+        handler: async (a) => callMcpTool(root, mt.name, a),
+        // MCP tools can cause external side effects and must require explicit approval.
+        needsPermission: true,
+      });
+    }
   }
 
   return tools;
@@ -157,7 +162,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? generateId('cor');
 
-  const tools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider);
+  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode);
+  // Plan mode is deny-by-default: only explicitly read-only tools reach the model.
+  const tools = options.planMode ? availableTools.filter((tool) => tool.readOnly === true) : availableTools;
   const handlers = options.handlers ?? {};
   const toolByName = new Map(tools.map((t) => [t.name, t]));
 
@@ -170,7 +177,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   try {
     const rm = buildRepoMap({ root });
     if (rm?.text) sysParts.push('Repo map:\n' + rm.text);
-  } catch {}
+  } catch { /* Repository mapping is optional and must not block the agent loop. */ }
   const skillsCtx = buildSkillsContext(root, disabledSkills);
   if (skillsCtx) sysParts.push(skillsCtx);
   sysParts.push('If your provider does not support native tool calls, emit tool calls as <tool_call>{"name":"tool_name","arguments":{...}}</tool_call> or <tool_call>tool_name {...}</tool_call>.');
@@ -229,7 +236,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
             calls = obj.files.map((f: any, i: number) => ({ id: 'legacy_' + i, name: 'write_file', arguments: JSON.stringify({ path: f.path, content: f.content ?? '' }) }));
             if (obj.summary) text = String(obj.summary);
           }
-        } catch {}
+        } catch { /* Ignore non-JSON model output and continue with text parsing. */ }
       }
       if (calls.length === 0 && !retried && text.includes('{')) {
         retried = true;
@@ -262,11 +269,11 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
-      let args: any = {};
-      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = {}; }
+      let args: any;
+      try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = Object.create(null); }
       if (options.onToolCall) options.onToolCall(name, args);
 
-      const tool = toolByName.get(name) ?? (handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
+      const tool = toolByName.get(name) ?? (!options.planMode && handlers[name] ? { name, description: '', parameters: {}, handler: handlers[name] } as AgentTool : null);
       if (!tool) {
         const r = { error: `Unknown tool: ${name}` };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
@@ -276,7 +283,17 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         continue;
       }
 
-      // plan mode refusal
+      // Defense in depth: never execute a tool not explicitly classified read-only in plan mode.
+      if (options.planMode && tool.readOnly !== true) {
+        const r = { error: 'plan mode: tool is not explicitly read-only' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: args, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        continue;
+      }
+
+      // plan mode refusal (legacy safeguard)
       if (options.planMode && (name === 'write_file' || name === 'edit_file' || name === 'create_pdf' || name === 'run_command' || name === 'git_commit')) {
         const r = { error: 'plan mode: write refused' };
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
@@ -287,9 +304,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
 
       // permission (legacy synthesized writes skip the gate)
-      const isLegacy = String(call.id).startsWith('legacy_');
-      if (!isLegacy && tool.needsPermission) {
-        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command });
+      const isLegacySynthesizedWrite = String(call.id).startsWith('legacy_') && name === 'write_file';
+      if (!isLegacySynthesizedWrite && tool.needsPermission) {
+        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root });
         if (perm === 'deny') {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
