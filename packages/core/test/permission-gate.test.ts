@@ -90,6 +90,77 @@ describe('permission gate', () => {
     assert.equal(prompted, false);
   });
 
+  it('persists the Always allow answer for the selected project and exact scope', async () => {
+    const selectedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-always-root-'));
+    savePermissionRules(selectedRoot, [{ effect: 'ask', tool: 'write', reason: 'ask write' } as any]);
+    let prompted = 0;
+    setPermissionNotifier((req) => {
+      prompted++;
+      setTimeout(() => resolvePendingPermission(req.id, 'always', selectedRoot), 5);
+    });
+    const first = await requestPermission({ tool: 'write', path: 'allowed/report.txt', root: selectedRoot });
+    assert.equal(first, 'always');
+
+    setPermissionNotifier(() => { prompted++; });
+    const repeated = await requestPermission({ tool: 'write', path: 'allowed/report.txt', root: selectedRoot });
+    assert.equal(repeated, 'allow');
+    assert.equal(prompted, 1);
+
+    const otherPath = await requestPermission({ tool: 'write', path: 'other/report.txt', root: selectedRoot });
+    assert.equal(otherPath, 'deny');
+    assert.equal(prompted, 2);
+    fs.rmSync(selectedRoot, { recursive: true, force: true });
+  });
+
+  it('uses a per-request notifier without changing the global notifier', async () => {
+    let prompted = false;
+    const answer = await requestPermission(
+      { tool: 'write', path: 'standalone.txt' },
+      (req) => {
+        prompted = true;
+        setTimeout(() => resolvePendingPermission(req.id, 'allow'), 5);
+      },
+    );
+    assert.equal(answer, 'allow');
+    assert.equal(prompted, true);
+  });
+
+  it('matches generated exact command approvals case-sensitively', async () => {
+    const selectedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-command-case-'));
+    setPermissionNotifier((req) => {
+      setTimeout(() => resolvePendingPermission(req.id, 'always', selectedRoot), 5);
+    });
+    const exact = 'node ./scripts/safe.js';
+    const first = await requestPermission({ tool: 'bash', command: exact, root: selectedRoot });
+    assert.equal(first, 'always');
+    const repeated = await requestPermission({ tool: 'bash', command: exact, root: selectedRoot });
+    assert.equal(repeated, 'allow');
+    setPermissionNotifier((req) => {
+      setTimeout(() => resolvePendingPermission(req.id, 'deny'), 5);
+    });
+    const caseChanged = await requestPermission({ tool: 'bash', command: 'node ./scripts/SAFE.js', root: selectedRoot });
+    assert.equal(caseChanged, 'deny');
+    fs.rmSync(selectedRoot, { recursive: true, force: true });
+  });
+
+  it('persists Always allow for every affected path without overriding deny rules', async () => {
+    const selectedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-always-paths-'));
+    savePermissionRules(selectedRoot, [
+      { effect: 'ask', tool: 'file_control', reason: 'ask file control' },
+      { effect: 'deny', tool: 'file_control', path: 'blocked/**', reason: 'blocked destination' },
+    ] as any);
+    setPermissionNotifier((req) => {
+      setTimeout(() => resolvePendingPermission(req.id, 'always', selectedRoot), 5);
+    });
+    const first = await requestPermission({ tool: 'file_control', paths: ['safe/source.txt', 'safe/destination.txt'], root: selectedRoot });
+    assert.equal(first, 'always');
+    const repeated = await requestPermission({ tool: 'file_control', paths: ['safe/source.txt', 'safe/destination.txt'], root: selectedRoot });
+    assert.equal(repeated, 'allow');
+    const denied = await requestPermission({ tool: 'file_control', paths: ['safe/source.txt', 'blocked/destination.txt'], root: selectedRoot });
+    assert.equal(denied, 'deny');
+    fs.rmSync(selectedRoot, { recursive: true, force: true });
+  });
+
   it('rules file wins over stale approval (deny beats allow)', async () => {
     // add a deny rule on top
     savePermissionRules(dir, [{ effect: 'deny', tool: 'write', path: 'secret.txt', reason: 'no' } as any, { effect: 'allow', tool: 'write', reason: 'allow all' } as any]);

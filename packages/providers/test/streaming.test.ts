@@ -43,6 +43,22 @@ describe('provider streaming', () => {
     assert.equal(chunks.length, 1);
   });
 
+  it('reports usage exactly once for a non-streaming adapter used through stream()', async () => {
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'non-stream', providerId: 'non-stream-provider', apiModelId: 'm', capabilities: ['chat'], limits: { maxInputTokens: 10, maxOutputTokens: 10 } });
+    const provider = {
+      id: 'non-stream-provider', name: 'Non-stream', capabilities: ['chat'],
+      invoke: async () => ({ modelId: 'non-stream', text: 'ok', usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } }),
+    };
+    const runtime = createProviderRuntime({ models, providers: [provider as any] });
+    let calls = 0;
+    (runtime as any).usageCallback = () => { calls++; };
+    const result = await runtime.stream({ modelId: 'non-stream', prompt: 'p', correlationId: 'usage-once' }, () => {});
+    assert.equal(result.text, 'ok');
+    assert.equal(calls, 1);
+  });
+
   it('does not switch to a fallback model after caller cancellation', async () => {
     const store = createMemoryStore();
     const models = createModelRegistry({ store });

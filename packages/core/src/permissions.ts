@@ -17,6 +17,8 @@ export interface PermissionRule {
   path?: string;         // glob for file paths
   command?: string;      // substring or regex source for bash commands
   reason?: string;
+  /** Marks a generated Always allow command as byte-for-byte exact. */
+  commandMatchMode?: 'exact';
 }
 
 export interface PermissionContext {
@@ -56,12 +58,16 @@ function globMatch(pattern: string, value: string): boolean {
   return re.test(value);
 }
 
-function commandMatch(ruleCommand: string, command: string): boolean {
+function commandMatch(rule: PermissionRule, command: string): boolean {
+  const ruleCommand = rule.command!;
+  // Only generated Always allow rules opt into byte-for-byte matching.
+  // User-authored regexes, including anchored patterns, retain legacy case-insensitive behavior.
+  const exact = rule.commandMatchMode === 'exact';
   try {
-    const re = new RegExp(ruleCommand, 'i');
+    const re = new RegExp(ruleCommand, exact ? '' : 'i');
     if (re.test(command)) return true;
   } catch { /* treat as substring */ }
-  return command.toLowerCase().includes(ruleCommand.toLowerCase());
+  return exact ? command === ruleCommand.slice(1, -1) : command.toLowerCase().includes(ruleCommand.toLowerCase());
 }
 
 function ruleMatches(rule: PermissionRule, ctx: PermissionContext): boolean {
@@ -72,7 +78,7 @@ function ruleMatches(rule: PermissionRule, ctx: PermissionContext): boolean {
     return false;
   }
   if (rule.command && ctx.command) {
-    if (!commandMatch(rule.command, ctx.command)) return false;
+    if (!commandMatch(rule, ctx.command)) return false;
   } else if (rule.command && !ctx.command) {
     return false;
   }

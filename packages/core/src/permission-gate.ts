@@ -20,20 +20,20 @@ export interface PermissionRequest {
   createdAt: number;
 }
 
-type Notifier = (req: PermissionRequest) => void;
+export type PermissionNotifier = (req: PermissionRequest) => void;
 type Logger = (msg: string) => void;
 
-let notifier: Notifier | null = null;
+let notifier: PermissionNotifier | null = null;
 let logger: Logger | null = null;
 
 export function setPermissionLogger(l: Logger | null): void { logger = l; }
 const pending = new Map<string, { req: PermissionRequest; resolve: (a: PermissionAnswer) => void; timer: NodeJS.Timeout }>();
 
-export function setPermissionNotifier(n: Notifier | null): void {
+export function setPermissionNotifier(n: PermissionNotifier | null): void {
   notifier = n;
 }
 
-export function getPermissionNotifier(): Notifier | null {
+export function getPermissionNotifier(): PermissionNotifier | null {
   return notifier;
 }
 
@@ -41,9 +41,16 @@ export function listPendingPermissions(): PermissionRequest[] {
   return Array.from(pending.values()).map((p) => p.req);
 }
 
-export function resolvePendingPermission(id: string, answer: PermissionAnswer): boolean {
+export function resolvePendingPermission(id: string, answer: PermissionAnswer, root?: string): boolean {
   const p = pending.get(id);
   if (!p) return false;
+  if (answer === 'always') {
+    try { persistAlwaysAllow(p.req, 'always allowed by user', root); }
+    catch (error) {
+      if (logger) logger('could not persist always-allow permission: ' + String(error));
+      return false;
+    }
+  }
   clearTimeout(p.timer);
   pending.delete(id);
   if (logger) logger('permission answer: ' + id + ' -> ' + answer);
@@ -53,7 +60,7 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
 
 function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
 
-export async function requestPermission(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
+export async function requestPermission(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string; signal?: AbortSignal }, notify: PermissionNotifier | null = notifier): Promise<PermissionAnswer> {
   if (ctx.signal?.aborted) return 'deny';
   const root = ctx.root ?? process.env.VIRCA_ROOT ?? process.cwd();
   const rules = loadPermissionRules(root);
@@ -61,7 +68,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; path
   if (decision.effect === 'deny') return 'deny';
   if (decision.effect === 'allow') return 'allow';
   // ask
-  if (!notifier) {
+  if (!notify) {
     // no human available: deny by default
     return 'deny';
   }
@@ -96,7 +103,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; path
     }
     if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || paths.join(', ')));
     try {
-      notifier!(req);
+      notify(req);
     } catch {
       // A notifier failure must not silently approve the requested action.
       resolvePendingPermission(req.id, 'deny');
@@ -104,16 +111,30 @@ export async function requestPermission(ctx: { tool: string; path?: string; path
   });
 }
 
-export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string }, reason?: string): Promise<void> {
-  const root = process.env.VIRCA_ROOT || process.cwd();
-  const rules = loadPermissionRules(root);
-  const paths = [...new Set([...(ctx.paths ?? []), ...(ctx.path && !ctx.paths?.length ? [ctx.path] : [])])];
+function persistAlwaysAllow(ctx: { tool: string; path?: string | undefined; paths?: string[] | undefined; command?: string | undefined }, reason?: string, root?: string): void {
+  const permissionRoot = root ?? process.env.VIRCA_ROOT ?? process.cwd();
+  const rules = loadPermissionRules(permissionRoot);
+  const paths = [...new Set(ctx.paths?.length ? ctx.paths : (ctx.path ? [ctx.path] : []))];
   const newRules: any[] = paths.length
     ? paths.map((path) => ({ effect: 'allow', tool: ctx.tool, path, reason: reason ?? 'always allowed by user' }))
     : [{ effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' }];
-  if (ctx.command) for (const rule of newRules) rule.command = ctx.command;
+  if (ctx.command) {
+    const escaped = ctx.command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const rule of newRules) {
+      rule.command = '^' + escaped + '$';
+      rule.commandMatchMode = 'exact';
+    }
+  }
   rules.unshift(...newRules);
-  savePermissionRules(root, rules);
+  savePermissionRules(permissionRoot, rules);
+  const persisted = loadPermissionRules(permissionRoot);
+  if (JSON.stringify(persisted.slice(0, newRules.length)) !== JSON.stringify(newRules)) {
+    throw new Error('permission rule could not be saved');
+  }
+}
+
+export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string }, reason?: string): Promise<void> {
+  persistAlwaysAllow(ctx, reason, ctx.root);
 }
 
 export const PERMISSION_TIMEOUT_MS = timeoutMs();

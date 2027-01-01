@@ -162,7 +162,11 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
               res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
               guardedChunk(res.text);
             }
-            try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
+            // Non-streaming adapters already report usage inside attempt().
+            // Only native streaming adapters need usage reported at this layer.
+            if (typeof target.provider.stream === 'function') {
+              try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
+            }
             auditEvent(options.audit, {
               actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'success',
               correlationId: request.correlationId || generateId('cor'),
