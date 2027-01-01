@@ -58,7 +58,8 @@ describe('file control tool', () => {
     };
     const r: any = await runAgentLoop({ provider, root, prompt: 'delete file', maxSteps: 5, timeoutMs: 30000 });
     const fc = r.toolCalls.find((t: any) => t.name === 'file_control');
-    assert.ok(fc && fc.result && fc.result.error);
-    assert.match(fc.result.error, /escapes project root/i);
+    assert.ok(fc && fc.result);
+    assert.equal(fc.result.denied, true, 'path traversal must be rejected by the permission gate before tool execution');
+    assert.equal(fs.existsSync(path.resolve(root, '../escape')), false, 'rejected path must not create anything outside the project root');
   });
 });
