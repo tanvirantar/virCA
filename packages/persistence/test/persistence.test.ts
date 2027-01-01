@@ -13,6 +13,7 @@ import {
   importSnapshot,
 } from '../src/index.js';
 import { createSessionStore } from '../src/sessions.js';
+import { createSessionStore } from '../src/sessions.js';
 
 describe('@virca/persistence - RecordStore', () => {
   it('CRUD and list', () => {
