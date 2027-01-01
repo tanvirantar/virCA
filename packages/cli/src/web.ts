@@ -809,7 +809,11 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const cfgs = (core as any).loadMcpConfig(dir);
           const cfg = cfgs.find((c: any) => c.name === String(body.name ?? ''));
           if (!cfg) { json(res, 404, { ok: false, error: 'unknown server' }); return; }
-          const status = await (core as any).connectMcpServer(cfg, async (server: any) => (await (core as any).requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir })) !== 'deny');
+          if (body.approved !== true) { json(res, 403, { ok: false, error: 'Explicit approval is required to start this MCP server.' }); return; }
+          const status = await (core as any).connectMcpServer(cfg, async (server: any) => (await (core as any).requestPermission(
+            { tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir },
+            (permission: any) => { (core as any).resolvePendingPermission(permission.id, 'allow', dir); },
+          )) !== 'deny');
           json(res, 200, { ok: status.status === 'connected', server: status });
           return;
         }
@@ -3524,7 +3528,7 @@ async function previewStop(){ const r=await api('/api/preview/stop?token='+TOKEN
 // settings
 async function loadSettings(){ const s=await api('/api/settings?token='+TOKEN); document.getElementById('sdefault').value=s.defaultModel||s.model||''; document.getElementById('sapprovals').value=s.approvals||'manual'; const ac=document.getElementById('sautocommit'); if(ac) ac.checked=!!s.autoCommit; document.getElementById('sabout').textContent='virCA '+s.version; applyAdvanced(); loadMcp(); }
 async function loadMcp(){ const box=document.getElementById('mcpList'); if(!box) return; box.textContent='Loading...'; try { const r=await api('/api/mcp?token='+TOKEN); const servers=r.servers||[]; if(!servers.length){ box.textContent='No MCP servers configured.'; return; } let html=''; for(const s of servers){ html+='<div style="padding:6px;border-bottom:1px solid var(--border);"><b>'+s.name+'</b> - '+s.status+' ('+(s.tools?s.tools.length:0)+' tools)'+(s.error?' <span style="color:var(--danger);">'+s.error+'</span>':'')+' <button data-n="'+s.name+'" onclick="testMcp(this.dataset.n)">Test</button> <label><input type="checkbox" data-n="'+s.name+'" '+(s.status!=='disabled'?'checked':'')+' onchange="toggleMcp(this.dataset.n,this.checked)"> enabled</label></div>'; } box.innerHTML=html; } catch(e){ box.textContent='Failed to load MCP servers.'; } }
-async function testMcp(name){ const r=await api('/api/mcp/test?token='+TOKEN,{method:'POST',body:JSON.stringify({name})}); alert(name+': '+(r.ok?'connected':'failed')+(r.server&&r.server.error?' - '+r.server.error:'')); loadMcp(); }
+async function testMcp(name){ if(!window.confirm('Start the configured MCP server "'+name+'" for this one-time test? This will execute its configured command.')) return; const r=await api('/api/mcp/test?token='+TOKEN,{method:'POST',body:JSON.stringify({name,approved:true})}); alert(name+': '+(r.ok?'connected':'failed')+(r.server&&r.server.error?' - '+r.server.error:(r.error?' - '+r.error:''))); loadMcp(); }
 async function toggleMcp(name,enabled){ await api('/api/mcp/toggle?token='+TOKEN,{method:'POST',body:JSON.stringify({name,enabled})}); loadMcp(); }
 async function testConn(){
   const r=await api('/api/setup/test?token='+TOKEN,{method:'POST',headers:{'X-Virca-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({preset:document.getElementById('spreset').value,baseUrl:document.getElementById('sbase').value,apiKey:document.getElementById('skey').value,model:document.getElementById('smodel').value})});
