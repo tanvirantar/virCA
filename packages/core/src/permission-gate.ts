@@ -119,25 +119,9 @@ function persistAlwaysAllow(ctx: { tool: string; path?: string | undefined; path
     ? paths.map((path) => ({ effect: 'allow', tool: ctx.tool, path, reason: reason ?? 'always allowed by user' }))
     : [{ effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' }];
   if (ctx.command) {
-    const escaped = ctx.command.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+    const escaped = ctx.command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     for (const rule of newRules) {
       rule.command = '^' + escaped + '$';
-      rule.commandMatchMode = 'exact';
-    }
-  }
-  rules.unshift(...newRules);
-  savePermissionRules(permissionRoot, rules);
-  const persisted = loadPermissionRules(permissionRoot);
-  if (JSON.stringify(persisted.slice(0, newRules.length)) !== JSON.stringify(newRules)) {
-    throw new Error('permission rule could not be saved');
-  }
-}
-
-export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string }, reason?: string): Promise<void> {
-  persistAlwaysAllow(ctx, reason, ctx.root);
-}
-
-export const PERMISSION_TIMEOUT_MS = timeoutMs();;
       rule.commandMatchMode = 'exact';
     }
   }
