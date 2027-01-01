@@ -80,7 +80,7 @@ function makeConnection(cfg: McpServerConfig): Connection {
   return { cfg, proc: null, tools: [], status: cfg.disabled ? 'disabled' : 'failed', pending: new Map(), nextId: 1, buffer: '', exited: false };
 }
 
-function cleanup(conn: Connection): void { try { conn.proc?.kill?.(); } catch {} }
+function cleanup(conn: Connection): void { try { conn.proc?.kill?.(); } catch { /* Process may already be closed. */ } }
 
 async function request(conn: Connection, method: string, params: any, timeoutMs: number): Promise<any> {
   if (conn.exited) throw new Error(`server ${conn.cfg.name} exited`);
@@ -145,7 +145,7 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
     });
 
     await request(conn, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'virCA', version: '0.3.6' } }, timeoutMs);
-    try { conn.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n'); } catch {}
+    try { conn.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n'); } catch { /* Connection may close during initialization. */ }
     const toolsRes = await request(conn, 'tools/list', {}, timeoutMs);
     const rawTools = Array.isArray(toolsRes?.tools) ? toolsRes.tools : [];
     conn.tools = rawTools.map((t: any) => ({
