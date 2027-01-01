@@ -101,7 +101,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
         const sys = [def.instructions, 'You are a subagent. Complete the task and return a compact report.'].join('\n\n');
-        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', signal: ctx.signal });
+        const r = await runAgentLoop({ provider, root, prompt: String(a.task), systemPrompt: sys, tools: subTools, maxSteps: 15, disabledSkills, depth: depth + 1, planMode: def.mode === 'plan', ...(ctx.signal ? { signal: ctx.signal } : {}) });
         return { agent: def.name, report: r.finalText, steps: r.steps, reason: r.reason };
       },
       needsPermission: false,
