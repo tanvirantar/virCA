@@ -59,8 +59,13 @@ function globMatch(pattern: string, value: string): boolean {
 function commandMatch(ruleCommand: string, command: string): boolean {
   // Generated Always allow command rules are anchored and must match byte-for-byte.
   // Keep legacy user-authored patterns case-insensitive for compatibility.
-  const exact = ruleCommand.startsWith('^') && ruleCommand.endsWith('
-
+  const exact = ruleCommand.startsWith('^') && ruleCommand.endsWith('$');
+  try {
+    const re = new RegExp(ruleCommand, exact ? '' : 'i');
+    if (re.test(command)) return true;
+  } catch { /* treat as substring */ }
+  return exact ? command === ruleCommand.slice(1, -1) : command.toLowerCase().includes(ruleCommand.toLowerCase());
+}
 function ruleMatches(rule: PermissionRule, ctx: PermissionContext): boolean {
   if (!globMatch(rule.tool, ctx.tool)) return false;
   if (rule.path && ctx.path) {
