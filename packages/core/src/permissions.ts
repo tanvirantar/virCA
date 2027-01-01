@@ -94,7 +94,7 @@ export function checkPermission(rules: PermissionRule[] | null | undefined, ctx:
     return { effect: 'deny', reason: 'git push denied by default' };
   }
   const effectiveRules = Array.isArray(rules) && rules.length ? rules : DEFAULT_RULES;
-  let decision: PermissionDecision = { effect: 'ask', reason: 'default: ask' };
+  const decision: PermissionDecision = { effect: 'ask', reason: 'default: ask' };
   // deny wins, then ask, then allow
   const matched: PermissionRule[] = effectiveRules.filter((r) => ruleMatches(r, ctx));
   const denies = matched.filter((r) => r.effect === 'deny');
