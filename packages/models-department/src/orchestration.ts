@@ -188,7 +188,7 @@ export function assignRoles(plan: OrchestrationPlan, availableModels: unknown): 
     // verifier: exclude specialist and reviewer
     let verifierId = specialistId;
     try {
-      const d = selectModel({ task: { ...task, excludedModels: [specialistId] }, models });
+      const d = selectModel({ task: { ...task, excludedModels: [specialistId, reviewerId] }, models });
       verifierId = d.modelId;
     } catch (err) {
       fail(`no acceptable verifier for subtask ${sub.id}: ${err instanceof Error ? err.message : String(err)}`);
