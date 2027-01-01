@@ -167,10 +167,17 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
   }
 }
 
-export async function startMcpServers(root: string): Promise<McpServerStatus[]> {
+export async function startMcpServers(root: string, authorize?: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus[]> {
   const cfgs = loadMcpConfig(root);
   const results: McpServerStatus[] = [];
   for (const cfg of cfgs) {
+    if (!cfg.disabled && authorize && !(await authorize(cfg))) {
+      // Fail closed: never spawn or initialize a server without authorization.
+      const denied: McpServerStatus = { name: cfg.name, status: 'failed', tools: [], error: 'startup approval denied' };
+      connectionsByName.set(cfg.name, { ...makeConnection(cfg), status: 'failed', error: denied.error });
+      results.push(denied);
+      continue;
+    }
     results.push(await connectMcpServer(cfg));
   }
   return results;
