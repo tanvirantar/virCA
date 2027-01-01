@@ -719,7 +719,7 @@ async function cmdMcp(argv: string[]) {
               const readline = await import('node:readline');
               const terminal = readline.createInterface({ input: process.stdin, output: process.stdout });
               const raw = await new Promise<string>((resolve) => terminal.question(
-                `Approve MCP server "${server.name}" start?\\nCommand: ${[server.command, ...(server.args ?? [])].join(' ')}\\n[y]es / [a]lways / [n]o: `,
+                `Approve MCP server "${server.name}" start?\nCommand: ${[server.command, ...(server.args ?? [])].join(' ')}\n[y]es / [a]lways / [n]o: `,
                 (value) => { terminal.close(); resolve(value.trim().toLowerCase()); },
               ));
               if (raw === 'y' || raw === 'yes') answer = 'allow';
