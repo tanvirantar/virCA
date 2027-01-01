@@ -94,7 +94,7 @@ async function request(conn: Connection, method: string, params: any, timeoutMs:
   });
 }
 
-export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerStatus> {
+export async function connectMcpServer(cfg: McpServerConfig, authorize: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus> {
   if (cfg.disabled) {
     const conn = makeConnection(cfg);
     connectionsByName.set(cfg.name, conn);
@@ -106,6 +106,16 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
     connectionsByName.set(cfg.name, conn);
     return { name: cfg.name, status: 'failed', tools: [], error: conn.error };
   }
+  const existing = connectionsByName.get(cfg.name);
+  if (!await authorize(cfg)) {
+    if (existing) cleanup(existing);
+    const denied = makeConnection(cfg);
+    denied.status = 'failed';
+    denied.error = 'startup approval denied';
+    connectionsByName.set(cfg.name, denied);
+    return { name: cfg.name, status: 'failed', tools: [], error: denied.error };
+  }
+  if (existing) cleanup(existing);
   const timeoutMs = cfg.timeoutMs ?? 15000;
   const conn: Connection = makeConnection(cfg);
   connectionsByName.set(cfg.name, conn);
@@ -167,18 +177,11 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
   }
 }
 
-export async function startMcpServers(root: string, authorize?: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus[]> {
+export async function startMcpServers(root: string, authorize: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus[]> {
   const cfgs = loadMcpConfig(root);
   const results: McpServerStatus[] = [];
   for (const cfg of cfgs) {
-    if (!cfg.disabled && authorize && !(await authorize(cfg))) {
-      // Fail closed: never spawn or initialize a server without authorization.
-      const denied: McpServerStatus = { name: cfg.name, status: 'failed', tools: [], error: 'startup approval denied' };
-      connectionsByName.set(cfg.name, { ...makeConnection(cfg), status: 'failed', error: 'startup approval denied' });
-      results.push(denied);
-      continue;
-    }
-    results.push(await connectMcpServer(cfg));
+    results.push(await connectMcpServer(cfg, authorize));
   }
   return results;
 }
