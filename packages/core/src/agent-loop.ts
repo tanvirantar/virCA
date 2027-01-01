@@ -111,7 +111,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
   // MCP servers can execute code and perform side effects during initialize/tools/list.
   // Do not even start them in plan mode; filtering their tools later is too late.
   if (includeMcp) {
-    try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
+    try { await startMcpServers(root, async (server) => (await requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root, ...(signal ? { signal } : {}) })) !== 'deny'); } catch { /* MCP startup is optional when no server is configured. */ }
     const mcpTools = getMcpTools(root);
     for (const mt of mcpTools) {
       tools.push({
@@ -306,7 +306,12 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       // Every mutating or external tool call, including legacy synthesized calls,
       // must pass through the same permission gate. Never trust a model-generated call ID.
       if (tool.needsPermission) {
-        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root, ...(signal ? { signal } : {}) });
+        const affectedPaths = name === 'create_pdf'
+          ? [args?.path ?? args?.output ?? args?.output_file ?? args?.file ?? args?.out ?? 'document.pdf']
+          : name === 'file_control'
+            ? [args?.path, args?.target].filter((value) => typeof value === 'string' && value.length > 0)
+            : (typeof args?.path === 'string' ? [args.path] : []);
+        const perm = await requestPermission({ tool: name, paths: affectedPaths, command: args?.command, root, ...(signal ? { signal } : {}) });
         if (perm === 'deny') {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
