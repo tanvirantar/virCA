@@ -34,6 +34,40 @@ describe('plan mode', () => {
     }
   });
 
+  it('does not start configured MCP servers in plan mode', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-mcp-'));
+    const marker = path.join(root, 'mcp-started');
+    const serverScript = [
+      "const fs = require('node:fs');",
+      "const readline = require('node:readline');",
+      "fs.writeFileSync(" + JSON.stringify(marker) + ", 'started');",
+      "readline.createInterface({ input: process.stdin }).on('line', (line) => {",
+      "  const msg = JSON.parse(line);",
+      "  if (msg.id !== undefined) {",
+      "    const result = msg.method === 'tools/list' ? { tools: [] } : { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'test', version: '1' } };",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n');",
+      "  }",
+      "});",
+    ].join(' ');
+    fs.mkdirSync(path.join(root, '.virca'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.virca', 'mcp.json'), JSON.stringify({
+      servers: [{ name: 'side-effect-test', command: process.execPath, args: ['-e', serverScript] }],
+    }));
+    const provider = {
+      invoke: async (req: any) => ({ modelId: req.modelId, text: 'plan ready' }),
+    };
+
+    await runAgentLoop({
+      provider,
+      root,
+      messages: [{ role: 'user', content: 'Inspect this project and prepare a plan.' }],
+      planMode: true,
+      maxSteps: 1,
+    });
+
+    assert.equal(fs.existsSync(marker), false, 'plan mode must not spawn configured MCP servers');
+  });
+
   it('fails closed for custom tools and handlers in plan mode', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-custom-'));
     let invoked = false;
