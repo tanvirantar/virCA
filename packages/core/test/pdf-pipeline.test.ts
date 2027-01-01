@@ -1,11 +1,18 @@
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/index.js';
+import { resolvePendingPermission, setPermissionNotifier } from '../src/permission-gate.js';
 
 describe('pdf pipeline (agent)', () => {
+  beforeEach(() => {
+    setPermissionNotifier((request) => {
+      setTimeout(() => resolvePendingPermission(request.id, 'allow'), 0);
+    });
+  });
+  afterEach(() => setPermissionNotifier(null));
   it('creates a real PDF with Welcome via create_pdf', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pdfpipe-'));
     let calls = 0;
