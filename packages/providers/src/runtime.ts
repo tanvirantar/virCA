@@ -151,6 +151,8 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let emitted = false;
         const guardedChunk = (chunk: string) => { emitted = true; onChunk(chunk); };
+        const attemptLimit = index === 0 ? 2 : 1;
+        for (let attemptNo = 1; attemptNo <= attemptLimit; attemptNo++) {
         try {
           if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
           let res: ProviderResponse;
@@ -175,12 +177,17 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
             correlationId: request.correlationId || generateId('cor'),
             details: { providerId: target.model.providerId, fallbackIndex: index, code: ne.code },
           });
+          // Retry a primary-model rate limit once, but never after output or cancellation.
+          if (ne.code === 'RATE_LIMIT' && attemptNo < attemptLimit && !signal?.aborted && !emitted) continue;
           // Never switch models after emitting output: doing so would corrupt the stream.
           if (signal?.aborted || emitted || !ne.retryable || index === ids.length - 1) throw ne;
+          break;
         } finally {
           clearTimeout(timer);
           signal?.removeEventListener('abort', abortFromCaller);
         }
+        }
+        if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
       }
       throw lastErr ?? new VirError('No usable model was available', { code: 'NO_MODEL_AVAILABLE', category: 'provider', retryable: false });
     },
