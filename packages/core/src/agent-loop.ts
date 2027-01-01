@@ -306,7 +306,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       // Every mutating or external tool call, including legacy synthesized calls,
       // must pass through the same permission gate. Never trust a model-generated call ID.
       if (tool.needsPermission) {
-        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root });
+        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root, signal });
         if (perm === 'deny') {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
