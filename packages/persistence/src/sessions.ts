@@ -55,7 +55,7 @@ export interface SessionStoreOptions {
 
 const COLLECTION = 'agent_sessions';
 
-function fail(code: string, message: string, category: 'validation' | 'not_found' | 'conflict' = 'validation'): never {
+function fail(code: string, message: string, category: 'validation' | 'storage' = 'validation'): never {
   throw new VirError(message, { code, category, retryable: false });
 }
 
@@ -85,14 +85,14 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
   function read(id: string): SessionRecord {
     if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
     const value = store.get(COLLECTION, id);
-    if (!value) fail('SESSION_NOT_FOUND', `Session not found: ${id}`, 'not_found');
+    if (!value) fail('SESSION_NOT_FOUND', `Session not found: ${id}`, 'storage');
     return validateSession(value);
   }
 
   function save(session: SessionRecord, expectedRevision: number): SessionRecord {
     const current = store.get(COLLECTION, session.id) as SessionRecord | undefined;
     if (!current || current.revision !== expectedRevision) {
-      fail('SESSION_CONFLICT', 'Session changed since it was read; reload before updating', 'conflict');
+      fail('SESSION_CONFLICT', 'Session changed since it was read; reload before updating', 'storage');
     }
     const next = validateSession({ ...session, revision: expectedRevision + 1, updatedAt: now() });
     store.put(COLLECTION, next.id, next, { replace: true });
@@ -101,9 +101,9 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
 
   return {
     create(input = {}) {
-      const id = input.id ?? idFactory('ses');
+      const id = input.id ?? idFactory('task');
       if (typeof id !== 'string' || !id.trim()) fail('INVALID_ID', 'Session id must be a non-blank string');
-      if (store.get(COLLECTION, id)) fail('SESSION_CONFLICT', `Session already exists: ${id}`, 'conflict');
+      if (store.get(COLLECTION, id)) fail('SESSION_CONFLICT', `Session already exists: ${id}`, 'storage');
       const timestamp = now();
       const session = validateSession({
         id, title: input.title, metadata: input.metadata, status: 'active',
@@ -130,12 +130,12 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
         fail('INVALID_MESSAGE', 'Message role and string content are required');
       }
       const current = read(id);
-      if (current.status === 'completed') fail('SESSION_COMPLETED', 'Cannot append to a completed session', 'conflict');
+      if (current.status === 'completed') fail('SESSION_COMPLETED', 'Cannot append to a completed session', 'storage');
       if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
-        fail('SESSION_CONFLICT', 'Session revision does not match', 'conflict');
+        fail('SESSION_CONFLICT', 'Session revision does not match', 'storage');
       }
       const message: SessionMessage = {
-        id: input.id ?? idFactory('msg'),
+        id: input.id ?? idFactory('tool'),
         role: input.role,
         content: input.content,
         createdAt: now(),
@@ -152,7 +152,7 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
     },
     resume(id) {
       const current = read(id);
-      if (current.status === 'completed') fail('SESSION_COMPLETED', 'Completed sessions cannot be resumed', 'conflict');
+      if (current.status === 'completed') fail('SESSION_COMPLETED', 'Completed sessions cannot be resumed', 'storage');
       if (current.status === 'active') return current;
       return save({ ...current, status: 'active' }, current.revision);
     },
