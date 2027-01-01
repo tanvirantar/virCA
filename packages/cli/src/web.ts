@@ -831,8 +831,9 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         if (pathname === '/api/permission/resolve' && req.method === 'POST') {
           const body = await readBody(req);
           const core = await import('@virca/core');
-          const ok = (core as any).resolvePendingPermission(String(body.id ?? ''), String(body.decision ?? 'deny'));
-          json(res, 200, { ok });
+          const decision = ['allow', 'deny', 'always'].includes(String(body.decision)) ? String(body.decision) : 'deny';
+          const ok = (core as any).resolvePendingPermission(String(body.id ?? ''), decision, dir);
+          json(res, ok ? 200 : 409, { ok, ...(ok ? {} : { error: 'Permission expired or Always allow could not be saved. No approval was granted.' }) });
           return;
         }
         if (pathname === '/api/git/diff' && req.method === 'GET') {
@@ -1449,7 +1450,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           }
           const core = await import('@virca/core');
           (core as any).setPermissionNotifier((req: any) => {
-            try { sse(res, 'permission', { id: req.id, tool: req.tool, path: req.path, command: req.command, reason: req.reason }); } catch {}
+            try { sse(res, 'permission', { id: req.id, tool: req.tool, path: req.path, paths: req.paths, command: req.command, reason: req.reason }); } catch {}
           });
           (core as any).setPermissionLogger((msg: string) => { try { pushLog('info', msg); } catch {} });
           if (!direct) {
@@ -2724,7 +2725,7 @@ function showPermissionCard(d){
   const info=document.createElement('div'); info.style.fontSize='13px'; info.style.marginTop='4px'; info.textContent=(d.tool||'tool')+' '+(d.command||d.path||''); card.appendChild(info);
   if(d.reason){ const r=document.createElement('div'); r.style.fontSize='12px'; r.style.color='var(--muted)'; r.textContent=d.reason; card.appendChild(r); }
   const row=document.createElement('div'); row.style.display='flex'; row.style.gap='8px'; row.style.marginTop='8px';
-  function btn(label, decision){ const b=document.createElement('button'); b.textContent=label; b.onclick=async()=>{ try{ await fetch('/api/permission/resolve?token='+TOKEN,{method:'POST',headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN},body:JSON.stringify({id:d.id,decision})}); }catch{} card.remove(); }; return b; }
+  function btn(label, decision){ const b=document.createElement('button'); b.textContent=label; b.onclick=async()=>{ try{ const response=await fetch('/api/permission/resolve?token='+TOKEN,{method:'POST',headers:{'Content-Type':'application/json','X-Virca-Token':TOKEN},body:JSON.stringify({id:d.id,decision})}); const result=await response.json().catch(()=>({})); if(!response.ok||!result.ok){ alert(result.error||'Could not save permission decision.'); return; } card.remove(); }catch{ alert('Could not save permission decision.'); } }; return b; }
   row.appendChild(btn('Allow once','allow'));
   row.appendChild(btn('Always allow','always'));
   const denyBtn=btn('Deny','deny'); denyBtn.className='secondary'; row.appendChild(denyBtn);
