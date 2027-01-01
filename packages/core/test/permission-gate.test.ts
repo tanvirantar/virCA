@@ -135,6 +135,9 @@ describe('permission gate', () => {
     assert.equal(first, 'always');
     const repeated = await requestPermission({ tool: 'bash', command: exact, root: selectedRoot });
     assert.equal(repeated, 'allow');
+    setPermissionNotifier((req) => {
+      setTimeout(() => resolvePendingPermission(req.id, 'deny'), 5);
+    });
     const caseChanged = await requestPermission({ tool: 'bash', command: 'node ./scripts/SAFE.js', root: selectedRoot });
     assert.equal(caseChanged, 'deny');
     fs.rmSync(selectedRoot, { recursive: true, force: true });
