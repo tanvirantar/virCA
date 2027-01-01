@@ -65,7 +65,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
     });
     try {
       const res = await Promise.race([provider.invoke(request, controller.signal), timeoutPromise]);
-      try { (rt as any).usageCallback?.(res?.usage); } catch {}
+      try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
       return res;
     } catch (err) {
       if (signal?.aborted) throw normalizeProviderError(new Error('request aborted'));
@@ -160,7 +160,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
             res = await attempt({ ...request, modelId }, target.provider, timeoutMs, signal);
             guardedChunk(res.text);
           }
-          try { (rt as any).usageCallback?.(res?.usage); } catch {}
+          try { (rt as any).usageCallback?.(res?.usage); } catch { /* Usage reporting must not fail provider requests. */ }
           auditEvent(options.audit, {
             actor: 'provider-runtime', action: 'provider.stream', target: modelId, outcome: 'success',
             correlationId: request.correlationId || generateId('cor'),
