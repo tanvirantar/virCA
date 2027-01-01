@@ -17,6 +17,19 @@ describe('provider streaming', () => {
     assert.equal(res.text, 'abc');
   });
 
+  it('rejects streaming when the provider lacks any required model capability', async () => {
+    const fp = createFakeProvider({ streamChunks: ['unexpected'] });
+    (fp as any).capabilities = ['chat'];
+    const reg = createModelRegistry({ store: createMemoryStore() });
+    reg.register({ modelId: 'vision-tools', providerId: 'fake', apiModelId: 'm', capabilities: ['chat', 'vision'], limits: { maxInputTokens: 1, maxOutputTokens: 1 } });
+    const rt = createProviderRuntime({ models: reg, providers: [fp] });
+
+    await assert.rejects(
+      () => rt.stream({ modelId: 'vision-tools', prompt: 'p', correlationId: 'c' }, () => {}),
+      (err: any) => err?.code === 'CAPABILITY_MISMATCH',
+    );
+  });
+
   it('fallback when provider does not stream', async () => {
     const fp = createFakeProvider({ responses: { p: 'hello' } });
     const reg = createModelRegistry({ store: createMemoryStore() });
