@@ -49,6 +49,21 @@ describe('plan mode', () => {
     assert.match(String(result.toolCalls[0]?.result?.error), /Unknown tool/);
   });
 
+
+  it('does not execute handler-only tools in plan mode', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-handler-'));
+    let invoked = false;
+    const provider = {
+      invoke: async (req: any) => ({ modelId: req.modelId, text: '', toolCalls: [{ id: 'handler-1', name: 'handler_write', arguments: '{}' }] }),
+    };
+    const result = await runAgentLoop({
+      provider, root, messages: [{ role: 'user', content: 'Prepare a plan.' }], planMode: true, maxSteps: 1,
+      handlers: { handler_write: () => { invoked = true; return { ok: true }; } },
+    });
+    assert.equal(invoked, false);
+    assert.match(String(result.toolCalls[0]?.result?.error), /Unknown tool/);
+  });
+
   it('allows writes in build mode', () => {
     delete process.env.VIRCA_PLAN_MODE;
     const p = safeWriteFile(dir, 'x.txt', 'hi');
