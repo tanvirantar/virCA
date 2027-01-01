@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "virCA: Build",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "build"],
+      "problemMatcher": "$tsc",
+      "group": "build"
+    },
+    {
+      "label": "virCA: Typecheck",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "typecheck"],
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "virCA: Standard tests",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "test:standard"],
+      "problemMatcher": []
+    },
+    {
+      "label": "virCA: Verify (Build + Typecheck + Standard tests)",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "virCA: Build",
+        "virCA: Typecheck",
+        "virCA: Standard tests"
+      ],
+      "problemMatcher": [],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    }
+  ]
+}
