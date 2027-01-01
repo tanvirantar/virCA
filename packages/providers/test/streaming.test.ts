@@ -64,3 +64,30 @@ describe('provider streaming', () => {
     assert.equal(backup.calls.length, 0);
   });
 });
+
+
+describe('streaming rate-limit retry', () => {
+  it('retries the primary stream once on RATE_LIMIT when no fallback is configured', async () => {
+    const { VirError } = await import('@virca/core');
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'rate-limited', providerId: 'rate-provider', apiModelId: 'm', capabilities: ['chat'], limits: { maxInputTokens: 10, maxOutputTokens: 10 } });
+    let attempts = 0;
+    const provider = {
+      id: 'rate-provider', name: 'Rate provider', capabilities: ['chat'],
+      invoke: async () => ({ modelId: 'rate-limited', text: '' }),
+      stream: async (_request: any, onChunk: (chunk: string) => void) => {
+        attempts++;
+        if (attempts === 1) throw new VirError('rate limited', { code: 'RATE_LIMIT', category: 'provider', retryable: true });
+        onChunk('recovered');
+        return { modelId: 'rate-limited', text: 'recovered' };
+      },
+    };
+    const runtime = createProviderRuntime({ models, providers: [provider as any] });
+    const chunks: string[] = [];
+    const result = await runtime.stream({ modelId: 'rate-limited', prompt: 'p', correlationId: 'rate-limit-retry' }, (chunk) => chunks.push(chunk));
+    assert.equal(attempts, 2);
+    assert.equal(result.text, 'recovered');
+    assert.deepEqual(chunks, ['recovered']);
+  });
+});
