@@ -117,7 +117,11 @@ function checkSinglePath(rules: PermissionRule[] | null | undefined, ctx: Permis
 export function checkPermission(rules: PermissionRule[] | null | undefined, ctx: PermissionContext): PermissionDecision {
   const paths = [...new Set([...(ctx.path ? [ctx.path] : []), ...(ctx.paths ?? []).filter((p) => typeof p === 'string' && p.length > 0)])];
   if (paths.length === 0) return checkSinglePath(rules, ctx);
-  const decisions = paths.map((pathValue) => checkSinglePath(rules, { ...ctx, path: pathValue, paths: undefined }));
+  const decisions = paths.map((pathValue) => checkSinglePath(rules, {
+    tool: ctx.tool,
+    path: pathValue,
+    ...(ctx.command !== undefined ? { command: ctx.command } : {}),
+  }));
   const denied = decisions.find((decision) => decision.effect === 'deny');
   if (denied) return denied;
   const asked = decisions.find((decision) => decision.effect === 'ask');
