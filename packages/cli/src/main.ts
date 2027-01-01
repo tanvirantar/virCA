@@ -708,7 +708,28 @@ async function cmdMcp(argv: string[]) {
     const cfgs = core.loadMcpConfig(dir);
     const cfg = cfgs.find((c: any) => c.name === name);
     if (!cfg) { process.stderr.write('unknown server: ' + name + '\n'); process.exit(1); }
-    const status = await core.connectMcpServer(cfg, async (server: any) => (await core.requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir })) !== 'deny');
+    const status = await core.connectMcpServer(cfg, async (server: any) => {
+      if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+      return (await core.requestPermission(
+        { tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir },
+        (request: any) => {
+          void (async () => {
+            let answer: 'allow' | 'deny' | 'always' = 'deny';
+            try {
+              const readline = await import('node:readline');
+              const terminal = readline.createInterface({ input: process.stdin, output: process.stdout });
+              const raw = await new Promise<string>((resolve) => terminal.question(
+                `Approve MCP server "${server.name}" start?\\nCommand: ${[server.command, ...(server.args ?? [])].join(' ')}\\n[y]es / [a]lways / [n]o: `,
+                (value) => { terminal.close(); resolve(value.trim().toLowerCase()); },
+              ));
+              if (raw === 'y' || raw === 'yes') answer = 'allow';
+              else if (raw === 'a' || raw === 'always') answer = 'always';
+            } catch { answer = 'deny'; }
+            core.resolvePendingPermission(request.id, answer, dir);
+          })();
+        },
+      )) !== 'deny';
+    });
     process.stdout.write(`${status.name}\t${status.status}\t${status.tools.length} tools${status.error ? '  (' + status.error + ')' : ''}\n`);
     for (const t of status.tools) process.stdout.write(`  - ${t.name}${t.description ? ': ' + t.description : ''}\n`);
     process.exit(status.status === 'connected' ? 0 : 1);
