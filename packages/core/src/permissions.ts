@@ -45,8 +45,8 @@ function ruleMatches(rule: PermissionRule, ctx: PermissionContext): boolean {
 }
 function checkSinglePath(rules: PermissionRule[] | null | undefined, ctx: PermissionContext): PermissionDecision {
   if (ctx.path && ctx.path.includes('..')) return { effect: 'deny', reason: 'path traversal denied' };
-  if (ctx.command && /rm\\s+-rf/i.test(ctx.command)) return { effect: 'deny', reason: 'destructive rm -rf denied' };
-  if (ctx.command && /git\\s+push/i.test(ctx.command)) return { effect: 'deny', reason: 'git push denied by default' };
+  if (ctx.command && /rm\s+-rf/i.test(ctx.command)) return { effect: 'deny', reason: 'destructive rm -rf denied' };
+  if (ctx.command && /git\s+push/i.test(ctx.command)) return { effect: 'deny', reason: 'git push denied by default' };
   const effectiveRules = Array.isArray(rules) && rules.length ? rules : DEFAULT_RULES;
   const matched = effectiveRules.filter((r) => ruleMatches(r, ctx));
   const denies = matched.filter((r) => r.effect === 'deny');
