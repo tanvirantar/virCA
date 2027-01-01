@@ -1,11 +1,18 @@
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/index.js';
+import { resolvePendingPermission, setPermissionNotifier } from '../src/permission-gate.js';
 
 describe('file control tool', () => {
+  beforeEach(() => {
+    setPermissionNotifier((request) => {
+      setTimeout(() => resolvePendingPermission(request.id, 'allow'), 0);
+    });
+  });
+  afterEach(() => setPermissionNotifier(null));
   it('creates, copies, renames and deletes files and folders', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-'));
     let calls = 0;
