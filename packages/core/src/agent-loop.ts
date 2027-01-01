@@ -301,9 +301,9 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       }
 
       // permission (legacy synthesized writes skip the gate)
-      const isLegacy = String(call.id).startsWith('legacy_');
-      if (!isLegacy && tool.needsPermission) {
-        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command });
+      const isLegacySynthesizedWrite = String(call.id).startsWith('legacy_') && name === 'write_file';
+      if (!isLegacySynthesizedWrite && tool.needsPermission) {
+        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root });
         if (perm === 'deny') {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
