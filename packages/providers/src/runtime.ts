@@ -176,7 +176,7 @@ export function createProviderRuntime(options: ProviderRuntimeOptions): Provider
             details: { providerId: target.model.providerId, fallbackIndex: index, code: ne.code },
           });
           // Never switch models after emitting output: doing so would corrupt the stream.
-          if (emitted || !ne.retryable || index === ids.length - 1) throw ne;
+          if (signal?.aborted || emitted || !ne.retryable || index === ids.length - 1) throw ne;
         } finally {
           clearTimeout(timer);
           signal?.removeEventListener('abort', abortFromCaller);
