@@ -73,13 +73,12 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
     createdAt: Date.now(),
   };
   return new Promise<PermissionAnswer>((resolve) => {
-    let timer: NodeJS.Timeout;
     const onAbort = () => resolvePendingPermission(req.id, 'deny');
     const finish = (answer: PermissionAnswer) => {
       ctx.signal?.removeEventListener('abort', onAbort);
       resolve(answer);
     };
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       if (pending.has(req.id)) {
         pending.delete(req.id);
         if (logger) logger('permission auto-denied (timeout): ' + req.id);
