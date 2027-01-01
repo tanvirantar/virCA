@@ -174,7 +174,7 @@ export async function startMcpServers(root: string, authorize?: (cfg: McpServerC
     if (!cfg.disabled && authorize && !(await authorize(cfg))) {
       // Fail closed: never spawn or initialize a server without authorization.
       const denied: McpServerStatus = { name: cfg.name, status: 'failed', tools: [], error: 'startup approval denied' };
-      connectionsByName.set(cfg.name, { ...makeConnection(cfg), status: 'failed', error: denied.error });
+      connectionsByName.set(cfg.name, { ...makeConnection(cfg), status: 'failed', error: 'startup approval denied' });
       results.push(denied);
       continue;
     }
