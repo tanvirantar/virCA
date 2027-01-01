@@ -25,7 +25,7 @@ const DEFAULT_RULES: PermissionRule[] = [
 function globMatch(pattern: string, value: string): boolean {
   if (pattern === '*' || pattern === '**') return true;
   if (!pattern) return true;
-  const escaped = pattern.replace(/[.+^$()|[\\]\\]/g, '\\\\$&').replace(/\\*/g, '.*').replace(/\\?/g, '.');
+  const escaped = pattern.split('').map((ch) => '.+^$()|[]\\\\'.includes(ch) ? '\\\\' + ch : ch).join('').replaceAll('*', '.*').replaceAll('?', '.');
   return new RegExp('^' + escaped + '$').test(value);
 }
 function commandMatch(ruleCommand: string, command: string): boolean {
