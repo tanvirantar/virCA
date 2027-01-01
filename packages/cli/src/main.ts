@@ -694,7 +694,7 @@ async function cmdMcp(argv: string[]) {
   const dir = path.resolve(String(flags.dir ?? process.cwd()));
   const core: any = await import('@virca/core');
   if (sub === 'list') {
-    const statuses = await core.startMcpServers(dir);
+    const statuses = core.getMcpServers(dir);
     if (statuses.length === 0) { process.stdout.write('No MCP servers configured.\n'); process.exit(0); }
     for (const s of statuses) {
       process.stdout.write(`${s.name}\t${s.status}\t${s.tools.length} tools${s.error ? '  (' + s.error + ')' : ''}\n`);
@@ -708,7 +708,7 @@ async function cmdMcp(argv: string[]) {
     const cfgs = core.loadMcpConfig(dir);
     const cfg = cfgs.find((c: any) => c.name === name);
     if (!cfg) { process.stderr.write('unknown server: ' + name + '\n'); process.exit(1); }
-    const status = await core.connectMcpServer(cfg);
+    const status = await core.connectMcpServer(cfg, async (server: any) => (await core.requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir })) !== 'deny');
     process.stdout.write(`${status.name}\t${status.status}\t${status.tools.length} tools${status.error ? '  (' + status.error + ')' : ''}\n`);
     for (const t of status.tools) process.stdout.write(`  - ${t.name}${t.description ? ': ' + t.description : ''}\n`);
     process.exit(status.status === 'connected' ? 0 : 1);

@@ -12,6 +12,7 @@ import {
   exportSnapshot,
   importSnapshot,
 } from '../src/index.js';
+import { createSessionStore } from '../src/sessions.js';
 
 describe('@virca/persistence - RecordStore', () => {
   it('CRUD and list', () => {
@@ -256,5 +257,37 @@ describe('@virca/persistence - Backup', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('@virca/persistence - agent sessions', () => {
+  it('recovers session messages and lifecycle state from the file store', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'virca-sessions-'));
+    try {
+      const first = createSessionStore({ store: createFileStore({ dir }), now: () => 100 });
+      first.create({ id: 'session-1', title: 'Recovery test' });
+      first.append('session-1', { role: 'user', content: 'Continue my work', expectedRevision: 1 });
+
+      const second = createSessionStore({ store: createFileStore({ dir }), now: () => 200 });
+      const recovered = second.get('session-1');
+      assert.equal(recovered?.status, 'active');
+      assert.equal(recovered?.revision, 2);
+      assert.equal(recovered?.messages[0]?.content, 'Continue my work');
+      second.interrupt('session-1');
+      assert.deepEqual(second.recoverable().map((session) => session.id), ['session-1']);
+      second.resume('session-1');
+      second.complete('session-1');
+      assert.equal(second.get('session-1')?.status, 'completed');
+      assert.throws(() => second.append('session-1', { role: 'user', content: 'too late' }), (error: unknown) => error instanceof VirError && error.code === 'SESSION_COMPLETED');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects stale session revisions', () => {
+    const sessions = createSessionStore({ store: createMemoryStore(), now: () => 100 });
+    sessions.create({ id: 'revisioned' });
+    sessions.append('revisioned', { role: 'user', content: 'first', expectedRevision: 1 });
+    assert.throws(() => sessions.append('revisioned', { role: 'assistant', content: 'stale', expectedRevision: 1 }), (error: unknown) => error instanceof VirError && error.code === 'SESSION_CONFLICT');
   });
 });

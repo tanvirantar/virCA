@@ -799,7 +799,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
         }
         if (pathname === '/api/mcp' && req.method === 'GET') {
           const core = await import('@virca/core');
-          const statuses = await (core as any).startMcpServers(dir);
+          const statuses = (core as any).getMcpServers(dir);
           json(res, 200, { servers: statuses });
           return;
         }
@@ -809,7 +809,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           const cfgs = (core as any).loadMcpConfig(dir);
           const cfg = cfgs.find((c: any) => c.name === String(body.name ?? ''));
           if (!cfg) { json(res, 404, { ok: false, error: 'unknown server' }); return; }
-          const status = await (core as any).connectMcpServer(cfg);
+          const status = await (core as any).connectMcpServer(cfg, async (server: any) => (await (core as any).requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir })) !== 'deny');
           json(res, 200, { ok: status.status === 'connected', server: status });
           return;
         }

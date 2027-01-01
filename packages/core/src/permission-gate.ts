@@ -14,6 +14,7 @@ export interface PermissionRequest {
   id: string;
   tool: string;
   path?: string | undefined;
+  paths?: string[] | undefined;
   command?: string | undefined;
   reason: string;
   createdAt: number;
@@ -52,7 +53,7 @@ export function resolvePendingPermission(id: string, answer: PermissionAnswer): 
 
 function timeoutMs(): number { return Number(process.env.VIRCA_PERMISSION_TIMEOUT_MS || 60000); }
 
-export async function requestPermission(ctx: { tool: string; path?: string; command?: string; root?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
+export async function requestPermission(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string; signal?: AbortSignal }): Promise<PermissionAnswer> {
   if (ctx.signal?.aborted) return 'deny';
   const root = ctx.root ?? process.env.VIRCA_ROOT ?? process.cwd();
   const rules = loadPermissionRules(root);
@@ -64,10 +65,12 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
     // no human available: deny by default
     return 'deny';
   }
+  const paths = [...new Set([...(ctx.path ? [ctx.path] : []), ...(ctx.paths ?? [])])];
   const req: PermissionRequest = {
     id: 'perm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
     tool: ctx.tool,
-    path: ctx.path,
+    path: ctx.path ?? (paths.join(', ') || undefined),
+    ...(paths.length ? { paths } : {}),
     command: ctx.command,
     reason: decision.reason,
     createdAt: Date.now(),
@@ -91,7 +94,7 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
       onAbort();
       return;
     }
-    if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || ''));
+    if (logger) logger('permission requested: ' + req.tool + ' ' + (req.command || req.path || paths.join(', ')));
     try {
       notifier!(req);
     } catch {
@@ -101,13 +104,15 @@ export async function requestPermission(ctx: { tool: string; path?: string; comm
   });
 }
 
-export async function applyAlwaysAllow(ctx: { tool: string; path?: string; command?: string }, reason?: string): Promise<void> {
+export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string }, reason?: string): Promise<void> {
   const root = process.env.VIRCA_ROOT || process.cwd();
   const rules = loadPermissionRules(root);
-  const newRule: any = { effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' };
-  if (ctx.path) newRule.path = ctx.path;
-  if (ctx.command) newRule.command = ctx.command;
-  rules.unshift(newRule);
+  const paths = [...new Set([...(ctx.paths ?? []), ...(ctx.path && !ctx.paths?.length ? [ctx.path] : [])])];
+  const newRules: any[] = paths.length
+    ? paths.map((path) => ({ effect: 'allow', tool: ctx.tool, path, reason: reason ?? 'always allowed by user' }))
+    : [{ effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' }];
+  if (ctx.command) for (const rule of newRules) rule.command = ctx.command;
+  rules.unshift(...newRules);
   savePermissionRules(root, rules);
 }
 

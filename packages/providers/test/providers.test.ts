@@ -66,7 +66,7 @@ describe('@virca/providers - runtime', () => {
       modelId: 'm1',
       providerId: 'fake',
       apiModelId: 'fake-1',
-      capabilities: ['vision'],
+      capabilities: ['chat', 'vision'],
       limits: { maxInputTokens: 100, maxOutputTokens: 50 },
     });
     const fp = createFakeProvider({});
@@ -122,6 +122,30 @@ describe('@virca/providers - runtime', () => {
     assert.equal(fp.calls.length, 1);
   });
 
+  it('falls back to the next configured model after a retryable provider failure', async () => {
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'primary', providerId: 'primary-provider', apiModelId: 'p', capabilities: ['chat'], limits: { maxInputTokens: 100, maxOutputTokens: 50 } });
+    models.register({ modelId: 'backup', providerId: 'backup-provider', apiModelId: 'b', capabilities: ['chat'], limits: { maxInputTokens: 100, maxOutputTokens: 50 } });
+    const primary = { ...createFakeProvider({ failWith: 'unavailable' }), id: 'primary-provider' };
+    const backup = { ...createFakeProvider({ responses: { hello: 'backup response' } }), id: 'backup-provider' };
+    const rt = createProviderRuntime({ models, providers: [primary, backup] });
+    const res = await rt.invoke({ modelId: 'primary', prompt: 'hello', correlationId: 'fallback-test', options: { fallbackModelIds: ['backup'] } });
+    assert.equal(res.text, 'backup response');
+    assert.equal(res.modelId, 'backup');
+  });
+
+  it('does not fall back after a non-retryable authentication failure', async () => {
+    const store = createMemoryStore();
+    const models = createModelRegistry({ store });
+    models.register({ modelId: 'primary', providerId: 'primary-provider', apiModelId: 'p', capabilities: ['chat'], limits: { maxInputTokens: 100, maxOutputTokens: 50 } });
+    models.register({ modelId: 'backup', providerId: 'backup-provider', apiModelId: 'b', capabilities: ['chat'], limits: { maxInputTokens: 100, maxOutputTokens: 50 } });
+    const primary = { ...createFakeProvider({ failWith: 'auth' }), id: 'primary-provider' };
+    const backup = { ...createFakeProvider({ responses: { hello: 'must not be used' } }), id: 'backup-provider' };
+    const rt = createProviderRuntime({ models, providers: [primary, backup] });
+    await assert.rejects(() => rt.invoke({ modelId: 'primary', prompt: 'hello', correlationId: 'no-fallback', options: { fallbackModelIds: ['backup'] } }), (err: unknown) => err instanceof VirError && err.code === 'AUTH');
+    assert.equal(backup.calls.length, 0);
+  });
   it('audit has one event per attempt and no prompt text', async () => {
     const { models, providers } = setup({ failWith: ['rate_limit'] });
     const audit = createAuditLog();

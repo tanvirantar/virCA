@@ -22,6 +22,7 @@ export interface PermissionRule {
 export interface PermissionContext {
   tool: string;
   path?: string;
+  paths?: string[];
   command?: string;
 }
 
@@ -79,7 +80,7 @@ function ruleMatches(rule: PermissionRule, ctx: PermissionContext): boolean {
   return true;
 }
 
-export function checkPermission(rules: PermissionRule[] | null | undefined, ctx: PermissionContext): PermissionDecision {
+function checkSinglePath(rules: PermissionRule[] | null | undefined, ctx: PermissionContext): PermissionDecision {
   // Built-in hard denies
   if (ctx.path && String(ctx.path).includes('..')) {
     return { effect: 'deny', reason: 'path traversal denied' };
@@ -91,8 +92,6 @@ export function checkPermission(rules: PermissionRule[] | null | undefined, ctx:
     return { effect: 'deny', reason: 'git push denied by default' };
   }
   const effectiveRules = Array.isArray(rules) && rules.length ? rules : DEFAULT_RULES;
-  let decision: PermissionDecision = { effect: 'ask', reason: 'default: ask' };
-  // deny wins, then ask, then allow
   const matched: PermissionRule[] = effectiveRules.filter((r) => ruleMatches(r, ctx));
   const denies = matched.filter((r) => r.effect === 'deny');
   if (denies.length) {
@@ -112,7 +111,24 @@ export function checkPermission(rules: PermissionRule[] | null | undefined, ctx:
     const r = nonDeny[0]!;
     return { effect: r.effect, rule: r, reason: r.reason ?? (r.effect === 'ask' ? 'approval required' : 'allowed by rule') };
   }
-  return decision;
+  return { effect: 'ask', reason: 'default: ask' };
+}
+
+export function checkPermission(rules: PermissionRule[] | null | undefined, ctx: PermissionContext): PermissionDecision {
+  const paths = [...new Set([...(ctx.path ? [ctx.path] : []), ...(ctx.paths ?? []).filter((p) => typeof p === 'string' && p.length > 0)])];
+  if (paths.length === 0) return checkSinglePath(rules, ctx);
+  const decisions = paths.map((pathValue) => checkSinglePath(rules, {
+    tool: ctx.tool,
+    path: pathValue,
+    ...(ctx.command !== undefined ? { command: ctx.command } : {}),
+  }));
+  const denied = decisions.find((decision) => decision.effect === 'deny');
+  if (denied) return denied;
+  const asked = decisions.find((decision) => decision.effect === 'ask');
+  if (asked) {
+    return { ...asked, reason: 'approval required for all affected paths (' + paths.join(', ') + '): ' + asked.reason };
+  }
+  return { effect: 'allow', reason: 'all affected paths allowed' };
 }
 
 export function defaultPermissionRules(): PermissionRule[] {

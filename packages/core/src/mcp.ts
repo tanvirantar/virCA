@@ -80,7 +80,7 @@ function makeConnection(cfg: McpServerConfig): Connection {
   return { cfg, proc: null, tools: [], status: cfg.disabled ? 'disabled' : 'failed', pending: new Map(), nextId: 1, buffer: '', exited: false };
 }
 
-function cleanup(conn: Connection): void { try { conn.proc?.kill?.(); } catch {} }
+function cleanup(conn: Connection): void { try { conn.proc?.kill?.(); } catch { /* Process may already be closed. */ } }
 
 async function request(conn: Connection, method: string, params: any, timeoutMs: number): Promise<any> {
   if (conn.exited) throw new Error(`server ${conn.cfg.name} exited`);
@@ -94,7 +94,7 @@ async function request(conn: Connection, method: string, params: any, timeoutMs:
   });
 }
 
-export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerStatus> {
+export async function connectMcpServer(cfg: McpServerConfig, authorize: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus> {
   if (cfg.disabled) {
     const conn = makeConnection(cfg);
     connectionsByName.set(cfg.name, conn);
@@ -106,6 +106,16 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
     connectionsByName.set(cfg.name, conn);
     return { name: cfg.name, status: 'failed', tools: [], error: conn.error };
   }
+  const existing = connectionsByName.get(cfg.name);
+  if (!await authorize(cfg)) {
+    if (existing) cleanup(existing);
+    const denied = makeConnection(cfg);
+    denied.status = 'failed';
+    denied.error = 'startup approval denied';
+    connectionsByName.set(cfg.name, denied);
+    return { name: cfg.name, status: 'failed', tools: [], error: denied.error };
+  }
+  if (existing) cleanup(existing);
   const timeoutMs = cfg.timeoutMs ?? 15000;
   const conn: Connection = makeConnection(cfg);
   connectionsByName.set(cfg.name, conn);
@@ -145,7 +155,7 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
     });
 
     await request(conn, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'virCA', version: '0.3.6' } }, timeoutMs);
-    try { conn.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n'); } catch {}
+    try { conn.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n'); } catch { /* Connection may close during initialization. */ }
     const toolsRes = await request(conn, 'tools/list', {}, timeoutMs);
     const rawTools = Array.isArray(toolsRes?.tools) ? toolsRes.tools : [];
     conn.tools = rawTools.map((t: any) => ({
@@ -167,11 +177,11 @@ export async function connectMcpServer(cfg: McpServerConfig): Promise<McpServerS
   }
 }
 
-export async function startMcpServers(root: string): Promise<McpServerStatus[]> {
+export async function startMcpServers(root: string, authorize: (cfg: McpServerConfig) => Promise<boolean>): Promise<McpServerStatus[]> {
   const cfgs = loadMcpConfig(root);
   const results: McpServerStatus[] = [];
   for (const cfg of cfgs) {
-    results.push(await connectMcpServer(cfg));
+    results.push(await connectMcpServer(cfg, authorize));
   }
   return results;
 }

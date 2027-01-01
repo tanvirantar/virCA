@@ -59,7 +59,7 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
-async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true): Promise<AgentTool[]> {
+async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true, signal?: AbortSignal): Promise<AgentTool[]> {
   const tools: AgentTool[] = [];
 
   // file tools
@@ -96,7 +96,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       handler: async (a, ctx) => {
         const def = getSubagent(root, String(a.agent));
         if (!def) return { error: 'Unknown subagent: ' + a.agent };
-        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan');
+        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan', ctx.signal);
         const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
@@ -111,7 +111,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
   // MCP servers can execute code and perform side effects during initialize/tools/list.
   // Do not even start them in plan mode; filtering their tools later is too late.
   if (includeMcp) {
-    try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
+    try { await startMcpServers(root, async (server) => (await requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root, ...(signal ? { signal } : {}) })) !== 'deny'); } catch { /* MCP startup is optional when no server is configured. */ }
     const mcpTools = getMcpTools(root);
     for (const mt of mcpTools) {
       tools.push({
@@ -162,7 +162,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? generateId('cor');
 
-  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode);
+  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode, signal);
   // Plan mode is deny-by-default: only explicitly read-only tools reach the model.
   const tools = options.planMode ? availableTools.filter((tool) => tool.readOnly === true) : availableTools;
   const handlers = options.handlers ?? {};
@@ -269,6 +269,18 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
 
     for (const call of calls) {
       const name = call.name;
+      // A provider response can arrive just as the user cancels the run.
+      // Re-check before every tool so queued side effects never start afterward.
+      if (signal?.aborted) {
+        cancelled = true;
+        reason = 'cancelled';
+        const r = { cancelled: true, reason: 'run cancelled before tool execution' };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
+        toolCalls.push({ id: call.id, name, arguments: {}, result: r });
+        if (options.onToolResult) options.onToolResult(name, r);
+        break;
+      }
       let args: any;
       try { args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : (call.arguments ?? {}); } catch { args = Object.create(null); }
       if (options.onToolCall) options.onToolCall(name, args);
@@ -306,7 +318,12 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
       // Every mutating or external tool call, including legacy synthesized calls,
       // must pass through the same permission gate. Never trust a model-generated call ID.
       if (tool.needsPermission) {
-        const perm = await requestPermission({ tool: name, path: args?.path, command: args?.command, root, ...(signal ? { signal } : {}) });
+        const affectedPaths = name === 'create_pdf'
+          ? [args?.path ?? args?.output ?? args?.output_file ?? args?.file ?? args?.out ?? 'document.pdf']
+          : name === 'file_control'
+            ? [args?.path, args?.target].filter((value) => typeof value === 'string' && value.length > 0)
+            : (typeof args?.path === 'string' ? [args.path] : []);
+        const perm = await requestPermission({ tool: name, paths: affectedPaths, command: args?.command, root, ...(signal ? { signal } : {}) });
         if (perm === 'deny') {
           const r = { denied: true, reason: 'permission denied' };
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(r) });
@@ -340,7 +357,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
         seenFailures.delete(sig);
       }
     }
-    if (reason === 'repeated_failures') break;
+    if (cancelled || reason === 'repeated_failures') break;
     const steered = (typeof options.steeringMessages === 'function') ? options.steeringMessages() : [];
     for (const sm of (steered || [])) {
       messages.push({ role: 'user', content: 'Steering: ' + String(sm) });
