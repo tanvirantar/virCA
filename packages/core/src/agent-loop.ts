@@ -59,7 +59,7 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
-async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true): Promise<AgentTool[]> {
+async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true, signal?: AbortSignal): Promise<AgentTool[]> {
   const tools: AgentTool[] = [];
 
   // file tools
@@ -96,7 +96,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       handler: async (a, ctx) => {
         const def = getSubagent(root, String(a.agent));
         if (!def) return { error: 'Unknown subagent: ' + a.agent };
-        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan');
+        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan', ctx.signal);
         const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
@@ -162,7 +162,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? generateId('cor');
 
-  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode);
+  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode, signal);
   // Plan mode is deny-by-default: only explicitly read-only tools reach the model.
   const tools = options.planMode ? availableTools.filter((tool) => tool.readOnly === true) : availableTools;
   const handlers = options.handlers ?? {};
