@@ -41,9 +41,16 @@ export function listPendingPermissions(): PermissionRequest[] {
   return Array.from(pending.values()).map((p) => p.req);
 }
 
-export function resolvePendingPermission(id: string, answer: PermissionAnswer): boolean {
+export function resolvePendingPermission(id: string, answer: PermissionAnswer, root?: string): boolean {
   const p = pending.get(id);
   if (!p) return false;
+  if (answer === 'always') {
+    try { persistAlwaysAllow(p.req, 'always allowed by user', root); }
+    catch (error) {
+      if (logger) logger('could not persist always-allow permission: ' + String(error));
+      return false;
+    }
+  }
   clearTimeout(p.timer);
   pending.delete(id);
   if (logger) logger('permission answer: ' + id + ' -> ' + answer);
@@ -104,16 +111,27 @@ export async function requestPermission(ctx: { tool: string; path?: string; path
   });
 }
 
-export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string }, reason?: string): Promise<void> {
-  const root = process.env.VIRCA_ROOT || process.cwd();
-  const rules = loadPermissionRules(root);
-  const paths = [...new Set([...(ctx.paths ?? []), ...(ctx.path && !ctx.paths?.length ? [ctx.path] : [])])];
+function persistAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string }, reason?: string, root?: string): void {
+  const permissionRoot = root ?? process.env.VIRCA_ROOT ?? process.cwd();
+  const rules = loadPermissionRules(permissionRoot);
+  const paths = [...new Set(ctx.paths?.length ? ctx.paths : (ctx.path ? [ctx.path] : []))];
   const newRules: any[] = paths.length
     ? paths.map((path) => ({ effect: 'allow', tool: ctx.tool, path, reason: reason ?? 'always allowed by user' }))
     : [{ effect: 'allow', tool: ctx.tool, reason: reason ?? 'always allowed by user' }];
-  if (ctx.command) for (const rule of newRules) rule.command = ctx.command;
+  if (ctx.command) {
+    const escaped = ctx.command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const rule of newRules) rule.command = '^' + escaped + '$';
+  }
   rules.unshift(...newRules);
-  savePermissionRules(root, rules);
+  savePermissionRules(permissionRoot, rules);
+  const persisted = loadPermissionRules(permissionRoot);
+  if (JSON.stringify(persisted.slice(0, newRules.length)) !== JSON.stringify(newRules)) {
+    throw new Error('permission rule could not be saved');
+  }
+}
+
+export async function applyAlwaysAllow(ctx: { tool: string; path?: string; paths?: string[]; command?: string; root?: string }, reason?: string): Promise<void> {
+  persistAlwaysAllow(ctx, reason, ctx.root);
 }
 
 export const PERMISSION_TIMEOUT_MS = timeoutMs();
