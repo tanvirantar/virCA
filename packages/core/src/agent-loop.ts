@@ -59,7 +59,7 @@ export interface RunAgentLoopResult {
   reason: string;
 }
 
-async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null): Promise<AgentTool[]> {
+async function defaultTools(root: string, disabledSkills: string[], depth: number = 0, provider: any = null, includeMcp: boolean = true): Promise<AgentTool[]> {
   const tools: AgentTool[] = [];
 
   // file tools
@@ -96,7 +96,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
       handler: async (a) => {
         const def = getSubagent(root, String(a.agent));
         if (!def) return { error: 'Unknown subagent: ' + a.agent };
-        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider);
+        const allTools = await defaultTools(root, disabledSkills, depth + 1, provider, def.mode !== 'plan');
         const allowed = def.tools ? allTools.filter((t) => def.tools!.includes(t.name)) : allTools;
         // remove run_subagent to enforce depth 1
         const subTools = allowed.filter((t) => t.name !== 'run_subagent');
@@ -108,18 +108,21 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
     });
   }
 
-  // mcp
-  try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
-  const mcpTools = getMcpTools(root);
-  for (const mt of mcpTools) {
-    tools.push({
-      name: mt.name,
-      description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
-      parameters: mt.inputSchema || { type: 'object', properties: {} },
-      handler: async (a) => callMcpTool(root, mt.name, a),
-      // MCP tools can cause external side effects and must require explicit approval.
-      needsPermission: true,
-    });
+  // MCP servers can execute code and perform side effects during initialize/tools/list.
+  // Do not even start them in plan mode; filtering their tools later is too late.
+  if (includeMcp) {
+    try { await startMcpServers(root); } catch { /* MCP startup is optional when no server is configured. */ }
+    const mcpTools = getMcpTools(root);
+    for (const mt of mcpTools) {
+      tools.push({
+        name: mt.name,
+        description: mt.description || `MCP tool ${mt.tool} on ${mt.server}`,
+        parameters: mt.inputSchema || { type: 'object', properties: {} },
+        handler: async (a) => callMcpTool(root, mt.name, a),
+        // MCP tools can cause external side effects and must require explicit approval.
+        needsPermission: true,
+      });
+    }
   }
 
   return tools;
@@ -159,7 +162,7 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<RunAge
   const modelId = options.modelId ?? 'default';
   const correlationId = options.correlationId ?? generateId('cor');
 
-  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider);
+  const availableTools = options.tools ?? await defaultTools(root, disabledSkills, depth, provider, !options.planMode);
   // Plan mode is deny-by-default: only explicitly read-only tools reach the model.
   const tools = options.planMode ? availableTools.filter((tool) => tool.readOnly === true) : availableTools;
   const handlers = options.handlers ?? {};
