@@ -19,6 +19,8 @@ export interface ProviderRequest {
   options?: {
     maxTokens?: number;
     timeoutMs?: number;
+    /** Ordered model IDs to try when the primary model fails with a retryable provider error. */
+    fallbackModelIds?: string[];
   };
   correlationId: string;
   thinking?: string;
