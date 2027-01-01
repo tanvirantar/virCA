@@ -96,4 +96,34 @@ describe('permission gate', () => {
     const ans = await requestPermission({ tool: 'write', path: 'secret.txt' });
     assert.equal(ans, 'deny');
   });
+
+  it('denies file moves when the destination path is outside the allowed scope', async () => {
+    savePermissionRules(dir, [
+      { effect: 'allow', tool: 'file_control', reason: 'allow normal file control' },
+      { effect: 'deny', tool: 'file_control', path: 'restricted/**', reason: 'destination restricted' },
+    ] as any);
+    let invoked = false;
+    const provider = { invoke: async (req: any) => ({ modelId: req.modelId, text: '', toolCalls: [{ id: 'move-1', name: 'file_control', arguments: JSON.stringify({ action: 'move', path: 'safe/source.txt', target: 'restricted/destination.txt' }) }] }) };
+    const result = await runAgentLoop({
+      provider, root: dir, messages: [{ role: 'user', content: 'Move the file.' }], maxSteps: 1,
+      tools: [{ name: 'file_control', description: 'move file', parameters: {}, needsPermission: true, handler: () => { invoked = true; return { ok: true }; } }],
+    });
+    assert.equal(invoked, false);
+    assert.equal(result.toolCalls[0]?.result?.denied, true);
+  });
+
+  it('checks the output_file alias when requesting PDF creation permission', async () => {
+    savePermissionRules(dir, [
+      { effect: 'allow', tool: 'create_pdf', reason: 'allow PDF creation' },
+      { effect: 'deny', tool: 'create_pdf', path: 'private/**', reason: 'private output denied' },
+    ] as any);
+    let invoked = false;
+    const provider = { invoke: async (req: any) => ({ modelId: req.modelId, text: '', toolCalls: [{ id: 'pdf-1', name: 'create_pdf', arguments: JSON.stringify({ output_file: 'private/report.pdf', content: 'test' }) }] }) };
+    const result = await runAgentLoop({
+      provider, root: dir, messages: [{ role: 'user', content: 'Create the PDF.' }], maxSteps: 1,
+      tools: [{ name: 'create_pdf', description: 'create PDF', parameters: {}, needsPermission: true, handler: () => { invoked = true; return { ok: true }; } }],
+    });
+    assert.equal(invoked, false);
+    assert.equal(result.toolCalls[0]?.result?.denied, true);
+  });
 });
