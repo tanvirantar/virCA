@@ -1,6 +1,7 @@
 import { generateId } from './id.js';
 import { parseFallbackToolCalls as parseTextToolCalls } from './tool-loop.js';
 import { requestPermission } from './permission-gate.js';
+import { serializeMcpCommandScope } from './permissions.js';
 import { discoverSkills, readSkill, readSkillFile, buildSkillsContext } from './skills.js';
 import { getSubagent } from './subagents.js';
 import { startMcpServers, getMcpTools, callMcpTool } from './mcp.js';
@@ -111,7 +112,7 @@ async function defaultTools(root: string, disabledSkills: string[], depth: numbe
   // MCP servers can execute code and perform side effects during initialize/tools/list.
   // Do not even start them in plan mode; filtering their tools later is too late.
   if (includeMcp) {
-    try { await startMcpServers(root, async (server) => (await requestPermission({ tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root, ...(signal ? { signal } : {}) })) !== 'deny'); } catch { /* MCP startup is optional when no server is configured. */ }
+    try { await startMcpServers(root, async (server) => (await requestPermission({ tool: 'mcp_server_start', command: serializeMcpCommandScope(server.command, server.args ?? []), root, ...(signal ? { signal } : {}) })) !== 'deny'); } catch { /* MCP startup is optional when no server is configured. */ }
     const mcpTools = getMcpTools(root);
     for (const mt of mcpTools) {
       tools.push({

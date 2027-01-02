@@ -811,7 +811,7 @@ export async function createWebServer(opts: WebOptions = {}): Promise<{server:ht
           if (!cfg) { json(res, 404, { ok: false, error: 'unknown server' }); return; }
           if (body.approved !== true) { json(res, 403, { ok: false, error: 'Explicit approval is required to start this MCP server.' }); return; }
           const status = await (core as any).connectMcpServer(cfg, async (server: any) => (await (core as any).requestPermission(
-            { tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir },
+            { tool: 'mcp_server_start', command: (core as any).serializeMcpCommandScope(server.command, server.args ?? []), root: dir },
             (permission: any) => { (core as any).resolvePendingPermission(permission.id, 'allow', dir); },
           )) !== 'deny');
           json(res, 200, { ok: status.status === 'connected', server: status });
