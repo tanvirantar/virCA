@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPermission } from '../src/permissions.js';
+import { checkPermission, serializeMcpCommandScope } from '../src/permissions.js';
 
 describe('permission rules', () => {
   it('deny beats ask and allow', () => {
@@ -36,19 +36,11 @@ describe('permission rules', () => {
   });
 
   it('keeps MCP executable and argv boundaries distinct in saved approval scopes', () => {
-    const { serializeMcpCommandScope } = requirePermissionScopeHelpers();
     const first = serializeMcpCommandScope('node', ['--label', 'foo bar']);
     const second = serializeMcpCommandScope('node', ['--label foo', 'bar']);
     assert.notEqual(first, second);
-    const rules = [{ effect: 'allow', tool: 'mcp_server_start', command: '^' + first.replace(/[.*+?^${}()|[\]\\]/g, '\\  it('built-in deny for path traversal', () => {') + '
-    assert.equal(checkPermission([], { tool: 'write', path: '../secret.txt' }).effect, 'deny');
-  });
-
-  it('built-in deny for git push', () => {
-    assert.equal(checkPermission([], { tool: 'bash', command: 'git push origin main' }).effect, 'deny');
-  });
-});
-, commandMatchMode: 'exact' }] as any;
+    const escaped = first.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+    const rules = [{ effect: 'allow', tool: 'mcp_server_start', command: '^' + escaped + '$', commandMatchMode: 'exact' }] as any;
     assert.equal(checkPermission(rules, { tool: 'mcp_server_start', command: first }).effect, 'allow');
     assert.equal(checkPermission(rules, { tool: 'mcp_server_start', command: second }).effect, 'ask');
   });
