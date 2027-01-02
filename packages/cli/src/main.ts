@@ -711,7 +711,7 @@ async function cmdMcp(argv: string[]) {
     const status = await core.connectMcpServer(cfg, async (server: any) => {
       if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
       return (await core.requestPermission(
-        { tool: 'mcp_server_start', command: [server.command, ...(server.args ?? [])].join(' '), root: dir },
+        { tool: 'mcp_server_start', command: core.serializeMcpCommandScope(server.command, server.args ?? []), root: dir },
         (request: any) => {
           void (async () => {
             let answer: 'allow' | 'deny' | 'always' = 'deny';

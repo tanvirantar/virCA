@@ -10,6 +10,11 @@ import path from 'node:path';
  */
 
 export type PermissionEffect = 'allow' | 'ask' | 'deny';
+/** Encode an MCP executable and argv without losing argument boundaries. */
+export function serializeMcpCommandScope(command: string, args: string[] = []): string {
+  return JSON.stringify([command, args]);
+}
+
 
 export interface PermissionRule {
   effect: PermissionEffect;
