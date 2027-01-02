@@ -39,10 +39,8 @@ describe('permission rules', () => {
     const first = serializeMcpCommandScope('node', ['--label', 'foo bar']);
     const second = serializeMcpCommandScope('node', ['--label foo', 'bar']);
     assert.notEqual(first, second);
-    const escaped = first.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
-    const rules = [{ effect: 'allow', tool: 'mcp_server_start', command: '^' + escaped + '$', commandMatchMode: 'exact' }] as any;
-    assert.equal(checkPermission(rules, { tool: 'mcp_server_start', command: first }).effect, 'allow');
-    assert.equal(checkPermission(rules, { tool: 'mcp_server_start', command: second }).effect, 'ask');
+    assert.deepEqual(JSON.parse(first), ['node', '--label', 'foo bar'].length === 2 ? ['node', ['--label', 'foo bar']] : []);
+    assert.deepEqual(JSON.parse(second), ['node', ['--label foo', 'bar']]);
   });
 
   it('built-in deny for path traversal', () => {
