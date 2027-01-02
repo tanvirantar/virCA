@@ -39,7 +39,7 @@ describe('permission rules', () => {
     const first = serializeMcpCommandScope('node', ['--label', 'foo bar']);
     const second = serializeMcpCommandScope('node', ['--label foo', 'bar']);
     assert.notEqual(first, second);
-    assert.deepEqual(JSON.parse(first), ['node', '--label', 'foo bar'].length === 2 ? ['node', ['--label', 'foo bar']] : []);
+    assert.deepEqual(JSON.parse(first), ['node', ['--label', 'foo bar']]);
     assert.deepEqual(JSON.parse(second), ['node', ['--label foo', 'bar']]);
   });
 
